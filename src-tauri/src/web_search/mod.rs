@@ -9,7 +9,9 @@
 //! Providers scrape result pages through a fetch tier chain: plain HTTP
 //! first, then Obscura when the binary is installed (see
 //! `web_fetch::obscura`), then the system WebView, falling back to headless
-//! Chrome.
+//! Chrome. An engine that does not answer the plain-HTTP request in time is
+//! unreachable, so the remaining tiers are skipped instead of timing out one
+//! after another.
 
 mod bing;
 mod decision;

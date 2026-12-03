@@ -14,23 +14,68 @@ use crate::web_fetch::{
 /// reqwest UA. Matches the UA the headless Chrome path sets.
 const SERP_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
+/// Budget for the plain-HTTP SERP request. The shared client's connect
+/// timeout is the same, so an engine that cannot be reached is reported
+/// once this has elapsed.
+const SERP_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the plain-HTTP SERP request came to.
+#[derive(Debug, PartialEq, Eq)]
+enum HttpTier {
+    /// A response body arrived; parsing it may still yield nothing.
+    Fetched(String),
+    /// The engine answered something unusable (non-2xx, a tiny challenge
+    /// shell) or the transfer broke. The browser tiers may still get
+    /// through.
+    Unusable,
+    /// No response arrived within the budget: the engine is not reachable
+    /// from this machine.
+    Unreachable,
+}
+
+/// Outcome of the HTTP → Obscura → WebView tier chain.
+#[derive(Debug)]
+pub(super) enum Scrape {
+    /// A tier returned results.
+    Results(Vec<SearchResultItem>),
+    /// Every tier that could run came back empty. The headless-Chrome last
+    /// resort is still worth a try.
+    NoResults,
+    /// The engine did not answer the plain-HTTP request in time. The browser
+    /// tiers run on the same network, so they were skipped, and headless
+    /// Chrome would only wait out its own connect timeout.
+    Unreachable,
+}
+
 /// Scrape a search-engine result page: plain HTTP first (cheap, works for
 /// engines that don't hard-block non-browser clients), then the browser tiers
 /// — Obscura when installed on the machine, then the system WebView.
-///
-/// Returns `None` when every tier is unavailable/fails or every parser run
-/// extracts no results; callers then fall back to headless Chrome.
 pub(super) async fn scrape_search_results(
     search_url: &str,
     parse: fn(&str, usize) -> Vec<SearchResult>,
     max_results: usize,
-) -> Option<Vec<SearchResultItem>> {
-    if let Some(html) = try_http_serp(search_url).await {
-        if let Some(results) =
-            parse_tier_html(Some(html), parse, max_results, "http", search_url).await
-        {
-            return Some(results);
+) -> Scrape {
+    scrape_search_results_within(search_url, parse, max_results, SERP_HTTP_TIMEOUT).await
+}
+
+/// [`scrape_search_results`] with an explicit HTTP budget, so tests can
+/// exercise the unreachable path without waiting the full timeout.
+async fn scrape_search_results_within(
+    search_url: &str,
+    parse: fn(&str, usize) -> Vec<SearchResult>,
+    max_results: usize,
+    http_timeout: Duration,
+) -> Scrape {
+    match try_http_serp(search_url, http_timeout).await {
+        HttpTier::Fetched(html) => {
+            if let Some(results) =
+                parse_tier_html(Some(html), parse, max_results, "http", search_url).await
+            {
+                return Scrape::Results(results);
+            }
         }
+        HttpTier::Unreachable => return Scrape::Unreachable,
+        HttpTier::Unusable => {}
     }
 
     if obscura_is_configured() {
@@ -44,7 +89,7 @@ pub(super) async fn scrape_search_results(
         )
         .await
         {
-            return Some(results);
+            return Scrape::Results(results);
         }
     }
     if webview_is_available() {
@@ -61,10 +106,10 @@ pub(super) async fn scrape_search_results(
         )
         .await
         {
-            return Some(results);
+            return Scrape::Results(results);
         }
     }
-    None
+    Scrape::NoResults
 }
 
 /// Parse one tier's HTML into result items; `None` means the tier produced
@@ -100,30 +145,44 @@ async fn parse_tier_html(
 
 /// Cheapest tier: plain HTTP GET of the SERP URL. Works for engines that
 /// don't hard-block non-browser clients (e.g. DuckDuckGo's html endpoint).
-/// `None` on any transport error, non-200, or a suspiciously tiny body
-/// (challenge interstitials and empty shells).
-async fn try_http_serp(search_url: &str) -> Option<String> {
-    let response = HTTP_CLIENT
+/// `HttpTier::Unusable` on a non-200, a suspiciously tiny body (challenge
+/// interstitials and empty shells), or a transfer that failed. A timeout is
+/// the one failure the browser tiers cannot fix: they run on the same
+/// network, so it is reported as `HttpTier::Unreachable`.
+async fn try_http_serp(search_url: &str, timeout: Duration) -> HttpTier {
+    let response = match HTTP_CLIENT
         .get(search_url)
         .header("User-Agent", SERP_USER_AGENT)
         .header("Accept-Language", "en-US,en;q=0.9")
-        .timeout(Duration::from_secs(10))
+        .timeout(timeout)
         .send()
         .await
-        .ok()?;
+    {
+        Ok(response) => response,
+        Err(error) if error.is_timeout() => {
+            tracing::info!(
+                "🚫 [web_search] engine unreachable, no response within {timeout:?}: {}",
+                search_url
+            );
+            return HttpTier::Unreachable;
+        }
+        Err(_) => return HttpTier::Unusable,
+    };
     if !response.status().is_success() {
-        return None;
+        return HttpTier::Unusable;
     }
-    let body = response.text().await.ok()?;
+    let Ok(body) = response.text().await else {
+        return HttpTier::Unusable;
+    };
     if body.len() < 500 {
-        return None;
+        return HttpTier::Unusable;
     }
     tracing::info!(
         "⚡ [web_search] SERP fetched via plain HTTP: {} ({} bytes)",
         search_url,
         body.len()
     );
-    Some(body)
+    HttpTier::Fetched(body)
 }
 /// Extract search keywords from user input
 ///
@@ -317,18 +376,34 @@ mod tests {
         format!("http://{}/serp", address)
     }
 
+    async fn serve_nothing() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        format!("http://{}/serp", address)
+    }
+
     #[tokio::test]
     async fn test_try_http_serp_returns_body_when_large_enough() {
         let body = format!("<html>{}</html>", "x".repeat(600));
         let url = serve_one_serp("200 OK", &body).await;
-        assert_eq!(try_http_serp(&url).await.as_deref(), Some(body.as_str()));
+        assert_eq!(
+            try_http_serp(&url, SERP_HTTP_TIMEOUT).await,
+            HttpTier::Fetched(body)
+        );
     }
 
     #[tokio::test]
     async fn test_try_http_serp_accepts_exactly_500_byte_body() {
         let body = "y".repeat(500);
         let url = serve_one_serp("200 OK", &body).await;
-        assert_eq!(try_http_serp(&url).await.as_deref(), Some(body.as_str()));
+        assert_eq!(
+            try_http_serp(&url, SERP_HTTP_TIMEOUT).await,
+            HttpTier::Fetched(body)
+        );
     }
 
     #[tokio::test]
@@ -336,19 +411,41 @@ mod tests {
         // Challenge interstitials and empty shells (< 500 bytes) are dropped.
         let body = "z".repeat(499);
         let url = serve_one_serp("200 OK", &body).await;
-        assert!(try_http_serp(&url).await.is_none());
+        assert_eq!(
+            try_http_serp(&url, SERP_HTTP_TIMEOUT).await,
+            HttpTier::Unusable
+        );
     }
 
     #[tokio::test]
     async fn test_try_http_serp_rejects_non_success_status() {
         let body = "b".repeat(600);
         let url = serve_one_serp("403 Forbidden", &body).await;
-        assert!(try_http_serp(&url).await.is_none());
+        assert_eq!(
+            try_http_serp(&url, SERP_HTTP_TIMEOUT).await,
+            HttpTier::Unusable
+        );
     }
 
     #[tokio::test]
-    async fn test_try_http_serp_none_on_connection_refused() {
-        assert!(try_http_serp(&dead_loopback_url()).await.is_none());
+    async fn test_try_http_serp_unusable_on_connection_refused() {
+        // A refused connection fails fast, so the browser tiers still get
+        // their turn.
+        assert_eq!(
+            try_http_serp(&dead_loopback_url(), SERP_HTTP_TIMEOUT).await,
+            HttpTier::Unusable
+        );
+    }
+
+    #[tokio::test]
+    async fn test_try_http_serp_unreachable_when_no_response_within_timeout() {
+        // The engine accepted the connection but never answered: a browser
+        // on the same network would only wait out a longer timeout.
+        let url = serve_nothing().await;
+        assert_eq!(
+            try_http_serp(&url, Duration::from_millis(200)).await,
+            HttpTier::Unreachable
+        );
     }
 
     #[tokio::test]
@@ -357,10 +454,21 @@ mod tests {
         // obscura/webview browser tiers, keeping the test offline.
         let body = format!("<html>{}</html>", "r".repeat(600));
         let url = serve_one_serp("200 OK", &body).await;
-        let results = scrape_search_results(&url, canned_parse, 2)
-            .await
-            .expect("http tier should win when it parses");
+        let Scrape::Results(results) = scrape_search_results(&url, canned_parse, 2).await else {
+            panic!("http tier should win when it parses");
+        };
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].url, "https://example.com/0");
+    }
+
+    #[tokio::test]
+    async fn test_scrape_search_results_stops_at_unreachable_engine() {
+        // Nothing else may run after an unreachable HTTP tier: the browser
+        // tiers share the network and would only burn their own timeouts.
+        let url = serve_nothing().await;
+        assert!(matches!(
+            scrape_search_results_within(&url, empty_parse, 2, Duration::from_millis(200)).await,
+            Scrape::Unreachable
+        ));
     }
 }

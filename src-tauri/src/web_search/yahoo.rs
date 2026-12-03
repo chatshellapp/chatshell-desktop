@@ -29,21 +29,28 @@ pub async fn search_yahoo(query: &str, max_results: usize) -> Result<WebSearchRe
     let search_url = format!("https://search.yahoo.com/search?p={}", encoded_query);
 
     // Fetch tier chain: HTTP → obscura (if installed) → system WebView
-    if let Some(results) = super::utils::scrape_search_results(
+    match super::utils::scrape_search_results(
         &search_url,
         core_search::parse_yahoo_results,
         max_results,
     )
     .await
     {
-        let total_results = results.len();
-        return Ok(WebSearchResponse {
-            query: query.to_string(),
-            results,
-            total_results,
-            searched_at,
-            provider: SearchProvider::Yahoo,
-        });
+        super::utils::Scrape::Results(results) => {
+            let total_results = results.len();
+            return Ok(WebSearchResponse {
+                query: query.to_string(),
+                results,
+                total_results,
+                searched_at,
+                provider: SearchProvider::Yahoo,
+            });
+        }
+        // Headless Chrome would only wait out its own connect timeout.
+        super::utils::Scrape::Unreachable => {
+            return Err(anyhow::anyhow!("search engine unreachable: {search_url}"));
+        }
+        super::utils::Scrape::NoResults => {}
     }
 
     // Fall back to headless Chrome (blocking thread since headless_chrome is sync)
