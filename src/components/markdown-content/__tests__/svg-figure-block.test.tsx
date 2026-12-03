@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import i18n from '@/lib/i18n'
-import { resetSvgFigureCaches, svgDataUrl, cssColorToHex } from '@/lib/svg-figure'
+import { resetSvgFigureCaches, repairSvgFences, svgDataUrl, cssColorToHex } from '@/lib/svg-figure'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { SvgFigureBlock } from '../svg-figure-block'
 import { MarkdownStreamingContext } from '../streaming-context'
@@ -121,6 +121,21 @@ describe('MarkdownContent svg fences', () => {
     expect(screen.queryByTestId('svg-figure')).toBeNull()
     expect(prepareCalls()).toHaveLength(0)
   })
+
+  it('closes a fence left open after </svg>, keeping the rest as markdown', async () => {
+    // Like a real reply, the root's closing tag sits on its own line.
+    const figure = `<svg viewBox="0 0 200 100">\n<title>Flow</title>\n</svg>`
+    // Unrepaired, the source runs on past the figure and cannot prepare.
+    invokeMock.mockImplementation((command, args) =>
+      command === 'prepare_svg_figure' && (args as PrepareArgs).source === figure
+        ? Promise.resolve(PREPARED)
+        : Promise.reject({ kind: 'parse', message: 'text outside the root element' })
+    )
+    render(<MarkdownContent content={`Intro\n\n\`\`\`svg\n${figure}\n\n## After\n\n\`\`\`\n`} />)
+    expect(await screen.findByRole('img', { name: 'Flow' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'After' })).toBeInTheDocument()
+    expect(screen.queryByText('Could not render this figure')).toBeNull()
+  })
 })
 
 describe('svg-figure helpers', () => {
@@ -128,6 +143,38 @@ describe('svg-figure helpers', () => {
     expect(cssColorToHex('#AABBCC')).toBe('#aabbcc')
     expect(svgDataUrl('<svg>é#</svg>')).toBe(
       'data:image/svg+xml;charset=utf-8,%3Csvg%3E%C3%A9%23%3C%2Fsvg%3E'
+    )
+  })
+
+  it('closes a ```svg fence left open after its </svg>', () => {
+    const open = 'Intro\n\n```svg\n<svg>\n</svg>\n\n## After\n\n```\nnumbers\n```\n'
+    expect(repairSvgFences(open)).toBe(
+      'Intro\n\n```svg\n<svg>\n</svg>\n```\n\n## After\n\n```\nnumbers\n```\n'
+    )
+    // Already closed, another language, the closing tag not on its own
+    // line, and a closer still streaming.
+    for (const text of [
+      '```svg\n<svg>\n</svg>\n\n```\n\n## After\n',
+      '```html\n<svg>\n</svg>\n## After\n',
+      '```svg\n<svg></svg>\n## After\n',
+      '```svg\n<svg>\n</svg>\n``',
+    ]) {
+      expect(repairSvgFences(text)).toBe(text)
+    }
+    // CRLF, and a fence indented inside a list item.
+    expect(repairSvgFences('```svg\r\n<svg>\r\n</svg>\r\n\r\n## After\r\n')).toBe(
+      '```svg\r\n<svg>\r\n</svg>\r\n```\r\n\r\n## After\r\n'
+    )
+    expect(repairSvgFences('- Item\n\n   ```svg\n   <svg>\n   </svg>\n\n   Text\n')).toBe(
+      '- Item\n\n   ```svg\n   <svg>\n   </svg>\n   ```\n\n   Text\n'
+    )
+    // A second open figure: each closes where its reply starts, while markup
+    // after `</svg>` stays with the first figure.
+    expect(repairSvgFences('```svg\n<svg>\n</svg>\n## A\n```svg\n<svg>\n</svg>\n## B\n')).toBe(
+      '```svg\n<svg>\n</svg>\n```\n## A\n```svg\n<svg>\n</svg>\n```\n## B\n'
+    )
+    expect(repairSvgFences('```svg\n<svg>\n</svg>\n\n<svg>\n</svg>\n\n## After\n')).toBe(
+      '```svg\n<svg>\n</svg>\n\n<svg>\n</svg>\n```\n\n## After\n'
     )
   })
 })

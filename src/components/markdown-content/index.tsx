@@ -9,6 +9,7 @@ import 'katex/dist/katex.min.css'
 
 import { useMarkdownComponents } from './markdown-components'
 import { escapeNonMathDollars } from './math-dollars'
+import { repairSvgFences } from '@/lib/svg-figure'
 import remarkHtmlAsText from './remark-html-as-text'
 import { markdownSanitizeSchema } from './sanitize-schema'
 import type { MarkdownContentProps } from './types'
@@ -38,7 +39,9 @@ export const MarkdownContent = memo(function MarkdownContent({
         rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], rehypeKatex]}
         components={markdownComponents}
       >
-        {escapeNonMathDollars(content)}
+        {/* Fences first: the dollar escaping skips code blocks, and an open
+            svg fence would hide the rest of the reply inside one. */}
+        {escapeNonMathDollars(repairSvgFences(content))}
       </ReactMarkdown>
     </div>
   )

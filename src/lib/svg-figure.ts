@@ -291,6 +291,111 @@ export function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
+// ---------------------------------------------------------------------------
+// Open fences
+// ---------------------------------------------------------------------------
+
+/** A fence line at the document level: up to three spaces of indentation,
+ * three or more backticks or tildes, then the info string. */
+interface Fence {
+  indent: string
+  char: string
+  length: number
+  info: string
+}
+
+function parseFence(line: string): Fence | null {
+  // A CRLF line ending is not part of the info string.
+  const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, ''))
+  if (!match) return null
+  const [, indent, run, info] = match
+  // A backtick fence's info string cannot contain a backtick.
+  if (run[0] === '`' && info.includes('`')) return null
+  return { indent, char: run[0], length: run.length, info }
+}
+
+/** Whether `line` closes `fence`: the same character, at least as long, and
+ * nothing after it but whitespace. */
+function closesFence(fence: Fence, line: string): boolean {
+  const other = parseFence(line)
+  return (
+    other !== null &&
+    other.char === fence.char &&
+    other.length >= fence.length &&
+    /^[ \t]*$/.test(other.info)
+  )
+}
+
+/** A line of the reply after the figure: not blank, not a closing fence still
+ * being streamed, and not markup, which may only be more figure (a second
+ * document in the same fence). */
+function isReply(line: string): boolean {
+  const text = line.trim()
+  return text !== '' && !text.startsWith('<') && !/^[`~]+$/.test(text)
+}
+
+/**
+ * Closes a ```svg fence the model left open after its `</svg>`.
+ *
+ * Models now and then end a figure with `</svg>` and keep writing without the
+ * closing fence. Markdown then reads everything up to the next bare fence —
+ * headings, prose, later code blocks — as the figure's source, so the figure
+ * fails and the rest of the reply disappears into it. A line holding only the
+ * root's closing tag ends the figure; what follows is the reply again.
+ * Mirrors iOS `SvgFenceRepair` and Android `repairSvgFences`.
+ */
+export function repairSvgFences(markdown: string): string {
+  if (!markdown.includes('```') && !markdown.includes('~~~')) return markdown
+  const lines = markdown.split('\n')
+  // Line index → the closing fence inserted after it.
+  const closers = new Map<number, string>()
+  let index = 0
+  while (index < lines.length) {
+    const fence = parseFence(lines[index])
+    if (!fence) {
+      index += 1
+      continue
+    }
+    // The body runs to the closing fence, or to the end of the document.
+    let bodyEnd = lines.length
+    for (let line = index + 1; line < lines.length; line++) {
+      if (closesFence(fence, lines[line])) {
+        bodyEnd = line
+        break
+      }
+    }
+    const isSvg = fence.info.trim().split(/\s+/)[0]?.toLowerCase() === 'svg'
+    let split = -1
+    if (isSvg) {
+      // The figure ends at the `</svg>` the reply follows.
+      let rootClose = -1
+      for (let line = index + 1; line < bodyEnd; line++) {
+        // A line holding only the root element's closing tag, `</svg>`.
+        if (/^\s*<\/svg\s*>\s*$/i.test(lines[line])) rootClose = line
+        else if (rootClose !== -1 && isReply(lines[line])) {
+          split = rootClose
+          break
+        }
+      }
+    }
+    if (split !== -1) {
+      const newline = lines[split].endsWith('\r') ? '\r' : ''
+      closers.set(split, fence.indent + fence.char.repeat(fence.length) + newline)
+      // What was the rest of the body may hold fences of its own.
+      index = split + 1
+    } else {
+      index = bodyEnd + 1
+    }
+  }
+  if (closers.size === 0) return markdown
+  return lines
+    .flatMap((line, at) => {
+      const closer = closers.get(at)
+      return closer === undefined ? [line] : [line, closer]
+    })
+    .join('\n')
+}
+
 /** Test hook: forget cached preparations and the palette. */
 export function resetSvgFigureCaches(): void {
   cache.clear()
