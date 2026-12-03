@@ -17,7 +17,7 @@ pub struct WebSearchArgs {
     /// Maximum number of results to return (default: 5)
     #[serde(default = "default_max_results")]
     pub max_results: usize,
-    /// Search provider to use (duckduckgo, yahoo, baidu)
+    /// Search provider to use (duckduckgo, yahoo, bing)
     #[serde(default)]
     pub provider: Option<String>,
 }
@@ -210,13 +210,13 @@ mod tests {
     #[test]
     fn args_accept_provider_and_max_results() {
         let args: WebSearchArgs =
-            serde_json::from_str(r#"{"query": "rust", "max_results": 3, "provider": "BAIDU"}"#)
+            serde_json::from_str(r#"{"query": "rust", "max_results": 3, "provider": "BING"}"#)
                 .unwrap();
         assert_eq!(args.max_results, 3);
         // Provider ids resolve case-insensitively via SearchProvider::from_id.
         assert_eq!(
             SearchProvider::from_id(args.provider.as_deref().unwrap()),
-            Some(SearchProvider::Baidu)
+            Some(SearchProvider::Bing)
         );
     }
 

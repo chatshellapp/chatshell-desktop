@@ -72,7 +72,7 @@ mod tests {
     #[tokio::test]
     async fn search_provider_defaults_to_region_default_when_unset() {
         let (db, _dir) = test_db().await;
-        // Policy: no stored choice -> the timezone-based default (Baidu in
+        // Policy: no stored choice -> the timezone-based default (Bing in
         // mainland-China timezones, DuckDuckGo elsewhere).
         assert_eq!(
             db.get_search_provider().await,
@@ -85,7 +85,7 @@ mod tests {
         let (db, _dir) = test_db().await;
         for (id, expected) in [
             ("yahoo", SearchProvider::Yahoo),
-            ("baidu", SearchProvider::Baidu),
+            ("bing", SearchProvider::Bing),
             ("duckduckgo", SearchProvider::DuckDuckGo),
         ] {
             db.set_setting("search_provider", id).await.unwrap();

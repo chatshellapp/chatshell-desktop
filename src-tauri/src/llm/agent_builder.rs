@@ -1316,7 +1316,7 @@ mod tests {
             .with_temperature(0.4)
             .with_max_tokens(512)
             .with_additional_params(json!({"k": "v"}))
-            .with_search_provider(SearchProvider::Baidu)
+            .with_search_provider(SearchProvider::Bing)
             .with_bash_working_directory("/bash-dir".to_string())
             .with_grep_working_directory("/grep-dir".to_string())
             .with_glob_working_directory("/glob-dir".to_string())
@@ -1329,7 +1329,7 @@ mod tests {
             config.model_params.additional_params,
             Some(json!({"k": "v"}))
         );
-        assert!(matches!(config.search_provider, SearchProvider::Baidu));
+        assert!(matches!(config.search_provider, SearchProvider::Bing));
         assert_eq!(config.bash_working_directory.as_deref(), Some("/bash-dir"));
         assert_eq!(config.grep_working_directory.as_deref(), Some("/grep-dir"));
         assert_eq!(config.glob_working_directory.as_deref(), Some("/glob-dir"));

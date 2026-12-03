@@ -6,7 +6,7 @@
 
 Your AI can combine these tools to complete tasks. Choose Ask, Auto, or Yolo mode to decide how much runs without your approval (see [Permissions and Sandbox](#permissions-and-sandbox)):
 
-- **Web Search**: Multi-engine web search (DuckDuckGo, Bing, Baidu, Yahoo) with stealth mode
+- **Web Search**: Multi-engine web search (DuckDuckGo, Bing, Yahoo) with stealth mode
 - **Web Fetch**: Intelligent content extraction from URLs using HTTP, optional Obscura, the system WebView, and headless Chrome, or the Jina Reader API
 - **Bash**: Execute shell commands in the conversation's working directory, or in a private per-conversation scratch directory when none is set; long output is kept for later turns
 - **Read**: Read file contents from the local filesystem (text, images, PDFs with optional page ranges and page images for scans, videos as metadata and frames, Office documents: docx/xlsx/pptx with sheet and cell-range selection for spreadsheets). When Web Fetch is enabled, Read also accepts a URL and returns its raw content, such as a JSON or CSV file
@@ -143,7 +143,7 @@ The AI decides when and how to combine these tools to fulfill your requests.
 ### Web-Enabled Agents
 
 - **Intelligent Search Decision**: AI autonomously determines when to search the web
-- **Multi-Engine Support**: DuckDuckGo, Bing, Baidu, Yahoo
+- **Multi-Engine Support**: DuckDuckGo, Bing, Yahoo
 - **Smart Web Fetching**: Extract and summarize content from URLs
 - **Dual Fetch Modes**: Local content extraction with browser fallbacks, or API (Jina Reader)
 - **Tiered Fetching**: Auto mode falls back from HTTP to optional Obscura, the system WebView, and then headless Chrome

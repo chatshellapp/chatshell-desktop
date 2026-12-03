@@ -18,7 +18,7 @@ import { logger } from '@/lib/logger'
 const SEARCH_ENGINE_NAMES: Record<string, string> = {
   duckduckgo: 'DuckDuckGo',
   yahoo: 'Yahoo',
-  baidu: 'Baidu',
+  bing: 'Bing',
 }
 
 function getSearchEngineName(engineId: string): string {

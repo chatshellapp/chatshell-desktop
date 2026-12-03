@@ -55,6 +55,6 @@ pub struct SearchProviderInfo {
     pub id: String,
     pub name: String,
     /// True on the engine used when the user has not chosen one (region
-    /// default: Baidu in mainland-China timezones, DuckDuckGo elsewhere).
+    /// default: Bing in mainland-China timezones, DuckDuckGo elsewhere).
     pub is_default: bool,
 }

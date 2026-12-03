@@ -192,7 +192,7 @@ describe('useSettingsStore', () => {
       const mockProviders: SearchProvider[] = [
         { id: 'duckduckgo', name: 'DuckDuckGo', is_default: true },
         { id: 'yahoo', name: 'Yahoo', is_default: false },
-        { id: 'baidu', name: 'Baidu', is_default: false },
+        { id: 'bing', name: 'Bing', is_default: false },
       ]
       mockInvoke.mockResolvedValue(mockProviders)
 
@@ -223,10 +223,10 @@ describe('useSettingsStore', () => {
       useSettingsStore.setState({
         searchProviders: [
           { id: 'duckduckgo', name: 'DuckDuckGo', is_default: false },
-          { id: 'baidu', name: 'Baidu', is_default: true },
+          { id: 'bing', name: 'Bing', is_default: true },
         ],
       })
-      expect(await useSettingsStore.getState().getSearchProvider()).toBe('baidu')
+      expect(await useSettingsStore.getState().getSearchProvider()).toBe('bing')
     })
   })
 

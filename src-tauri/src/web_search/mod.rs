@@ -4,15 +4,13 @@
 //! Supported providers:
 //! - DuckDuckGo (default)
 //! - Yahoo
-//! - Baidu
-//! - Bing
+//! - Bing (the default in mainland-China timezones)
 //!
 //! Providers scrape result pages through a fetch tier chain: plain HTTP
 //! first, then Obscura when the binary is installed (see
 //! `web_fetch::obscura`), then the system WebView, falling back to headless
 //! Chrome.
 
-mod baidu;
 mod bing;
 mod decision;
 mod duckduckgo;
@@ -30,7 +28,6 @@ pub use decision::decide_search_needed;
 pub use utils::extract_search_keywords;
 
 // Re-export individual search functions
-pub use baidu::search_baidu;
 pub use bing::search_bing;
 pub use duckduckgo::search_duckduckgo;
 pub use yahoo::search_yahoo;
@@ -55,7 +52,6 @@ pub async fn search(
             Ok(response.into())
         }
         SearchProvider::Yahoo => search_yahoo(query, max_results).await,
-        SearchProvider::Baidu => search_baidu(query, max_results).await,
         SearchProvider::Bing => search_bing(query, max_results).await,
     }
 }
@@ -144,8 +140,7 @@ mod tests {
             vec![
                 SearchProvider::Bing,
                 SearchProvider::DuckDuckGo,
-                SearchProvider::Yahoo,
-                SearchProvider::Baidu
+                SearchProvider::Yahoo
             ]
         );
     }
@@ -157,7 +152,6 @@ mod tests {
             vec![
                 SearchProvider::DuckDuckGo,
                 SearchProvider::Yahoo,
-                SearchProvider::Baidu,
                 SearchProvider::Bing
             ]
         );
@@ -170,7 +164,6 @@ mod tests {
             vec![
                 SearchProvider::Yahoo,
                 SearchProvider::DuckDuckGo,
-                SearchProvider::Baidu,
                 SearchProvider::Bing
             ]
         );

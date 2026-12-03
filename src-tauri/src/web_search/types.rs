@@ -10,13 +10,12 @@ pub enum SearchProvider {
     #[default]
     DuckDuckGo,
     Yahoo,
-    Baidu,
     Bing,
 }
 
 /// Mainland-China timezones, including the legacy IANA aliases Apple
 /// platforms still report (Chongqing/Harbin/Kashgar). DuckDuckGo and Yahoo
-/// are unreachable from the mainland, so these users get Baidu by default.
+/// are unreachable from the mainland, so these users get Bing by default.
 pub const CN_TIMEZONES: &[&str] = &[
     "Asia/Shanghai",
     "Asia/Urumqi",
@@ -31,7 +30,6 @@ impl SearchProvider {
         vec![
             SearchProvider::DuckDuckGo,
             SearchProvider::Yahoo,
-            SearchProvider::Baidu,
             SearchProvider::Bing,
         ]
     }
@@ -41,7 +39,6 @@ impl SearchProvider {
         match self {
             SearchProvider::DuckDuckGo => "DuckDuckGo",
             SearchProvider::Yahoo => "Yahoo",
-            SearchProvider::Baidu => "Baidu",
             SearchProvider::Bing => "Bing",
         }
     }
@@ -51,7 +48,6 @@ impl SearchProvider {
         match self {
             SearchProvider::DuckDuckGo => "duckduckgo",
             SearchProvider::Yahoo => "yahoo",
-            SearchProvider::Baidu => "baidu",
             SearchProvider::Bing => "bing",
         }
     }
@@ -61,17 +57,16 @@ impl SearchProvider {
         match id.to_lowercase().as_str() {
             "duckduckgo" => Some(SearchProvider::DuckDuckGo),
             "yahoo" => Some(SearchProvider::Yahoo),
-            "baidu" => Some(SearchProvider::Baidu),
             "bing" => Some(SearchProvider::Bing),
             _ => None,
         }
     }
 
     /// Map an IANA timezone to the engine used when the user has not chosen
-    /// one: Baidu in mainland-China timezones, the global default elsewhere.
+    /// one: Bing in mainland-China timezones, the global default elsewhere.
     pub fn for_timezone(tz: &str) -> SearchProvider {
         if CN_TIMEZONES.contains(&tz) {
-            SearchProvider::Baidu
+            SearchProvider::Bing
         } else {
             SearchProvider::DuckDuckGo
         }
@@ -152,12 +147,12 @@ mod tests {
     #[test]
     fn all_lists_every_provider_once() {
         let all = SearchProvider::all();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 3);
         let mut ids: Vec<_> = all.iter().map(|p| p.id()).collect();
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), all.len(), "duplicate provider id");
-        for expected in ["duckduckgo", "yahoo", "baidu", "bing"] {
+        for expected in ["duckduckgo", "yahoo", "bing"] {
             assert!(ids.contains(&expected), "missing id {expected}");
         }
     }
@@ -166,10 +161,8 @@ mod tests {
     fn display_name_and_id_are_stable() {
         assert_eq!(SearchProvider::DuckDuckGo.display_name(), "DuckDuckGo");
         assert_eq!(SearchProvider::Yahoo.display_name(), "Yahoo");
-        assert_eq!(SearchProvider::Baidu.display_name(), "Baidu");
         assert_eq!(SearchProvider::DuckDuckGo.id(), "duckduckgo");
         assert_eq!(SearchProvider::Yahoo.id(), "yahoo");
-        assert_eq!(SearchProvider::Baidu.id(), "baidu");
         assert_eq!(SearchProvider::Bing.display_name(), "Bing");
         assert_eq!(SearchProvider::Bing.id(), "bing");
     }
@@ -178,7 +171,6 @@ mod tests {
     fn display_renders_the_settings_id() {
         assert_eq!(SearchProvider::DuckDuckGo.to_string(), "duckduckgo");
         assert_eq!(SearchProvider::Yahoo.to_string(), "yahoo");
-        assert_eq!(SearchProvider::Baidu.to_string(), "baidu");
         assert_eq!(SearchProvider::Bing.to_string(), "bing");
     }
 
@@ -191,10 +183,6 @@ mod tests {
         assert_eq!(
             SearchProvider::from_id("YAHOO"),
             Some(SearchProvider::Yahoo)
-        );
-        assert_eq!(
-            SearchProvider::from_id("Baidu"),
-            Some(SearchProvider::Baidu)
         );
         assert_eq!(SearchProvider::from_id("BING"), Some(SearchProvider::Bing));
     }
@@ -215,11 +203,11 @@ mod tests {
     // ---- region-aware default ----
 
     #[test]
-    fn for_timezone_maps_cn_zones_to_baidu() {
+    fn for_timezone_maps_cn_zones_to_bing() {
         for tz in CN_TIMEZONES {
             assert_eq!(
                 SearchProvider::for_timezone(tz),
-                SearchProvider::Baidu,
+                SearchProvider::Bing,
                 "{tz}"
             );
         }
@@ -253,7 +241,6 @@ mod tests {
         for (provider, name) in [
             (SearchProvider::DuckDuckGo, "duckduckgo"),
             (SearchProvider::Yahoo, "yahoo"),
-            (SearchProvider::Baidu, "baidu"),
             (SearchProvider::Bing, "bing"),
         ] {
             let json = serde_json::to_string(&provider).unwrap();
