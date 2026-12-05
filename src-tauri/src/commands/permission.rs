@@ -124,8 +124,8 @@ pub struct SandboxStatus {
 
 #[tauri::command]
 pub async fn get_sandbox_status() -> Result<SandboxStatus, String> {
-    use chatshell_agent_core::sandbox::{SandboxBackend, detect_backend};
-    let backend = detect_backend().map(|backend| match backend {
+    use chatshell_agent_core::sandbox::SandboxBackend;
+    let backend = crate::llm::permission::sandbox_backend().map(|backend| match backend {
         SandboxBackend::Seatbelt => "seatbelt",
         SandboxBackend::Bubblewrap(_) => "bubblewrap",
         SandboxBackend::Mxc { .. } => "mxc",

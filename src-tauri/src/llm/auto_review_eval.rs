@@ -146,6 +146,7 @@ impl Fixture {
             scratch_dir: sandbox.then(|| self.workspace.with_file_name(".scratch")),
             cwd_drifted: false,
             mcp_tool_hints: Default::default(),
+            dialect: Default::default(),
         }
     }
 }

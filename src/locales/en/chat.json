@@ -162,7 +162,8 @@
       "sensitiveWrite": "This writes to a protected location: stored credentials, a startup item, or agent or app settings. Approve only if you asked for this change.",
       "sandbox": "The sandbox blocked this command: it wrote outside the workspace or touched a protected file.",
       "sandboxNetwork": "The sandbox blocked this command's network access.",
-      "sandboxCredentials": "The sandbox blocked access to your stored credentials (keychain or credential helper)."
+      "sandboxCredentials": "The sandbox blocked access to your stored credentials (keychain or credential helper).",
+      "sandboxStartup": "A program in this command cannot start inside the sandbox (MSYS2 or Cygwin tools such as Git's sh.exe or ssh.exe). It can only run outside the sandbox."
     },
     "escalation": {
       "title": "Command blocked by the sandbox",

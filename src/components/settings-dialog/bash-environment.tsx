@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { logger } from '@/lib/logger'
+import { IS_WINDOWS } from '@/lib/platform'
 import { SettingsCard } from './settings-card'
 
 interface BashEnvironmentView {
@@ -66,10 +67,11 @@ export function BashEnvironment() {
     void save(view.passthrough.filter((entry) => entry !== name))
   }
 
+  // On Windows the bash tool runs PowerShell (ADR 11).
   return (
     <SettingsCard
       icon={SquareTerminal}
-      title={t('bashEnvironment')}
+      title={IS_WINDOWS ? t('powershellEnvironment') : t('bashEnvironment')}
       description={t('bashEnvironmentDescription')}
     >
       <div className="grid gap-1.5">

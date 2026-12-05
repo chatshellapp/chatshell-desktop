@@ -43,6 +43,13 @@ describe('PermissionsSettings', () => {
     expect(await screen.findByText('Bash environment')).toBeInTheDocument()
   })
 
+  it('names the Windows sandbox and its per-command background limit', async () => {
+    mockBackend({ available: true, backend: 'mxc' })
+    render(<PermissionsSettings />)
+    expect(await screen.findByTestId('sandbox-status-badge')).toHaveTextContent('Windows MXC')
+    expect(screen.getByText(/stops when that command ends/i)).toBeInTheDocument()
+  })
+
   it('keeps auto without a sandbox and explains how it runs there', async () => {
     mockBackend({ available: false, backend: null })
     render(<PermissionsSettings />)

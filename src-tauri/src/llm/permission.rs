@@ -22,13 +22,13 @@ use chatshell_agent_core::judgment::{
     JudgmentRequest, TranscriptBudget, TranscriptEntry, assemble,
     delta::{EscapePlan, escape_delta, execution_delta},
 };
-use chatshell_agent_core::net_policy;
 use chatshell_agent_core::permission::{
     ForcedPrompt, ForcedPromptKind, GateContext, GateDecision, GrantScope, McpToolHints,
     PermissionMode, PermissionTier, SessionGrants, grant_scope, remember_scope, resolve_in,
     subject_for,
 };
 use chatshell_agent_core::permission_store::PersistentGrantStore;
+use chatshell_agent_core::shell_dialect::{self, ShellDialect};
 use chatshell_agent_core::shell_env::BashEnvStore;
 use chatshell_agent_core::tools::bash_sandbox::{
     EscalationDecision, EscalationKind, EscalationRequest, ExecutionDelta, ExecutionDeltas,
@@ -107,6 +107,25 @@ pub fn bash_env_store() -> Option<&'static BashEnvStore> {
 /// is the explicit opt-in to unconfined execution.
 pub fn sandbox_enabled_for(mode: PermissionMode) -> bool {
     mode != PermissionMode::Yolo
+}
+
+/// The sandbox backend on this machine: Seatbelt or bubblewrap on macOS
+/// and Linux; on Windows MXC, when the PSEC probe passes, with this
+/// executable as its helper (ADR 11 Decision 1, PS-4).
+pub fn sandbox_backend() -> Option<chatshell_agent_core::sandbox::SandboxBackend> {
+    #[cfg(windows)]
+    {
+        if !chatshell_mxc::is_available() {
+            return None;
+        }
+        std::env::current_exe()
+            .ok()
+            .map(|helper| chatshell_agent_core::sandbox::SandboxBackend::Mxc { helper })
+    }
+    #[cfg(not(windows))]
+    {
+        chatshell_agent_core::sandbox::detect_backend()
+    }
 }
 
 /// The mode a turn runs in for a requested `mode` and the auto-mode
@@ -328,6 +347,9 @@ pub struct GateEnvironment {
     /// MCP tool annotations keyed `server/tool`, filled once the turn's MCP
     /// servers have connected (after the gate is built).
     pub mcp_tool_hints: McpToolHintsHandle,
+    /// The language of bash commands this turn (PowerShell on Windows,
+    /// ADR 11): every bash analysis runs in it.
+    pub dialect: ShellDialect,
 }
 
 /// Shared, late-filled MCP tool hints for one turn.
@@ -553,6 +575,7 @@ impl PermissionGate {
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            dialect: self.environment.dialect,
         }
     }
 
@@ -1084,7 +1107,7 @@ impl PermissionGate {
                     let egress = args
                         .get("command")
                         .and_then(Value::as_str)
-                        .and_then(net_policy::detect_egress);
+                        .and_then(|command| shell_dialect::detect_egress(ctx.dialect, command));
                     escape_delta(args, ctx, egress.as_deref())
                 });
                 self.prompt(tool_name, args, subject, forced, plan).await
@@ -1162,10 +1185,10 @@ impl PermissionGate {
         let (scope, remember) = match (&forced, &escape) {
             (Some(_), _) | (None, Some(_)) => (None, None),
             (None, None) => (
-                grant_scope(tool_name, args),
+                grant_scope(tool_name, args, self.environment.dialect),
                 self.persistent
                     .as_ref()
-                    .and_then(|_| remember_scope(tool_name, args)),
+                    .and_then(|_| remember_scope(tool_name, args, self.environment.dialect)),
             ),
         };
         let (request_id, receiver) = self.registry.register(&self.conversation_id);
@@ -1300,6 +1323,7 @@ impl PermissionGate {
                         EscalationKind::Network => "sandbox_network",
                         EscalationKind::Credentials => "sandbox_credentials",
                         EscalationKind::Filesystem => "sandbox",
+                        EscalationKind::Startup => "sandbox_startup",
                     },
                     "detail": request.detail,
                 },
@@ -2332,6 +2356,7 @@ mod tests {
                 deltas,
                 cwd_drifted: None,
                 mcp_tool_hints: Default::default(),
+                dialect: Default::default(),
             },
         );
         Fixture {
@@ -2555,6 +2580,7 @@ mod tests {
                 deltas: deltas.clone(),
                 cwd_drifted: None,
                 mcp_tool_hints: Default::default(),
+                dialect: Default::default(),
             },
         );
         JudgedFixture {

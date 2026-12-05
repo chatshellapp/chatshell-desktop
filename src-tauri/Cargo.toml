@@ -98,6 +98,11 @@ iana-time-zone = "0.1.65"
 sys-locale = "0.3.2"
 whatlang = "0.18.0"
 
+# The Windows sandbox backend (MXC/PSEC): the app executable doubles as the
+# helper that starts the jailed shell (ADR 11, PS-4).
+[target.'cfg(windows)'.dependencies]
+chatshell-mxc = { path = "../../chatshell-agent/crates/chatshell-mxc" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
 security-framework-sys = "2.17.0"

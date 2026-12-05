@@ -279,26 +279,6 @@ pub(crate) async fn handle_agent_streaming(
         }
     }
 
-    // Append environment info block to system prompt (skip for tool-less modes like translation)
-    if !disable_tools {
-        {
-            use chrono::Local;
-
-            let today = Local::now().format("%a %b %d %Y").to_string();
-            let env_block = build_env_block(
-                &provider_type,
-                &model_id,
-                &today,
-                os_platform_label(std::env::consts::OS),
-                conv_settings
-                    .as_ref()
-                    .and_then(|s| s.working_directory.as_deref()),
-            );
-
-            effective_system_prompt.push_str(&env_block);
-        }
-    }
-
     // Check model capabilities and strip unsupported features
     let capabilities = state_clone
         .capabilities_cache
@@ -334,7 +314,16 @@ pub(crate) async fn handle_agent_streaming(
     // Determine which builtin tools are enabled
     let web_search_enabled = all_enabled_tool_ids.contains(&BUILTIN_WEB_SEARCH_ID.to_string());
     let web_fetch_enabled = all_enabled_tool_ids.contains(&BUILTIN_WEB_FETCH_ID.to_string());
-    let bash_enabled = all_enabled_tool_ids.contains(&BUILTIN_BASH_ID.to_string());
+    // Without a shell (Windows with no PowerShell) the bash tool is not
+    // registered (ADR 11 INV-PS-2).
+    // (Resolution probes the PowerShell version once per path: blocking.)
+    let shell_available = tokio::task::spawn_blocking(|| {
+        chatshell_agent_core::shell_resolver::platform_shell(false).is_some()
+    })
+    .await
+    .unwrap_or(false);
+    let bash_enabled =
+        all_enabled_tool_ids.contains(&BUILTIN_BASH_ID.to_string()) && shell_available;
     let kill_shell_enabled = all_enabled_tool_ids.contains(&BUILTIN_KILL_SHELL_ID.to_string());
     let read_enabled = all_enabled_tool_ids.contains(&BUILTIN_READ_ID.to_string());
     let edit_enabled = all_enabled_tool_ids.contains(&BUILTIN_EDIT_ID.to_string());
@@ -572,7 +561,7 @@ pub(crate) async fn handle_agent_streaming(
         Err(e) => tracing::warn!("⚠️ [agent_streaming] Stored permission mode unreadable: {e}"),
     }
     let requested_mode = chatshell_agent_core::permission::PermissionMode::from(permission_mode);
-    let backend = chatshell_agent_core::sandbox::detect_backend();
+    let backend = crate::llm::permission::sandbox_backend();
     // `auto` resolves through the capability gate: judged when the
     // classifier model is eligible, else the v2 sandbox semantics, else
     // `ask` (never unconfined execution).
@@ -617,6 +606,23 @@ pub(crate) async fn handle_agent_streaming(
     // every command. `yolo` is never jailed.
     let sandboxed =
         crate::llm::permission::sandbox_enabled_for(core_mode) && bash_enabled && backend.is_some();
+    // The shell this turn: bash, or on Windows PowerShell — an unpackaged
+    // one when jailed (a Store package cannot start in the sandbox, PS-10).
+    let shell_profile = if bash_enabled {
+        tokio::task::spawn_blocking(move || {
+            chatshell_agent_core::shell_resolver::platform_shell(sandboxed)
+                .or_else(|| chatshell_agent_core::shell_resolver::platform_shell(false))
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+    let dialect = shell_profile
+        .as_ref()
+        .map(|shell| shell.dialect())
+        .unwrap_or_default();
     let network_flag = state_clone
         .bash_session_manager
         .network_flag(&conversation_id_clone);
@@ -649,6 +655,7 @@ pub(crate) async fn handle_agent_streaming(
                 scratch_dir: scratch_dir.clone(),
                 cwd_drifted: cwd_drift_flag.load(std::sync::atomic::Ordering::SeqCst),
                 mcp_tool_hints: Default::default(),
+                dialect,
             };
             let posture = chatshell_agent_core::judgment::ruleset::Posture {
                 os: std::env::consts::OS.to_string(),
@@ -692,8 +699,16 @@ pub(crate) async fn handle_agent_streaming(
             deltas: execution_deltas.clone(),
             cwd_drifted: sandboxed.then(|| cwd_drift_flag.clone()),
             mcp_tool_hints: mcp_tool_hints.clone(),
+            dialect,
         },
     );
+    if let Some(shell) = &shell_profile {
+        tracing::info!(
+            "🖥️ [agent_streaming] Bash tool shell: {}",
+            shell.display_name()
+        );
+        config = config.with_bash_shell(shell.clone());
+    }
 
     if bash_enabled {
         // Bash never inherits the full app environment: allowlist plus the
@@ -893,6 +908,32 @@ pub(crate) async fn handle_agent_streaming(
         servers.sort();
         servers.dedup();
         judge.set_mcp_servers(servers);
+    }
+
+    // Append environment info block to system prompt (skip for tool-less modes like translation)
+    if !disable_tools {
+        {
+            use chrono::Local;
+
+            let today = Local::now().format("%a %b %d %Y").to_string();
+            // Windows names the shell bash commands run in (ADR 11).
+            let shell = shell_profile
+                .as_ref()
+                .filter(|shell| shell.dialect().is_powershell())
+                .map(|shell| shell.display_name());
+            let env_block = build_env_block(
+                &provider_type,
+                &model_id,
+                &today,
+                os_platform_label(std::env::consts::OS),
+                conv_settings
+                    .as_ref()
+                    .and_then(|s| s.working_directory.as_deref()),
+                shell.as_deref(),
+            );
+
+            effective_system_prompt.push_str(&env_block);
+        }
     }
 
     // Route visuals to the formats desktop renders (skipped for tool-less
@@ -2140,10 +2181,14 @@ fn build_env_block(
     today: &str,
     platform: &str,
     working_dir: Option<&str>,
+    shell: Option<&str>,
 ) -> String {
     let mut env_block = format!(
         "\n\nYou are running on model {provider_type}/{model_id}\n\n## Environment\n\n- Platform: {platform}\n- Today's date: {today}",
     );
+    if let Some(shell) = shell {
+        env_block.push_str(&format!("\n- Shell: {shell}"));
+    }
 
     if let Some(working_dir) = working_dir {
         let is_git_repo = std::path::Path::new(working_dir).join(".git").exists();
@@ -2442,12 +2487,37 @@ mod tests {
 
     #[test]
     fn build_env_block_formats_model_platform_and_date() {
-        let block = build_env_block("anthropic", "claude-4", "Mon Oct 20 2026", "darwin", None);
+        let block = build_env_block(
+            "anthropic",
+            "claude-4",
+            "Mon Oct 20 2026",
+            "darwin",
+            None,
+            None,
+        );
         assert_eq!(
             block,
             "\n\nYou are running on model anthropic/claude-4\n\n## Environment\n\n- Platform: darwin\n- Today's date: Mon Oct 20 2026"
         );
         assert!(!block.contains("Working directory"));
+    }
+
+    #[test]
+    fn build_env_block_names_the_windows_shell() {
+        let block = build_env_block(
+            "anthropic",
+            "claude-4",
+            "Mon Oct 20 2026",
+            "windows",
+            None,
+            Some("PowerShell 7.4.6"),
+        );
+        assert!(
+            block.ends_with(
+                "- Platform: windows\n- Today's date: Mon Oct 20 2026\n- Shell: PowerShell 7.4.6"
+            ),
+            "{block}"
+        );
     }
 
     #[test]
@@ -2458,11 +2528,11 @@ mod tests {
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
 
-        let with_repo = build_env_block("p", "m", "today", "linux", repo.to_str());
+        let with_repo = build_env_block("p", "m", "today", "linux", repo.to_str(), None);
         assert!(with_repo.contains(&format!("\n- Working directory: {}", repo.display())));
         assert!(with_repo.contains("- Is directory a git repo: yes"));
 
-        let without_repo = build_env_block("p", "m", "today", "linux", plain.to_str());
+        let without_repo = build_env_block("p", "m", "today", "linux", plain.to_str(), None);
         assert!(without_repo.contains(&format!("\n- Working directory: {}", plain.display())));
         assert!(without_repo.contains("- Is directory a git repo: no"));
     }

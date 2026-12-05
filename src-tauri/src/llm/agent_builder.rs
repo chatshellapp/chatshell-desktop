@@ -101,6 +101,9 @@ pub struct AgentConfig {
     pub bash_spill_target: Option<chatshell_agent_core::tools::SpillTarget>,
     /// OS sandbox for the bash session.
     pub bash_sandbox: Option<chatshell_agent_core::tools::bash_sandbox::BashSandbox>,
+    /// The shell the bash tool runs (PowerShell on Windows, ADR 11);
+    /// `None` is bash.
+    pub bash_shell: Option<chatshell_agent_core::shell_resolver::ShellProfile>,
     /// MCP schema lookup tool with embedded catalog
     pub mcp_schema_tool: Option<McpSchemaTool>,
     /// MCP tool execution tool
@@ -323,6 +326,15 @@ impl AgentConfig {
     /// Minimize the bash environment to the allowlist plus `passthrough`.
     pub fn with_bash_env_passthrough(mut self, passthrough: Vec<String>) -> Self {
         self.bash_env_passthrough = Some(passthrough);
+        self
+    }
+
+    /// Run `shell` as the bash tool's shell.
+    pub fn with_bash_shell(
+        mut self,
+        shell: chatshell_agent_core::shell_resolver::ShellProfile,
+    ) -> Self {
+        self.bash_shell = Some(shell);
         self
     }
 
@@ -662,6 +674,9 @@ fn build_agent_with_tools(builder: AgentBuilder, config: &AgentConfig) -> Agent 
         if let Some(ref target) = config.bash_spill_target {
             tool = tool.with_spill_target(target.clone());
         }
+        if let Some(ref shell) = config.bash_shell {
+            tool = tool.with_shell(shell.clone());
+        }
         tool
     };
 
@@ -789,7 +804,11 @@ fn build_agent_with_tools(builder: AgentBuilder, config: &AgentConfig) -> Agent 
         }
         if config.enable_kill_shell {
             tracing::info!("🔪 Adding kill_shell tool to agent");
-            sb = sb.tool(KillShellTool::new(bash.session_handle()));
+            let powershell = config
+                .bash_shell
+                .as_ref()
+                .is_some_and(|shell| shell.dialect().is_powershell());
+            sb = sb.tool(KillShellTool::new(bash.session_handle()).for_powershell(powershell));
         }
     }
     if config.enable_read && first != FirstTool::Read {

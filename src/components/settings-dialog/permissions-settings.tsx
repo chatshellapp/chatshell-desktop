@@ -19,12 +19,19 @@ function SandboxStatusCard() {
       ? t('sandboxBackendSeatbelt')
       : status.backend === 'bubblewrap'
         ? t('sandboxBackendBubblewrap')
-        : null
+        : status.backend === 'mxc'
+          ? t('sandboxBackendMxc')
+          : null
+  const description = status.available
+    ? status.backend === 'mxc'
+      ? `${t('sandboxStatusAvailable')} ${t('sandboxMxcBackgroundNote')}`
+      : t('sandboxStatusAvailable')
+    : t('sandboxStatusUnavailable')
   return (
     <SettingsCard
       icon={Box}
       title={t('sandboxStatus')}
-      description={status.available ? t('sandboxStatusAvailable') : t('sandboxStatusUnavailable')}
+      description={description}
       action={
         <Badge
           variant={status.available ? 'secondary' : 'outline'}

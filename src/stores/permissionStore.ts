@@ -31,6 +31,7 @@ export type PermissionWarningKind =
   | 'sandbox'
   | 'sandbox_network'
   | 'sandbox_credentials'
+  | 'sandbox_startup'
 
 export interface PermissionWarning {
   kind: PermissionWarningKind

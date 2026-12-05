@@ -162,7 +162,8 @@
       "sensitiveWrite": "此操作会写入受保护的位置:已保存的凭据、开机启动项,或智能体与应用的设置。仅在你确实要求此更改时批准。",
       "sandbox": "沙盒拦截了此命令:它在工作区之外写入,或访问了受保护的文件。",
       "sandboxNetwork": "沙盒拦截了此命令的网络访问。",
-      "sandboxCredentials": "沙盒阻止了对已保存凭据(钥匙串或凭据助手)的访问。"
+      "sandboxCredentials": "沙盒阻止了对已保存凭据(钥匙串或凭据助手)的访问。",
+      "sandboxStartup": "此命令中的某个程序无法在沙盒内启动(MSYS2 或 Cygwin 工具,如 Git 自带的 sh.exe、ssh.exe),只能在沙盒外运行。"
     },
     "escalation": {
       "title": "命令被沙盒拦截",

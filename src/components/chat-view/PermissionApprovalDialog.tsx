@@ -133,6 +133,8 @@ function warningText(t: TFunction, kind: PermissionWarningKind): string {
       return t('permission.warning.sandboxNetwork')
     case 'sandbox_credentials':
       return t('permission.warning.sandboxCredentials')
+    case 'sandbox_startup':
+      return t('permission.warning.sandboxStartup')
   }
 }
 
