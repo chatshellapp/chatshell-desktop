@@ -161,7 +161,7 @@ const changedModels = new Set<string>()
 /** OS sandbox backend of this machine, as reported by the backend. */
 export interface SandboxStatus {
   available: boolean
-  backend: 'seatbelt' | 'bubblewrap' | null
+  backend: 'seatbelt' | 'bubblewrap' | 'mxc' | null
 }
 
 const UNAVAILABLE: SandboxStatus = { available: false, backend: null }

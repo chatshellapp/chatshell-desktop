@@ -118,7 +118,7 @@ pub async fn set_bash_environment(passthrough: Vec<String>) -> Result<BashEnviro
 #[derive(Debug, serde::Serialize)]
 pub struct SandboxStatus {
     pub available: bool,
-    /// `seatbelt` or `bubblewrap`, when available.
+    /// `seatbelt`, `bubblewrap`, or `mxc`, when available.
     pub backend: Option<&'static str>,
 }
 
@@ -128,6 +128,7 @@ pub async fn get_sandbox_status() -> Result<SandboxStatus, String> {
     let backend = detect_backend().map(|backend| match backend {
         SandboxBackend::Seatbelt => "seatbelt",
         SandboxBackend::Bubblewrap(_) => "bubblewrap",
+        SandboxBackend::Mxc { .. } => "mxc",
     });
     Ok(SandboxStatus {
         available: backend.is_some(),
