@@ -568,6 +568,7 @@ pub fn run() {
             commands::get_setting,
             commands::prepare_svg_figure,
             commands::set_setting,
+            commands::get_all_settings,
             commands::is_obscura_available,
             commands::is_chrome_available,
             commands::get_system_locales,
