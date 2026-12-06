@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { toast } from 'sonner'
 import { CloudCog, CloudUpload, KeyRound, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,19 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { syncErrorCopy } from '@/lib/sync-error'
 import { SyncOnboardingCard } from '@/components/sync/sync-onboarding-card'
-import { useSyncSetupStore } from '@/stores/syncSetupStore'
+import { useSyncSetupStore, type ICloudTransferIssue } from '@/stores/syncSetupStore'
+
+/** User-facing text for an iCloud Drive transfer problem. */
+function transferIssueText(t: TFunction<'sync'>, issue: ICloudTransferIssue): string {
+  switch (issue.kind) {
+    case 'upload_failed':
+      return t('settings.transferUploadFailed', { detail: issue.detail })
+    case 'download_failed':
+      return t('settings.transferDownloadFailed', { detail: issue.detail })
+    case 'upload_stalled':
+      return t('settings.transferUploadStalled', { minutes: issue.minutes })
+  }
+}
 
 /**
  * Settings surface for sync enablement (ADR 04 §7): status, re-enable,
@@ -48,6 +61,7 @@ export function SyncSettingsSection() {
   const containerAvailable = info?.container_available ?? false
   const needsPassphrase = info?.needs_passphrase ?? false
   const lastError = info?.last_pass_error ?? null
+  const transferIssue = info?.icloud_transfer_issue ?? null
 
   // The sync state was loaded once at launch; the user may have signed
   // into iCloud since (the onboarding notice and the hint here both point
@@ -83,14 +97,21 @@ export function SyncSettingsSection() {
     }
   }
 
+  /** A pass that finished locally is not a success when iCloud Drive is not
+   * transferring: say so instead of a green "Sync finished". */
+  function reportPassResult(action: string, rows: number) {
+    const issue = useSyncSetupStore.getState().info?.icloud_transfer_issue ?? null
+    const done = t('settings.syncNowDone', { action, rows })
+    if (issue) toast.warning(`${done}. ${transferIssueText(t, issue)}`)
+    else toast.success(done)
+  }
+
   async function handleSyncNow() {
     setBusy(true)
     try {
       const result = await syncNow()
       if (result.enabled) {
-        toast.success(
-          t('settings.syncNowDone', { action: result.action, rows: result.rows_merged })
-        )
+        reportPassResult(result.action, result.rows_merged)
       } else {
         toast.info(t('settings.statusDisabled'))
       }
@@ -106,9 +127,7 @@ export function SyncSettingsSection() {
     try {
       const result = await forcePublish()
       if (result.enabled) {
-        toast.success(
-          t('settings.syncNowDone', { action: result.action, rows: result.rows_merged })
-        )
+        reportPassResult(result.action, result.rows_merged)
       } else {
         toast.info(t('settings.statusDisabled'))
       }
@@ -157,6 +176,11 @@ export function SyncSettingsSection() {
         {enabled && lastError && (
           <p className="text-sm text-destructive max-w-md">
             {t('settings.lastErrorPrefix')} {lastError}
+          </p>
+        )}
+        {enabled && transferIssue && (
+          <p className="text-sm text-warning max-w-md" role="status">
+            {transferIssueText(t, transferIssue)}
           </p>
         )}
         {!enabled && info !== null && !containerAvailable && (

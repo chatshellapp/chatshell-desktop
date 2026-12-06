@@ -21,6 +21,7 @@ function syncInfo(overrides: Partial<SyncSetupStateInfo> = {}): SyncSetupStateIn
     group_exists: false,
     engine_active: false,
     last_pass_error: null,
+    icloud_transfer_issue: null,
     ...overrides,
   }
 }

@@ -4,6 +4,11 @@ import { invoke } from '@tauri-apps/api/core'
 import i18n from '@/lib/i18n'
 import { useSyncSetupStore, type SyncSetupStateInfo } from '@/stores/syncSetupStore'
 import { SyncSettingsSection } from '@/components/sync/sync-settings-section'
+import { toast } from 'sonner'
+
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
+}))
 
 const mockedInvoke = vi.mocked(invoke)
 
@@ -17,6 +22,7 @@ function syncInfo(overrides: Partial<SyncSetupStateInfo> = {}): SyncSetupStateIn
     group_exists: false,
     engine_active: false,
     last_pass_error: null,
+    icloud_transfer_issue: null,
     ...overrides,
   }
 }
@@ -37,6 +43,7 @@ describe('SyncSettingsSection', () => {
   })
 
   beforeEach(() => {
+    vi.clearAllMocks()
     mockedInvoke.mockReset()
     useSyncSetupStore.setState({ info: null, lockedEvent: false })
   })
@@ -115,5 +122,47 @@ describe('SyncSettingsSection', () => {
 
     expect(await screen.findByRole('button', { name: 'Turn on sync' })).toBeInTheDocument()
     expect(screen.queryByText(/iCloud Drive is not available on this device/)).toBeNull()
+  })
+
+  it('shows an iCloud upload stall while sync is on', () => {
+    useSyncSetupStore.setState({
+      info: syncInfo({
+        enabled: true,
+        onboarded: true,
+        engine_active: true,
+        icloud_transfer_issue: { kind: 'upload_stalled', minutes: 42 },
+      }),
+    })
+    mockInvokeByCommand({ get_sync_setup_state: useSyncSetupStore.getState().info })
+
+    render(<SyncSettingsSection />)
+
+    expect(screen.getByRole('status').textContent).toContain(
+      "iCloud Drive has not uploaded this device's changes for 42 minutes"
+    )
+  })
+
+  it('warns instead of reporting success when Sync now finishes but iCloud is not uploading', async () => {
+    // Incident 2026-12-05: every pass "flushed" locally while the Mac's
+    // iCloud account could not get a CloudKit token, so nothing reached
+    // the other devices. A green "Sync finished" hid that.
+    const stalled = syncInfo({
+      enabled: true,
+      onboarded: true,
+      engine_active: true,
+      icloud_transfer_issue: { kind: 'upload_failed', detail: 'auth token' },
+    })
+    mockInvokeByCommand({
+      get_sync_setup_state: stalled,
+      sync_now: { enabled: true, action: 'flushed', rows_merged: 0, republished: true },
+    })
+    useSyncSetupStore.setState({ info: stalled })
+
+    render(<SyncSettingsSection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled())
+    expect(vi.mocked(toast.warning).mock.calls[0][0]).toContain('cannot upload')
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

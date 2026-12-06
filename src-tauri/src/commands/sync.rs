@@ -125,6 +125,10 @@ pub struct SyncSetupState {
     /// broke" signal the escape hatches (Sync now / Force publish /
     /// passphrase) exist for. `None` after a successful pass.
     pub last_pass_error: Option<String>,
+    /// iCloud Drive is not moving the sync snapshot (upload/download error
+    /// or an upload stalled past the threshold). A pass can succeed locally
+    /// while this is set: peers then never see this device's state.
+    pub icloud_transfer_issue: Option<crate::icloud_transfer::ICloudTransferIssue>,
 }
 
 fn wiring(app: &tauri::AppHandle) -> Result<crate::sync::SyncWiring, String> {
@@ -165,6 +169,13 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
         .lock()
         .map(|guard| guard.is_some())
         .unwrap_or(false);
+    let icloud_transfer_issue = if settings.enabled {
+        container
+            .as_ref()
+            .and_then(|(dir, _)| crate::icloud_transfer::snapshot_transfer_issue(dir))
+    } else {
+        None
+    };
     Ok(SyncSetupState {
         enabled: settings.enabled,
         onboarded: settings.onboarded,
@@ -174,6 +185,7 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
         group_exists,
         engine_active,
         last_pass_error: settings.last_pass_error,
+        icloud_transfer_issue,
     })
 }
 

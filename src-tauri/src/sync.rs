@@ -235,6 +235,15 @@ pub async fn run_sync_pass(
         tracing::info!("Sync flushed pending local writes");
     }
 
+    if let Some(dir) = engine
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|e| e.cloud_dir().to_path_buf()))
+    {
+        let issue = crate::icloud_transfer::snapshot_transfer_issue(&dir);
+        crate::icloud_transfer::log_transfer_change(&issue);
+    }
+
     if outcome.rows_merged > 0 || SKILLS_PENDING_FETCH.load(std::sync::atomic::Ordering::Relaxed) {
         reconcile_skills_after_pass(&app).await;
     }

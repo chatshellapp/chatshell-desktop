@@ -3,6 +3,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { logger } from '@/lib/logger'
 
+/** iCloud Drive is not moving the sync snapshot (mirrors the Rust
+ * `ICloudTransferIssue`, serde-tagged by `kind`). */
+export type ICloudTransferIssue =
+  | { kind: 'upload_failed'; detail: string }
+  | { kind: 'download_failed'; detail: string }
+  | { kind: 'upload_stalled'; minutes: number }
+
 /** Field names mirror the Rust struct's serde serialization (snake_case,
  * matching the project's other Tauri bindings e.g. BlobFetchStatus). */
 export interface SyncSetupStateInfo {
@@ -16,6 +23,9 @@ export interface SyncSetupStateInfo {
   engine_active: boolean
   /** Last failed pass (auto or manual), surfaced as the escape-hatch cue. */
   last_pass_error: string | null
+  /** iCloud Drive transfer problem; a pass can succeed locally while this
+   * is set, and peers then never see this device's state. */
+  icloud_transfer_issue: ICloudTransferIssue | null
 }
 
 /** Outcome of `sync_now` / `force_sync_publish`. */
