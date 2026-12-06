@@ -3,6 +3,7 @@ pub mod blob_sync;
 pub mod commands;
 mod crypto;
 pub mod db;
+pub mod icloud_transfer;
 mod keychain;
 mod language_detect;
 mod llm;
