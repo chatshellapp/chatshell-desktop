@@ -115,6 +115,15 @@ pub struct SyncSetupState {
     /// The non-blocking "history locked — enter sync passphrase" banner
     /// should be shown; the app stays fully usable meanwhile.
     pub needs_passphrase: bool,
+    /// How this platform reaches the shared snapshot: `icloud` (macOS) or
+    /// `folder` (Windows, Linux — a user-chosen synced folder).
+    pub provider: crate::sync::SyncProvider,
+    /// The ChatShell data folder in use (`folder` provider only), shown in
+    /// Settings; set even while the folder is unreachable so the UI can say
+    /// which folder went missing.
+    pub sync_folder: Option<String>,
+    /// The sync target is reachable: the iCloud container exists, or the
+    /// chosen sync folder exists.
     pub container_available: bool,
     /// A remote sync group already exists (encrypted artifact present):
     /// joining is the passphrase-unlock path, never a competing bootstrap
@@ -127,7 +136,8 @@ pub struct SyncSetupState {
     pub last_pass_error: Option<String>,
     /// iCloud Drive is not moving the sync snapshot (upload/download error
     /// or an upload stalled past the threshold). A pass can succeed locally
-    /// while this is set: peers then never see this device's state.
+    /// while this is set: peers then never see this device's state. Always
+    /// `None` for the `folder` provider (no system file state to ask).
     pub icloud_transfer_issue: Option<crate::icloud_transfer::ICloudTransferIssue>,
 }
 
@@ -145,6 +155,16 @@ fn wiring(app: &tauri::AppHandle) -> Result<crate::sync::SyncWiring, String> {
         db_path,
         cache_dir,
     })
+}
+
+/// Why no sync target resolved, per provider.
+fn no_target_message() -> &'static str {
+    match crate::sync::SyncProvider::current() {
+        crate::sync::SyncProvider::Icloud => "No sync target available (iCloud container absent)",
+        crate::sync::SyncProvider::Folder => {
+            "No sync target available (choose a sync folder, or reconnect the drive it lives on)"
+        }
+    }
 }
 
 fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncSetupState, String> {
@@ -181,6 +201,14 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
         onboarded: settings.onboarded,
         needs_onboarding: !settings.onboarded && settings.declined_count < 2,
         needs_passphrase,
+        provider: crate::sync::SyncProvider::current(),
+        sync_folder: match crate::sync::SyncProvider::current() {
+            crate::sync::SyncProvider::Folder => settings
+                .folder_path
+                .as_ref()
+                .map(|p| p.display().to_string()),
+            crate::sync::SyncProvider::Icloud => None,
+        },
         container_available: container.is_some(),
         group_exists,
         engine_active,
@@ -228,7 +256,7 @@ pub async fn complete_sync_onboarding(
     }
     let wiring = wiring(&app)?;
     let Some((cloud_dir, reason)) = crate::sync::resolve_sync_target(&wiring.app_data_dir) else {
-        return Err("No sync target available (iCloud container absent)".into());
+        return Err(no_target_message().into());
     };
     // A remote artifact means the sync group already exists — joining is
     // the passphrase-unlock path, never a competing mint (ADR 04 §3).
@@ -288,7 +316,7 @@ pub async fn unlock_sync(
     let Some((cloud_dir, _)) = crate::sync::resolve_sync_target(&wiring.app_data_dir) else {
         return Err(SyncCommandError::failed(
             "No sync target available",
-            "iCloud container absent",
+            no_target_message(),
         ));
     };
     match sync_crypto_state::unlock_with_passphrase(&wiring.app_data_dir, &cloud_dir, &passphrase) {
@@ -343,7 +371,7 @@ pub async fn try_join_sync(
 ) -> Result<SyncSetupState, String> {
     let wiring = wiring(&app)?;
     let Some((cloud_dir, _)) = crate::sync::resolve_sync_target(&wiring.app_data_dir) else {
-        return Err("No sync target available".into());
+        return Err(no_target_message().into());
     };
     if !sync_crypto_state::artifact_path(&cloud_dir).is_file() {
         return Err("No existing sync group on this account".into());
@@ -402,6 +430,50 @@ pub async fn disable_sync(
     .map_err(|e| format!("Disable failed: {e:#}"))?;
     wiring.drop_engine(&state.sync_engine);
     Ok(summary)
+}
+
+/// Choose (or change) the sync folder (`folder` provider: Windows, Linux).
+/// `path` is the folder the user picked; the ChatShell data folder is
+/// created inside it unless the pick already is one (a second device
+/// pointing at the folder the first one created). Validated for
+/// writability here so a bad pick fails at selection time.
+///
+/// Changing the folder while sync is on drops the engine and re-runs the
+/// content-key ladder against the new location: an empty folder receives
+/// this device's group (cached chain publishes the first artifact), a
+/// folder holding another group's artifact fails to unwrap and lands on
+/// the passphrase rung — never a silent overwrite.
+#[tauri::command]
+pub async fn set_sync_folder(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<SyncSetupState, String> {
+    if crate::sync::SyncProvider::current() != crate::sync::SyncProvider::Folder {
+        return Err("This platform syncs through iCloud Drive".into());
+    }
+    let wiring = wiring(&app)?;
+    let picked = std::path::PathBuf::from(path.trim());
+    let dir =
+        tauri::async_runtime::spawn_blocking(move || crate::sync::prepare_sync_folder(&picked))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+    let mut settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
+    let changed = settings.folder_path.as_deref() != Some(dir.as_path());
+    settings.folder_path = Some(dir.clone());
+    if changed {
+        // Errors and lock state belong to the previous location.
+        settings.last_pass_error = None;
+        settings.needs_unlock = false;
+    }
+    sync_crypto_state::save_settings(&wiring.app_data_dir, &settings).map_err(|e| e.to_string())?;
+    tracing::info!("Sync folder set to {}", dir.display());
+    if changed && settings.enabled {
+        wiring.drop_engine(&state.sync_engine);
+        crate::sync::ensure_engine_off_worker(&wiring, &app, &state.sync_engine).await;
+    }
+    current_setup_state(&app, &state)
 }
 
 /// Re-enable after onboarding was completed earlier (settings toggle).

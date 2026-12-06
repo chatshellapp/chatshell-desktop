@@ -616,6 +616,7 @@ pub fn run() {
             commands::enable_sync,
             commands::disable_sync,
             commands::force_sync_publish,
+            commands::set_sync_folder,
             commands::test_mcp_connection,
             commands::test_mcp_stdio_connection,
             commands::disconnect_mcp_server,

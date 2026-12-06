@@ -20,12 +20,17 @@
     "joined": "已加入同步 — 正在拉取云端历史",
     "join": "加入同步",
     "unavailable": "此设备上的 iCloud Drive 不可用，暂时无法开启同步。",
-    "unavailableSettings": "登录你的 iCloud 账户后，随时可以在设置中开启同步。"
+    "unavailableSettings": "登录你的 iCloud 账户后，随时可以在设置中开启同步。",
+    "description_folder": "对话通过你选择的文件夹同步，端到端加密。",
+    "explainer_folder": "ChatShell 可以让你拥有的每台电脑上的对话历史保持一致，使用一个已由同步服务（Dropbox、OneDrive、Google Drive、Syncthing 等）保持更新的文件夹。该文件夹中的副本使用永不离开你设备的密钥加密。",
+    "joinExplainer_folder": "此文件夹中已存在同步的历史。输入其同步口令加入——开启同步的授权依然有效。"
   },
   "errors": {
     "wrongPassphrase": "口令不匹配。请核对首次开启同步时保存的口令。",
     "corruptData": "iCloud Drive 中的同步数据似乎已损坏，或是由更新版本的 ChatShell 写入。请在所有设备上更新应用后重试。",
-    "failed": "操作失败。请检查与 iCloud Drive 的连接后重试。"
+    "failed": "操作失败。请检查与 iCloud Drive 的连接后重试。",
+    "corruptData_folder": "同步文件夹中的同步数据似乎已损坏，或是由更新版本的 ChatShell 写入。请在所有设备上更新应用后重试。",
+    "failed_folder": "操作失败。请确认同步文件夹可以访问后重试。"
   },
   "locked": {
     "banner": "云同步正在等待你的同步口令。本设备上的一切照常可用。",
@@ -58,6 +63,20 @@
     "deleteTitle": "删除云端数据？",
     "deleteDescription": "这将从 iCloud Drive 移除加密快照与附件存储。你的其他设备将停止接收更新。本设备上的数据不受影响。此操作不可撤销。",
     "deleteCancel": "取消",
-    "deleteConfirm": "删除云端数据"
+    "deleteConfirm": "删除云端数据",
+    "description_folder": "通过由同步服务保持更新的文件夹进行加密对话同步。该文件夹中的副本在没有你设备上持有的密钥时无法读取。",
+    "forcePublishHint_folder": "即使同步认为已是最新，也会将本设备的完整状态重新写入同步文件夹。当其他设备缺少最近更改时使用。",
+    "deleteDescription_folder": "这将从同步文件夹中移除加密快照与附件存储。你的其他设备将停止接收更新。本设备上的数据不受影响。此操作不可撤销。"
+  },
+  "folder": {
+    "label": "同步文件夹",
+    "choose": "选择文件夹",
+    "change": "更换文件夹",
+    "none": "尚未选择文件夹",
+    "dialogTitle": "选择同步文件夹",
+    "explainer": "选择一个由同步服务在你所有电脑上保持更新的文件夹，例如 Dropbox、OneDrive、Google Drive、Nextcloud、Syncthing 或网络共享。ChatShell 会在其中的“ChatShell Sync”文件夹里存放加密数据。",
+    "otherDevices": "在你的其他 Windows 和 Linux 电脑上选择同一个文件夹即可加入。iPhone、iPad 和 Mac 通过 iCloud 云盘同步，不会读取此文件夹。",
+    "missing": "无法访问同步文件夹 {{path}}。请重新连接其所在的磁盘、确认同步服务正在运行，或选择其他文件夹。",
+    "error": "无法使用该文件夹：{{detail}}"
   }
 }

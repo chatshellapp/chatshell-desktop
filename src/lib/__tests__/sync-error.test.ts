@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import i18n from '@/lib/i18n'
 import zhSync from '@/locales/zh-CN/sync.json'
 import { syncErrorCopy } from '@/lib/sync-error'
+import { useSyncSetupStore, type SyncSetupStateInfo } from '@/stores/syncSetupStore'
 
 /** The rejection shape the Rust `SyncCommandError` serializes to. */
 function typedError(code: string, message = 'detail') {
@@ -24,6 +25,20 @@ describe('syncErrorCopy', () => {
       "That didn't work. Check your connection to iCloud Drive and try again."
     )
   })
+  it('names the sync folder instead of iCloud Drive for the folder provider', () => {
+    useSyncSetupStore.setState({
+      info: { provider: 'folder' } as SyncSetupStateInfo,
+    })
+    try {
+      expect(syncErrorCopy(typedError('failed'))).toBe(
+        "That didn't work. Check that your sync folder is reachable and try again."
+      )
+      expect(syncErrorCopy(typedError('corruptData'))).toContain('in your sync folder')
+    } finally {
+      useSyncSetupStore.setState({ info: null })
+    }
+  })
+
   it('passes legacy string rejections through unchanged', () => {
     // Pre-typed-error backend strings and unexpected shapes must not be
     // swallowed — the raw message stays visible for diagnostics.

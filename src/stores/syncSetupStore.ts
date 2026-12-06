@@ -10,6 +10,10 @@ export type ICloudTransferIssue =
   | { kind: 'download_failed'; detail: string }
   | { kind: 'upload_stalled'; minutes: number }
 
+/** How this platform reaches the shared snapshot: the iCloud Drive
+ * container (macOS) or a user-chosen synced folder (Windows, Linux). */
+export type SyncProvider = 'icloud' | 'folder'
+
 /** Field names mirror the Rust struct's serde serialization (snake_case,
  * matching the project's other Tauri bindings e.g. BlobFetchStatus). */
 export interface SyncSetupStateInfo {
@@ -17,6 +21,11 @@ export interface SyncSetupStateInfo {
   onboarded: boolean
   needs_onboarding: boolean
   needs_passphrase: boolean
+  provider: SyncProvider
+  /** ChatShell data folder in use (`folder` provider only); set even while
+   * the folder is unreachable. */
+  sync_folder: string | null
+  /** The sync target is reachable (iCloud container or sync folder). */
   container_available: boolean
   /** A remote sync group exists — joining is unlock, never bootstrap. */
   group_exists: boolean
@@ -47,6 +56,9 @@ interface SyncSetupStore {
   declineOnboarding: () => Promise<void>
   unlock: (passphrase: string) => Promise<void>
   enable: () => Promise<void>
+  /** Choose or change the sync folder (`folder` provider). `path` is the
+   * folder the user picked; the backend nests the ChatShell data folder. */
+  setFolder: (path: string) => Promise<void>
   /** Silent ladder adoption for joining an existing group; rejects with
    * "Passphrase required" when only the passphrase rung is left. */
   tryJoin: () => Promise<void>
@@ -130,6 +142,11 @@ export const useSyncSetupStore = create<SyncSetupStore>((set, get) => ({
 
   enable: async () => {
     const info = await invoke<SyncSetupStateInfo>('enable_sync')
+    set({ info, lockedEvent: info.needs_passphrase })
+  },
+
+  setFolder: async (path: string) => {
+    const info = await invoke<SyncSetupStateInfo>('set_sync_folder', { path })
     set({ info, lockedEvent: info.needs_passphrase })
   },
 

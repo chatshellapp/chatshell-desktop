@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
 import i18n from '@/lib/i18n'
 import { useOnboardingStore } from '@/stores/onboardingStore'
 import { useSyncSetupStore, type SyncSetupStateInfo } from '@/stores/syncSetupStore'
@@ -17,6 +18,8 @@ function syncInfo(overrides: Partial<SyncSetupStateInfo> = {}): SyncSetupStateIn
     onboarded: false,
     needs_onboarding: true,
     needs_passphrase: false,
+    provider: 'icloud',
+    sync_folder: null,
     container_available: true,
     group_exists: false,
     engine_active: false,
@@ -364,5 +367,56 @@ describe('standalone launch-time dialog', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Not now' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('asks for a sync folder instead of mentioning iCloud on Windows and Linux', async () => {
+    // Folder provider, nothing chosen yet: the card must not talk about
+    // iCloud, and picking a folder must continue into the bootstrap step.
+    const chosen = syncInfo({
+      provider: 'folder',
+      sync_folder: 'C:\\Users\\me\\Dropbox\\ChatShell Sync',
+    })
+    mockInvokeByCommand({ set_sync_folder: chosen })
+    vi.mocked(open).mockResolvedValue('C:\\Users\\me\\Dropbox')
+    useSyncSetupStore.setState({
+      info: syncInfo({ provider: 'folder', container_available: false }),
+    })
+
+    renderDialogs()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).not.toContain('iCloud Drive is not available')
+    expect(dialog.textContent).toContain('a folder you choose')
+    expect(within(dialog).queryByRole('button', { name: /set up encryption/i })).toBeNull()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Choose folder' }))
+
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith('set_sync_folder', {
+        path: 'C:\\Users\\me\\Dropbox',
+      })
+    )
+    expect(
+      await within(dialog).findByRole('button', { name: /set up encryption/i })
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId('sync-folder-path').textContent).toBe(
+      'C:\\Users\\me\\Dropbox\\ChatShell Sync'
+    )
+  })
+
+  it('says which sync folder went missing', async () => {
+    useSyncSetupStore.setState({
+      info: syncInfo({
+        provider: 'folder',
+        sync_folder: '/mnt/nas/ChatShell Sync',
+        container_available: false,
+      }),
+    })
+
+    renderDialogs()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('The sync folder /mnt/nas/ChatShell Sync is not reachable')
+    expect(within(dialog).getByRole('button', { name: 'Change folder' })).toBeInTheDocument()
   })
 })

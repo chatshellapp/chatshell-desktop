@@ -56,7 +56,8 @@ pub struct AppState {
     pub pending_oauth: PendingOAuthMap,
     pub bash_session_manager: Arc<BashSessionManager>,
     pub capabilities_cache: Arc<CapabilitiesCache>,
-    /// Snapshot-sync engine against the iCloud container, when present.
+    /// Snapshot-sync engine against the sync target (iCloud container or
+    /// sync folder), when present.
     pub sync_engine: Arc<std::sync::Mutex<Option<crate::sync::SyncEngine>>>,
     /// Tool approval gate: pending UI round trips (keyed by request id).
     pub approval_registry: Arc<crate::llm::permission::ApprovalRegistry>,
