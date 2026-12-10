@@ -8,6 +8,12 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-10
+
+### Fixed
+
+- Windows builds no longer include the diagnostic data component of Microsoft's sandbox (MXC), so the Windows sandbox sends no diagnostic data to Microsoft.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added
@@ -500,7 +506,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.10.2...v0.11.0
