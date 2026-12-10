@@ -8,6 +8,20 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- Sync on Windows and Linux. Pick a folder kept up to date by Dropbox, OneDrive, Google Drive, Syncthing, Nextcloud, or a network share, and ChatShell syncs its encrypted snapshot through it. Onboarding asks for the folder first, and Settings shows and changes it.
+- On Windows, the bash tool runs in PowerShell, and tool calls run in the Windows MXC sandbox where it is available. Settings shows the sandbox status.
+- Sync settings warn when iCloud Drive is not uploading or downloading the snapshot, and Sync now and Force publish show a warning instead of reporting success.
+
+### Fixed
+
+- Settings screens show the stored values again. For example, Settings > Permissions showed Ask when the default permission mode was Auto.
+- Web search no longer waits about two minutes on a search engine the machine cannot reach. It moves on to the next engine and notes why the first was skipped.
+- A figure whose closing fence the model left out now renders, and the rest of the reply shows as normal text instead of disappearing into the figure.
+
 ## [0.12.0] - 2026-11-18
 
 ### Added
@@ -486,7 +500,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.10.1...v0.10.2
