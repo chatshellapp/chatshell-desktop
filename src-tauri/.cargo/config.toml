@@ -3,3 +3,9 @@
 TS_RS_EXPORT_DIR = { value = "../src/types/generated", relative = true }
 # Model DTOs use i64 for token counts; the frontend treats them as number
 TS_RS_LARGE_INT = "number"
+# MXC (Windows sandbox): build its telemetry unrouted. When this is unset,
+# Windows release builds link Microsoft's signed telemetry component and can
+# send MXC diagnostic events; empty forces an unrouted build. `force` keeps a
+# stray environment variable from re-enabling routing. CI checks the result
+# (build.yml, "Verify MXC telemetry is unrouted").
+MXC_TELEMETRY_COMPONENT_PATH = { value = "", force = true }
