@@ -11,7 +11,8 @@
 //! Enablement is device-local (a JSON record in the app data dir, never a
 //! synced table): silent-on is rejected — enabling includes consent, the
 //! passphrase bootstrap, and recovery education, and cloud artifacts consume
-//! the user's iCloud quota.
+//! the user's storage quota (iCloud Drive, or the provider behind the sync
+//! folder on Windows and Linux).
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,11 @@ pub struct SyncSettings {
     pub unlock_attempts: u32,
     /// Unix seconds of the first attempt in the current window (0 = none).
     pub unlock_window_start: i64,
+    /// Sync folder chosen by the user on platforms without iCloud Drive
+    /// (Windows, Linux): a directory kept in sync by a third-party client
+    /// (Dropbox, OneDrive, Google Drive, Syncthing, Nextcloud, a network
+    /// share). Already resolved to the ChatShell data folder inside it.
+    pub folder_path: Option<PathBuf>,
 }
 
 /// Wrong-passphrase unlock budget (ADR 04 §3 rule 3): at most this many
@@ -349,7 +355,7 @@ pub fn disable_sync(
     }
     let Some(cloud_dir) = cloud_dir else {
         save_settings(app_data_dir, &settings)?;
-        return Ok("Stopped publishing (no cloud container was present).".into());
+        return Ok("Stopped publishing (the sync location was not reachable).".into());
     };
     let mut removed = 0usize;
     if let Err(err) = std::fs::remove_file(artifact_path(cloud_dir)) {

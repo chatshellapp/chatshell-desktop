@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { syncErrorCopy } from '@/lib/sync-error'
 import { SyncOnboardingCard } from '@/components/sync/sync-onboarding-card'
+import { SyncFolderPicker } from '@/components/sync/sync-folder-picker'
 import { useSyncSetupStore, type ICloudTransferIssue } from '@/stores/syncSetupStore'
 
 /** User-facing text for an iCloud Drive transfer problem. */
@@ -42,9 +43,12 @@ function transferIssueText(t: TFunction<'sync'>, issue: ICloudTransferIssue): st
  * This is also the always-available entry for a user who declined the
  * onboarding card (after the re-ask budget is spent, the ONLY entry):
  * "Turn on sync" opens the same onboarding card the launch dialog shows,
- * so consent + passphrase bootstrap + join are never bypassed. Without an
- * iCloud account (no sync container) no entry is offered — only an
- * explanatory hint.
+ * so consent + passphrase bootstrap + join are never bypassed.
+ *
+ * On macOS the transport is iCloud Drive: without an iCloud account (no
+ * sync container) no entry is offered — only an explanatory hint. On
+ * Windows and Linux the transport is a user-chosen synced folder, picked
+ * (or changed) right here; "Turn on sync" appears once it is reachable.
  */
 export function SyncSettingsSection() {
   const { t } = useTranslation('sync')
@@ -62,6 +66,10 @@ export function SyncSettingsSection() {
   const needsPassphrase = info?.needs_passphrase ?? false
   const lastError = info?.last_pass_error ?? null
   const transferIssue = info?.icloud_transfer_issue ?? null
+  const folderProvider = info?.provider === 'folder'
+  const syncFolder = info?.sync_folder ?? null
+  // Provider-specific copy: `_folder` keys override the iCloud wording.
+  const copy = { context: folderProvider ? 'folder' : undefined }
 
   // The sync state was loaded once at launch; the user may have signed
   // into iCloud since (the onboarding notice and the hint here both point
@@ -166,7 +174,7 @@ export function SyncSettingsSection() {
           <CloudCog className="h-4 w-4" />
           {t('settings.title')}
         </Label>
-        <p className="text-xs text-muted-foreground max-w-md">{t('settings.description')}</p>
+        <p className="text-xs text-muted-foreground max-w-md">{t('settings.description', copy)}</p>
         <p className="text-sm">
           {enabled ? t('settings.statusEnabled') : t('settings.statusDisabled')}
           {enabled && needsPassphrase && (
@@ -183,10 +191,24 @@ export function SyncSettingsSection() {
             {transferIssueText(t, transferIssue)}
           </p>
         )}
-        {!enabled && info !== null && !containerAvailable && (
+        {!folderProvider && !enabled && info !== null && !containerAvailable && (
           <p className="text-sm text-muted-foreground max-w-md">{t('settings.icloudRequired')}</p>
         )}
       </div>
+
+      {folderProvider && (
+        <div className="grid gap-2 max-w-md">
+          {syncFolder && !containerAvailable ? (
+            <p className="text-sm text-warning" role="status">
+              {t('folder.missing', { path: syncFolder })}
+            </p>
+          ) : (
+            !syncFolder && <p className="text-sm text-muted-foreground">{t('folder.explainer')}</p>
+          )}
+          <SyncFolderPicker />
+          <p className="text-xs text-muted-foreground">{t('folder.otherDevices')}</p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {!enabled && containerAvailable && onboarded && (
@@ -214,7 +236,7 @@ export function SyncSettingsSection() {
               variant="outline"
               onClick={handleForcePublish}
               disabled={busy}
-              title={t('settings.forcePublishHint')}
+              title={t('settings.forcePublishHint', copy)}
             >
               {busy ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -271,7 +293,7 @@ export function SyncSettingsSection() {
               <KeyRound className="h-5 w-5" />
               {t('settings.deleteTitle')}
             </DialogTitle>
-            <DialogDescription>{t('settings.deleteDescription')}</DialogDescription>
+            <DialogDescription>{t('settings.deleteDescription', copy)}</DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setDeleteOpen(false)} disabled={busy}>

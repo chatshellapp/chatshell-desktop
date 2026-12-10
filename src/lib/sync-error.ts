@@ -1,5 +1,6 @@
 import i18n from '@/lib/i18n'
 import { logger } from '@/lib/logger'
+import { useSyncSetupStore } from '@/stores/syncSetupStore'
 
 /**
  * Error contract for the sync passphrase command (`unlock_sync`),
@@ -30,18 +31,23 @@ export function isSyncCommandError(err: unknown): err is SyncCommandError {
  * Map a sync passphrase command rejection to user-facing copy. Expected
  * outcomes (wrong passphrase, damaged data) render localized guidance;
  * unexpected failures log the raw detail and render the generic retry copy.
- * Legacy untyped rejections pass through unchanged.
+ * The wording follows the platform's provider (iCloud Drive or the sync
+ * folder). Legacy untyped rejections pass through unchanged.
  */
 export function syncErrorCopy(err: unknown): string {
   if (isSyncCommandError(err)) {
+    // Windows and Linux sync through a folder: `_folder` keys replace the
+    // iCloud Drive wording there.
+    const provider = useSyncSetupStore.getState().info?.provider
+    const context = provider === 'folder' ? 'folder' : undefined
     switch (err.code) {
       case 'wrongPassphrase':
         return i18n.t('errors.wrongPassphrase', { ns: 'sync' })
       case 'corruptData':
-        return i18n.t('errors.corruptData', { ns: 'sync' })
+        return i18n.t('errors.corruptData', { ns: 'sync', context })
       case 'failed':
         logger.error('Sync command failed:', err.message)
-        return i18n.t('errors.failed', { ns: 'sync' })
+        return i18n.t('errors.failed', { ns: 'sync', context })
     }
   }
   return err instanceof Error ? err.message : String(err)

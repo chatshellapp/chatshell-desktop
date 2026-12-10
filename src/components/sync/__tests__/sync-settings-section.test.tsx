@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
 import i18n from '@/lib/i18n'
 import { useSyncSetupStore, type SyncSetupStateInfo } from '@/stores/syncSetupStore'
 import { SyncSettingsSection } from '@/components/sync/sync-settings-section'
@@ -18,6 +19,8 @@ function syncInfo(overrides: Partial<SyncSetupStateInfo> = {}): SyncSetupStateIn
     onboarded: false,
     needs_onboarding: false,
     needs_passphrase: false,
+    provider: 'icloud',
+    sync_folder: null,
     container_available: true,
     group_exists: false,
     engine_active: false,
@@ -164,5 +167,47 @@ describe('SyncSettingsSection', () => {
     await waitFor(() => expect(toast.warning).toHaveBeenCalled())
     expect(vi.mocked(toast.warning).mock.calls[0][0]).toContain('cannot upload')
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('lets Windows and Linux users pick a sync folder before turning sync on', async () => {
+    const none = syncInfo({ provider: 'folder', container_available: false })
+    const chosen = syncInfo({
+      provider: 'folder',
+      sync_folder: '/home/me/Dropbox/ChatShell Sync',
+    })
+    mockInvokeByCommand({ get_sync_setup_state: none, set_sync_folder: chosen })
+    vi.mocked(open).mockResolvedValue('/home/me/Dropbox')
+    useSyncSetupStore.setState({ info: none })
+
+    render(<SyncSettingsSection />)
+
+    expect(screen.queryByText(/iCloud Drive is not available/)).toBeNull()
+    expect(screen.queryByText(/through iCloud Drive \(ADR/)).toBeNull()
+    expect(screen.getByText('No folder chosen')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn on sync' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }))
+
+    expect(await screen.findByRole('button', { name: 'Turn on sync' })).toBeInTheDocument()
+    expect(screen.getByTestId('sync-folder-path').textContent).toBe(
+      '/home/me/Dropbox/ChatShell Sync'
+    )
+    expect(screen.getByRole('button', { name: 'Change folder' })).toBeInTheDocument()
+  })
+
+  it('surfaces a folder that cannot be used', async () => {
+    const none = syncInfo({ provider: 'folder', container_available: false })
+    mockedInvoke.mockImplementation(((cmd: string) =>
+      cmd === 'set_sync_folder'
+        ? Promise.reject('The folder is not writable: /readonly/ChatShell Sync')
+        : Promise.resolve(none)) as never)
+    vi.mocked(open).mockResolvedValue('/readonly')
+    useSyncSetupStore.setState({ info: none })
+
+    render(<SyncSettingsSection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('not writable')
   })
 })

@@ -20,12 +20,17 @@
     "joined": "Sync joined — pulling your cloud history",
     "join": "Join sync",
     "unavailable": "iCloud Drive is not available on this device, so sync cannot be turned on right now.",
-    "unavailableSettings": "Sign in to your iCloud account, then turn on sync any time in Settings."
+    "unavailableSettings": "Sign in to your iCloud account, then turn on sync any time in Settings.",
+    "description_folder": "Your conversations sync through a folder you choose, end-to-end encrypted.",
+    "explainer_folder": "ChatShell can keep your conversation history consistent on every computer you own, using a folder that your sync service (Dropbox, OneDrive, Google Drive, Syncthing, ...) already keeps up to date. The copy in that folder is encrypted with a key that never leaves your devices.",
+    "joinExplainer_folder": "This folder already holds a synced history. Enter its sync passphrase to join — your consent to sync still applies."
   },
   "errors": {
     "wrongPassphrase": "That passphrase doesn't match. Check the phrase you saved when sync was first enabled.",
     "corruptData": "The synced data in iCloud Drive appears damaged or was written by a newer version of ChatShell. Update the app on every device and try again.",
-    "failed": "That didn't work. Check your connection to iCloud Drive and try again."
+    "failed": "That didn't work. Check your connection to iCloud Drive and try again.",
+    "corruptData_folder": "The synced data in your sync folder appears damaged or was written by a newer version of ChatShell. Update the app on every device and try again.",
+    "failed_folder": "That didn't work. Check that your sync folder is reachable and try again."
   },
   "locked": {
     "banner": "Cloud sync is waiting for your sync passphrase. Everything on this device keeps working.",
@@ -58,6 +63,20 @@
     "deleteTitle": "Delete cloud data?",
     "deleteDescription": "This removes the encrypted snapshot and attachment store from iCloud Drive. Your other devices stop receiving updates. Data on this device is untouched. This cannot be undone.",
     "deleteCancel": "Cancel",
-    "deleteConfirm": "Delete cloud data"
+    "deleteConfirm": "Delete cloud data",
+    "description_folder": "Encrypted conversation sync through a folder that your sync service keeps up to date. The copy in that folder is unreadable without a key held on your devices.",
+    "forcePublishHint_folder": "Re-sends this device's full state to the sync folder even if sync thinks it is up to date. Use it when another device is missing recent changes.",
+    "deleteDescription_folder": "This removes the encrypted snapshot and attachment store from the sync folder. Your other devices stop receiving updates. Data on this device is untouched. This cannot be undone."
+  },
+  "folder": {
+    "label": "Sync folder",
+    "choose": "Choose folder",
+    "change": "Change folder",
+    "none": "No folder chosen",
+    "dialogTitle": "Choose a sync folder",
+    "explainer": "Choose a folder that a sync service keeps up to date on all your computers — for example Dropbox, OneDrive, Google Drive, Nextcloud, Syncthing, or a network share. ChatShell stores its encrypted data in a “ChatShell Sync” folder inside it.",
+    "otherDevices": "On your other Windows and Linux computers, choose the same folder to join. iPhone, iPad, and Mac sync through iCloud Drive and do not read this folder.",
+    "missing": "The sync folder {{path}} is not reachable. Reconnect the drive it lives on, make sure your sync service is running, or choose another folder.",
+    "error": "Could not use that folder: {{detail}}"
   }
 }

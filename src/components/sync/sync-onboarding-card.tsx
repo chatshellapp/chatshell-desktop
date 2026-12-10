@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Cloud, CloudOff, Copy, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { SyncFolderPicker } from '@/components/sync/sync-folder-picker'
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -19,6 +20,12 @@ import { logger } from '@/lib/logger'
  * sync is fully invisible; declining is treated as off and asked about once
  * more at the next launch, then becomes a settings item only.
  *
+ * The transport depends on the platform: macOS syncs through the iCloud
+ * Drive container; Windows and Linux sync through a folder the user picks
+ * (kept up to date by Dropbox, OneDrive, Google Drive, Syncthing, ...).
+ * For the folder provider, picking the folder is the first step; everything
+ * after it (join an existing group, or bootstrap a new one) is shared.
+ *
  * State lives and dies with the mount: the card is only rendered while the
  * offer is open, so closing unmounts and resets it.
  */
@@ -35,11 +42,17 @@ export function SyncOnboardingCard({ onDone }: { onDone?: () => void }) {
   const [joinMode, setJoinMode] = useState(false)
   const [joinPassphrase, setJoinPassphrase] = useState('')
   const [errorText, setErrorText] = useState<string | null>(null)
-  // No sync container (no iCloud account): no consent can be collected,
-  // so the card degrades to a skippable notice — sync exists, turn it on
-  // in Settings after signing in. group_exists is impossible without a
-  // container, so this never competes with the join path.
+  const folderProvider = info?.provider === 'folder'
+  // Provider-specific copy: `_folder` keys override the iCloud wording.
+  const copy = { context: folderProvider ? 'folder' : undefined }
+  // No reachable sync target. With iCloud (no account signed in) no
+  // consent can be collected, so the card degrades to a skippable notice —
+  // turn it on in Settings after signing in. With the folder provider the
+  // card asks for the folder instead. group_exists is impossible without a
+  // target, so neither competes with the join path.
   const unavailable = info?.container_available === false
+  const needsFolder = folderProvider && unavailable
+  const folderMissing = needsFolder && Boolean(info?.sync_folder)
 
   useEffect(() => {
     if (info?.group_exists && passphrase === null && !joinMode) {
@@ -113,17 +126,29 @@ export function SyncOnboardingCard({ onDone }: { onDone?: () => void }) {
           <Cloud className="h-5 w-5" />
           {t('onboarding.title')}
         </DialogTitle>
-        <DialogDescription>{t('onboarding.description')}</DialogDescription>
+        <DialogDescription>{t('onboarding.description', copy)}</DialogDescription>
       </DialogHeader>
 
-      {unavailable ? (
+      {needsFolder ? (
+        <div className="space-y-4">
+          {folderMissing ? (
+            <p className="text-sm text-warning">
+              {t('folder.missing', { path: info?.sync_folder ?? '' })}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t('folder.explainer')}</p>
+          )}
+          <p className="text-xs text-muted-foreground">{t('folder.otherDevices')}</p>
+          <SyncFolderPicker variant="default" />
+        </div>
+      ) : unavailable ? (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('onboarding.unavailable')}</p>
           <p className="text-sm text-muted-foreground">{t('onboarding.unavailableSettings')}</p>
         </div>
       ) : joinMode ? (
         <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">{t('onboarding.joinExplainer')}</p>
+          <p className="text-sm text-muted-foreground">{t('onboarding.joinExplainer', copy)}</p>
           <Input
             type="password"
             value={joinPassphrase}
@@ -135,7 +160,7 @@ export function SyncOnboardingCard({ onDone }: { onDone?: () => void }) {
         </div>
       ) : passphrase === null ? (
         <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">{t('onboarding.explainer')}</p>
+          <p className="text-sm text-muted-foreground">{t('onboarding.explainer', copy)}</p>
           <ul className="space-y-2 text-sm text-muted-foreground">
             <li className="flex gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
@@ -146,6 +171,7 @@ export function SyncOnboardingCard({ onDone }: { onDone?: () => void }) {
               {t('onboarding.pointOffDevice')}
             </li>
           </ul>
+          {folderProvider && <SyncFolderPicker />}
         </div>
       ) : (
         <div className="space-y-4">

@@ -1,8 +1,10 @@
 //! Desktop snapshot-sync glue (Phase 3a/3b + ADR 04 enablement).
 //!
 //! The engine itself lives in `chatshell-agent-core::sync`; this module adds
-//! macOS iCloud container detection, the background sync scheduler with the
-//! graded content-key ladder, and re-exports the engine for the app state.
+//! the sync target per platform (macOS iCloud container, or a user-chosen
+//! sync folder on Windows and Linux), the background sync scheduler with
+//! the graded content-key ladder, and re-exports the engine for the app
+//! state.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,11 +35,93 @@ pub struct SyncWiring {
     pub cache_dir: PathBuf,
 }
 
-/// Resolve the current sync target: the iCloud container when provisioned.
-/// Debug builds fall back to a local staging dir so publish/sync_now stay
-/// exercisable; release builds are structurally off without the container
-/// (ADR 04 §7 — the de-facto always-on staging fallback is corrected here).
+/// How this device reaches the shared snapshot. The engine only reads and
+/// writes files in a local directory; the provider decides which directory
+/// and who moves it between devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncProvider {
+    /// macOS: the app's iCloud Drive container (shared with iOS).
+    Icloud,
+    /// Windows and Linux: a user-chosen folder kept in sync by a
+    /// third-party client (Dropbox, OneDrive, Google Drive, Syncthing,
+    /// Nextcloud, a network share).
+    Folder,
+}
+
+impl SyncProvider {
+    /// Provider of this build's platform.
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Icloud
+        } else {
+            Self::Folder
+        }
+    }
+}
+
+/// Name of the ChatShell data folder created inside the folder the user
+/// picks, so the snapshot and blob store never spill into the root of a
+/// Dropbox or OneDrive.
+pub const SYNC_FOLDER_NAME: &str = "ChatShell Sync";
+
+/// Resolve the directory the engine should use for a folder the user
+/// picked. Picking the ChatShell data folder itself (for example on a
+/// second device, after the first one created it) uses it as is; picking
+/// any other folder nests [`SYNC_FOLDER_NAME`] inside it.
+pub fn sync_dir_for_picked_folder(picked: &std::path::Path) -> PathBuf {
+    let is_data_folder = picked.file_name().is_some_and(|n| n == SYNC_FOLDER_NAME)
+        || sync_crypto_state::artifact_path(picked).is_file();
+    if is_data_folder {
+        picked.to_path_buf()
+    } else {
+        picked.join(SYNC_FOLDER_NAME)
+    }
+}
+
+/// Validate a picked folder and create the ChatShell data folder inside
+/// it. Fails when the folder is missing or not writable, so the user gets
+/// the error at selection time instead of on the first sync pass.
+pub fn prepare_sync_folder(picked: &std::path::Path) -> anyhow::Result<PathBuf> {
+    use anyhow::Context as _;
+    if !picked.is_absolute() {
+        anyhow::bail!("The sync folder must be an absolute path");
+    }
+    if !picked.is_dir() {
+        anyhow::bail!("Folder not found: {}", picked.display());
+    }
+    let dir = sync_dir_for_picked_folder(picked);
+    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    let probe = dir.join(format!(".chatshell-write-probe-{}", std::process::id()));
+    std::fs::write(&probe, b"probe")
+        .with_context(|| format!("The folder is not writable: {}", dir.display()))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(dir)
+}
+
+/// Resolve the current sync target for this platform's provider: the
+/// iCloud container when provisioned (macOS), or the user's sync folder
+/// when chosen and reachable (Windows, Linux — an unmounted drive reads as
+/// unavailable, never as an empty group). Debug builds on macOS fall back
+/// to a local staging dir so publish/sync_now stay exercisable without an
+/// iCloud account; release builds are structurally off without a target
+/// (ADR 04 §7).
 pub fn resolve_sync_target(app_data_dir: &std::path::Path) -> Option<(PathBuf, &'static str)> {
+    match SyncProvider::current() {
+        SyncProvider::Icloud => resolve_icloud_target(app_data_dir),
+        SyncProvider::Folder => {
+            let settings = sync_crypto_state::load_settings(app_data_dir);
+            resolve_folder_target(settings.folder_path.as_deref())
+        }
+    }
+}
+
+fn resolve_folder_target(folder: Option<&std::path::Path>) -> Option<(PathBuf, &'static str)> {
+    let dir = folder?;
+    dir.is_dir().then(|| (dir.to_path_buf(), "sync folder"))
+}
+
+fn resolve_icloud_target(app_data_dir: &std::path::Path) -> Option<(PathBuf, &'static str)> {
     if let Some(dir) = detect_icloud_container() {
         return Some((dir, "iCloud container"));
     }
@@ -50,6 +134,7 @@ pub fn resolve_sync_target(app_data_dir: &std::path::Path) -> Option<(PathBuf, &
     }
     #[cfg(not(debug_assertions))]
     {
+        let _ = app_data_dir;
         None
     }
 }
@@ -94,7 +179,14 @@ impl SyncWiring {
             return;
         }
         let Some((cloud_dir, reason)) = resolve_sync_target(&self.app_data_dir) else {
-            tracing::info!("Snapshot sync waiting for the iCloud container");
+            match SyncProvider::current() {
+                SyncProvider::Icloud => {
+                    tracing::info!("Snapshot sync waiting for the iCloud container")
+                }
+                SyncProvider::Folder => {
+                    tracing::info!("Snapshot sync waiting for the sync folder to become reachable")
+                }
+            }
             return;
         };
         if let Ok(guard) = slot.lock()
@@ -665,8 +757,71 @@ mod tests {
     }
 
     #[test]
-    fn resolve_sync_target_uses_container_or_debug_staging() {
+    fn folder_target_requires_a_reachable_folder() {
         let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(resolve_folder_target(None), None, "no folder chosen yet");
+        let missing = tmp.path().join("unmounted");
+        assert_eq!(
+            resolve_folder_target(Some(&missing)),
+            None,
+            "an unreachable folder must read as unavailable, never as an empty group"
+        );
+        assert_eq!(
+            resolve_folder_target(Some(tmp.path())),
+            Some((tmp.path().to_path_buf(), "sync folder"))
+        );
+    }
+
+    #[test]
+    fn picked_folder_nests_the_data_folder_unless_it_is_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A generic folder (e.g. the Dropbox root) gets the data folder.
+        assert_eq!(
+            sync_dir_for_picked_folder(tmp.path()),
+            tmp.path().join(SYNC_FOLDER_NAME)
+        );
+        // Picking the data folder itself uses it as is.
+        let data = tmp.path().join(SYNC_FOLDER_NAME);
+        assert_eq!(sync_dir_for_picked_folder(&data), data);
+        // A renamed folder that already holds a group is used as is too.
+        let renamed = tmp.path().join("chat-sync");
+        std::fs::create_dir_all(&renamed).unwrap();
+        std::fs::write(sync_crypto_state::artifact_path(&renamed), b"x").unwrap();
+        assert_eq!(sync_dir_for_picked_folder(&renamed), renamed);
+    }
+
+    #[test]
+    fn prepare_sync_folder_creates_the_data_folder_and_rejects_bad_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = prepare_sync_folder(tmp.path()).unwrap();
+        assert_eq!(dir, tmp.path().join(SYNC_FOLDER_NAME));
+        assert!(dir.is_dir());
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "the write probe must not be left behind"
+        );
+        assert!(prepare_sync_folder(&tmp.path().join("missing")).is_err());
+        assert!(prepare_sync_folder(std::path::Path::new("relative/dir")).is_err());
+    }
+
+    #[test]
+    fn resolve_sync_target_follows_the_platform_provider() {
+        let tmp = tempfile::tempdir().unwrap();
+        if SyncProvider::current() == SyncProvider::Folder {
+            assert_eq!(resolve_sync_target(tmp.path()), None, "no folder chosen");
+            let folder = prepare_sync_folder(tmp.path()).unwrap();
+            let settings = sync_crypto_state::SyncSettings {
+                folder_path: Some(folder.clone()),
+                ..Default::default()
+            };
+            sync_crypto_state::save_settings(tmp.path(), &settings).unwrap();
+            assert_eq!(
+                resolve_sync_target(tmp.path()),
+                Some((folder, "sync folder"))
+            );
+            return;
+        }
         let target = resolve_sync_target(tmp.path());
         if let Some(container) = detect_icloud_container() {
             assert_eq!(target, Some((container, "iCloud container")));
