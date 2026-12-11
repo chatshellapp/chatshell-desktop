@@ -1,4 +1,4 @@
-use crate::language_detect::{self, LanguageDetection};
+use chatshell_agent_core::language_detect::{self, LanguageDetection};
 
 /// Detects the dominant language of translation input. Runs locally; no
 /// network or model involved.

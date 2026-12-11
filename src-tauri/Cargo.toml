@@ -96,7 +96,6 @@ http = "1"
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 iana-time-zone = "0.1.65"
 sys-locale = "0.3.2"
-whatlang = "0.18.0"
 
 # The Windows sandbox backend (MXC/PSEC): the app executable doubles as the
 # helper that starts the jailed shell (ADR 11, PS-4).
