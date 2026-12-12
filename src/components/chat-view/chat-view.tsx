@@ -236,10 +236,14 @@ export function ChatView() {
       <div
         ref={messagesContainerRef}
         data-transcript-scroll="true"
-        // Stable gutter: a classic scrollbar appearing or disappearing while
-        // content animates would change the width, shift the centered column
-        // sideways, and rewrap the text (which changes heights again).
-        className="flex-1 overflow-y-auto px-4 [overflow-anchor:none] [scrollbar-gutter:stable]"
+        // Always a scrollbar: a classic scrollbar appearing or disappearing
+        // changes the width, shifts the centered column sideways and rewraps
+        // the text. A first turn barely overflows by design (the floor lets
+        // the question reach the top), so any height change above toggled
+        // it for a frame. `scrollbar-gutter: stable` did not hold in the
+        // app's WebKit; `overflow-y: scroll` keeps the space in every
+        // engine, and overlay scrollbars are unaffected.
+        className="flex-1 overflow-y-scroll px-4 [overflow-anchor:none] [scrollbar-gutter:stable]"
         onScroll={handleScroll}
       >
         {/* Transcript content: rows, then the last-turn floor (sized by
