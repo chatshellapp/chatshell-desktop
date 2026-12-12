@@ -77,7 +77,7 @@ describe('ProcessGroup', () => {
     // Text between tool calls reads as body text, not muted
     const sentence = screen.getByText("I'll call 3 tools per group.")
     expect(sentence.closest('.prose')).toHaveClass('text-base', 'text-foreground')
-    // One line per run of consecutive steps, led by its first entry's icon
+    // One line per run of consecutive steps, led by its first tool's icon
     const lines = document.querySelectorAll('[data-process-cluster]')
     expect(lines).toHaveLength(2)
     expect(lines[0]).toHaveTextContent('Relevant tools have been used')
@@ -141,7 +141,7 @@ describe('ProcessGroup', () => {
     expect(screen.getByText('Working for 14 seconds')).toBeInTheDocument()
   })
 
-  it("switches the line to the running step's icon, then the first entry's once done", () => {
+  it("switches the line to the running step's icon, then the first tool's once done", () => {
     const running = (statuses: [string, string, string]) => [
       toolStep(savedTool('t1', 'bash', statuses[0]), statuses[0] === 'running'),
       toolStep(savedTool('t2', 'web_search', statuses[1]), statuses[1] === 'running'),
@@ -172,6 +172,36 @@ describe('ProcessGroup', () => {
     )
     expect(screen.getByText('Relevant tools have been used')).toBeInTheDocument()
     expect(icon()).toHaveClass('lucide-terminal')
+  })
+
+  it('leads a done line with its first tool call, not the thinking before it', () => {
+    render(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        hasAnswer={false}
+        steps={[
+          { kind: 'thinking', id: 'th', content: 'plan', active: false },
+          toolStep(savedTool('t1', 'web_search')),
+          toolStep(savedTool('t2', 'bash')),
+        ]}
+      />
+    )
+    const line = document.querySelector('[data-process-cluster]') as HTMLElement
+    expect(line.querySelector('svg')).toHaveClass('lucide-search')
+  })
+
+  it('keeps the bulb for a thinking-only line', () => {
+    render(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        hasAnswer={false}
+        steps={[{ kind: 'thinking', id: 'th', content: 'plan', active: false }]}
+      />
+    )
+    const line = document.querySelector('[data-process-cluster]') as HTMLElement
+    expect(line.querySelector('svg')).toHaveClass('lucide-lightbulb')
   })
 
   it('shows the pre-token wait on the header line', () => {

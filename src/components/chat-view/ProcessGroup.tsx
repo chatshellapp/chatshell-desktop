@@ -474,8 +474,8 @@ function entryIcon(entry: ClusterEntry): LucideIcon {
  * after another, so while the run is live the line names the first
  * unfinished call ("Running command", then "Searching the web", ...) or
  * "Thinking", led by that step's own icon, with the label shimmer as the
- * only animation. Once nothing in it runs, it takes the first entry's icon
- * and reads "Relevant tools have been used" (or "Thought" for a
+ * only animation. Once nothing in it runs, it takes the first tool call's
+ * icon (thinking before it does not count) and reads "Relevant tools have been used" (or "Thought" for a
  * thinking-only line).
  */
 function ClusterLine({
@@ -499,8 +499,9 @@ function ClusterLine({
   if (live && activeIndex < 0) activeIndex = labels.findIndex((l) => l.running)
   const active = activeIndex >= 0 ? labels[activeIndex] : undefined
   // While the line runs, the running step's own icon; once it is done, the
-  // first entry's icon.
-  const Icon = entryIcon(entries[active ? activeIndex : 0])
+  // first tool call's icon (the bulb only for a thinking-only line).
+  const firstTool = entries.findIndex((e) => e.kind === 'tool')
+  const Icon = entryIcon(entries[active ? activeIndex : Math.max(firstTool, 0)])
   // While the model thinks (and the line is collapsed), its reasoning
   // types out in the rest of the row, after the label: a long think
   // visibly makes progress, and the row's height never changes. Clicking
