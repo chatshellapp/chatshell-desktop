@@ -238,6 +238,29 @@ describe('ProcessGroup', () => {
     expect(document.querySelector('[data-preparing-step]')).toBeNull()
   })
 
+  it('shows the running time from its first full second', () => {
+    vi.useFakeTimers()
+    const thinking: ProcessStepItem = { kind: 'thinking', id: 'k1', content: 'Hm', active: true }
+    const props = {
+      foldKey: liveRunFoldKey('c1'),
+      live: true,
+      startedAt: Date.now(),
+      hasAnswer: false,
+    }
+    const { rerender } = render(<ProcessGroup {...props} steps={[thinking]} />)
+    expect(screen.getByText('Thinking…')).toBeInTheDocument()
+    expect(screen.queryByText(/0 seconds/)).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText('Thinking for 1 second')).toBeInTheDocument()
+
+    // A tool call within the first second reads Working, still without time
+    rerender(<ProcessGroup {...props} startedAt={Date.now()} steps={runSteps} />)
+    expect(screen.getByText('Working…')).toBeInTheDocument()
+  })
+
   it('reads Thinking while the turn has only thought, Working from its first tool call', () => {
     vi.useFakeTimers()
     const startedAt = Date.now() - 4_000

@@ -260,6 +260,9 @@ export function ProcessGroup({
     PREPARING_NOTE_AFTER_MS
   )
   const showPreparing = live && waiting && preparingDue
+  // The running time shows from its first full second (re-rendered then):
+  // "Thinking for 0 seconds" read like a timer that had not started
+  const timeShown = useElapsed(live && !waiting ? startedAt : undefined, 1000)
 
   let headerText: ReactNode
   if (live) {
@@ -280,9 +283,13 @@ export function ProcessGroup({
       ) : null
     ) : (
       <span className="tabular-nums text-muted-foreground">
-        {onlyThinking
-          ? t('process.thinkingFor', { duration })
-          : t('process.workingFor', { duration })}
+        {timeShown
+          ? onlyThinking
+            ? t('process.thinkingFor', { duration })
+            : t('process.workingFor', { duration })
+          : onlyThinking
+            ? t('process.thinkingNow')
+            : t('process.workingNow')}
       </span>
     )
   } else {

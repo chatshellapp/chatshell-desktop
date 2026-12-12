@@ -323,6 +323,8 @@
     "thought": "已思考",
     "thoughtFor": "已思考 {{duration}}",
     "thinkingFor": "思考中 {{duration}}",
+    "thinkingNow": "思考中…",
+    "workingNow": "处理中…",
     "preparingStep": {
       "attachments_one": "正在读取 {{count}} 个附件…",
       "attachments_other": "正在读取 {{count}} 个附件…",
@@ -330,7 +332,6 @@
       "mcpMore_one": "正在连接 {{server}} 及另外 {{count}} 个服务…",
       "mcpMore_other": "正在连接 {{server}} 及另外 {{count}} 个服务…"
     },
-    "working": "正在处理",
     "failedCount_other": "{{count}} 个失败",
     "blockedCount_other": "{{count}} 个被拦截",
     "workedFor": "用时 {{duration}}",
