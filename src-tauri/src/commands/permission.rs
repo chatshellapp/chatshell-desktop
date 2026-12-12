@@ -223,6 +223,7 @@ pub async fn get_auto_review_status(
         crate::llm::auto_review::eligibility_cache().invalidate(&judge.cache_key());
     }
     let eligibility = crate::llm::auto_review::eligibility_for(
+        &state.db,
         &judge,
         &tokio_util::sync::CancellationToken::new(),
     )

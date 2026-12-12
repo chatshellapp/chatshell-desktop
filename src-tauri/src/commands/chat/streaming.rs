@@ -634,7 +634,8 @@ pub(crate) async fn handle_agent_streaming(
         let judge =
             crate::llm::auto_review::resolve_classifier_model(&state_clone, &conversation_model)
                 .await;
-        let eligibility = crate::llm::auto_review::eligibility_for(&judge, &cancel_token).await;
+        let eligibility =
+            crate::llm::auto_review::eligibility_for(&state_clone.db, &judge, &cancel_token).await;
         let resolution = chatshell_agent_core::judgment::engine::resolve_auto(Some(&eligibility));
         tracing::info!(
             "🛡️ [agent_streaming] auto resolved to {:?} (judge {})",
@@ -849,7 +850,9 @@ pub(crate) async fn handle_agent_streaming(
                 .mcp_manager
                 .set_server_root(server_id, mcp_root.clone());
         }
-        let loaded = load_mcp_tools_by_ids(&state_clone, &mcp_server_ids).await;
+        let loaded =
+            load_mcp_tools_by_ids(&state_clone, &mcp_server_ids, &app, &conversation_id_clone)
+                .await;
         if let Some(loaded) = loaded {
             for (server_id, server_name) in &loaded.needs_auth {
                 tracing::warn!(
@@ -2063,7 +2066,12 @@ struct LoadedMcpTools {
 
 /// Load MCP tools by their tool IDs.
 /// Returns one (tools, client) per connected MCP server so tool calls are routed to the correct server.
-async fn load_mcp_tools_by_ids(state: &AppState, tool_ids: &[String]) -> Option<LoadedMcpTools> {
+async fn load_mcp_tools_by_ids(
+    state: &AppState,
+    tool_ids: &[String],
+    app: &tauri::AppHandle,
+    conversation_id: &str,
+) -> Option<LoadedMcpTools> {
     if tool_ids.is_empty() {
         return None;
     }
@@ -2090,10 +2098,47 @@ async fn load_mcp_tools_by_ids(state: &AppState, tool_ids: &[String]) -> Option<
     }
 
     // Connect to all enabled MCP servers and collect (tools, client) per server
-    let result = match state.mcp_manager.connect_multiple(&enabled_tools).await {
+    // Servers the send has to wait for (no fresh connection): the turn
+    // header names them if that takes a moment, dropping each once ready
+    let mut waiting_for = Vec::new();
+    for tool in &enabled_tools {
+        if !state.mcp_manager.has_fresh_connection(&tool.id).await {
+            waiting_for.push(tool.name.clone());
+        }
+    }
+    let waiting_for = std::sync::Mutex::new(waiting_for);
+    let report = |waiting: &[String]| {
+        let step = (!waiting.is_empty()).then(|| super::preparing::PreparingStep::Mcp {
+            servers: waiting.to_vec(),
+        });
+        super::preparing::emit_preparing(app, conversation_id, step);
+    };
+    {
+        let waiting = waiting_for.lock().unwrap_or_else(|e| e.into_inner());
+        if !waiting.is_empty() {
+            report(&waiting);
+        }
+    }
+    let on_ready = |tool: &crate::models::Tool| {
+        let mut waiting = waiting_for.lock().unwrap_or_else(|e| e.into_inner());
+        let before = waiting.len();
+        waiting.retain(|name| name != &tool.name);
+        if waiting.len() != before {
+            report(&waiting);
+        }
+    };
+
+    // Recently confirmed connections serve at once (re-checked in the
+    // background), so the request is not held up by re-listing every server
+    let result = match state
+        .mcp_manager
+        .connect_multiple_for_send(&enabled_tools, &on_ready)
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!("⚠️ [mcp] Failed to connect to MCP servers: {}", e);
+            super::preparing::emit_preparing(app, conversation_id, None);
             return None;
         }
     };

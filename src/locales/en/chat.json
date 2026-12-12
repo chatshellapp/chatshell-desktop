@@ -323,6 +323,13 @@
     "thought": "Thought",
     "thoughtFor": "Thought for {{duration}}",
     "thinkingFor": "Thinking for {{duration}}",
+    "preparingStep": {
+      "attachments_one": "Reading {{count}} attachment…",
+      "attachments_other": "Reading {{count}} attachments…",
+      "mcp": "Connecting to {{server}}…",
+      "mcpMore_one": "Connecting to {{server}} and {{count}} more…",
+      "mcpMore_other": "Connecting to {{server}} and {{count}} more…"
+    },
     "working": "Working",
     "failedCount_one": "{{count}} failed",
     "failedCount_other": "{{count}} failed",

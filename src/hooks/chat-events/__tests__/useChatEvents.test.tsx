@@ -114,6 +114,7 @@ const BACKEND_EVENTS = [
   'tool-call-finished',
   'tool-call-running',
   'tool-call-started',
+  'turn-preparing',
 ]
 
 describe('useChatEvents', () => {
@@ -355,6 +356,53 @@ describe('useChatEvents', () => {
       })
       useMessageStore.getState().setIsWaitingForAI(CONV, true)
       expect(convState().respondingSince).toBeNull()
+    })
+  })
+
+  describe('turn-preparing', () => {
+    it('records a slow preparation step while waiting, and keeps its start as it narrows', () => {
+      vi.setSystemTime(new Date('2026-12-12T10:00:00Z'))
+      beginStreaming()
+      setupHook()
+
+      emit('turn-preparing', {
+        conversation_id: CONV,
+        preparing: { step: 'mcp', servers: ['Context7', 'Example'] },
+      })
+      const since = Date.now()
+      expect(convState().preparing).toEqual({
+        step: 'mcp',
+        servers: ['Context7', 'Example'],
+        since,
+      })
+
+      vi.advanceTimersByTime(500)
+      emit('turn-preparing', {
+        conversation_id: CONV,
+        preparing: { step: 'mcp', servers: ['Context7'] },
+      })
+      expect(convState().preparing).toEqual({ step: 'mcp', servers: ['Context7'], since })
+
+      emit('turn-preparing', { conversation_id: CONV, preparing: null })
+      expect(convState().preparing).toBeNull()
+    })
+
+    it('ends with the first response event and ignores late reports', () => {
+      beginStreaming()
+      setupHook()
+      emit('turn-preparing', {
+        conversation_id: CONV,
+        preparing: { step: 'attachments', count: 2 },
+      })
+      emit('chat-stream', { conversation_id: CONV, content: 'Hi' })
+      vi.advanceTimersByTime(THROTTLE_MS)
+      expect(convState().preparing).toBeNull()
+
+      emit('turn-preparing', {
+        conversation_id: CONV,
+        preparing: { step: 'mcp', servers: ['Late'] },
+      })
+      expect(convState().preparing).toBeNull()
     })
   })
 

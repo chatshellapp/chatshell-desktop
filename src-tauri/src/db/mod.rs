@@ -25,7 +25,9 @@ mod translation_history;
 mod users;
 
 use anyhow::Result;
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,10 +52,22 @@ pub fn local_db_path(db_path: &Path) -> PathBuf {
     db_path.with_file_name(format!("{stem}.local.db"))
 }
 
+/// Open a database pool in WAL mode. sqlx leaves SQLite's default
+/// rollback journal unless asked, and in that mode a write waits for every
+/// in-progress read on the other connections: a message insert waited over
+/// a second behind the sidebar's queries. With WAL, reads and one write run
+/// together. Sync publishes with `VACUUM INTO`, which folds the WAL in.
 async fn open_pool(path: &str) -> Result<SqlitePool> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        // Durable across app crashes; the standard pairing with WAL
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(std::time::Duration::from_secs(5));
     Ok(SqlitePoolOptions::new()
         .max_connections(5)
-        .connect(&format!("sqlite:{}?mode=rwc", path))
+        .connect_with(options)
         .await?)
 }
 
@@ -105,6 +119,42 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn databases_open_in_wal_so_a_read_does_not_hold_up_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(dir.path().join("data.db").to_str().unwrap())
+            .await
+            .unwrap();
+        for pool in [db.pool(), db.local_pool()] {
+            let (mode,): (String,) = sqlx::query_as("PRAGMA journal_mode")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            assert_eq!(mode, "wal");
+        }
+
+        // A read transaction left open on one connection (rollback mode
+        // made writers wait for it until the busy timeout)
+        let mut reader = db.pool().begin().await.unwrap();
+        let _: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM conversations")
+            .fetch_one(&mut *reader)
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        sqlx::query(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('wal-test', 'x', 'now')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "the write waited {:?}",
+            started.elapsed()
+        );
+        reader.rollback().await.unwrap();
+    }
 
     #[test]
     fn local_db_sits_next_to_the_canonical_db() {

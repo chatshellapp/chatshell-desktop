@@ -23,6 +23,7 @@ export function useStreamingState(conversationId: string | null) {
   const isWaitingForAI = useMessageStore((state) => conv(state)?.isWaitingForAI ?? false)
   const waitingSince = useMessageStore((state) => conv(state)?.waitingSince ?? null)
   const respondingSince = useMessageStore((state) => conv(state)?.respondingSince ?? null)
+  const preparing = useMessageStore((state) => conv(state)?.preparing ?? null)
   const isStreaming = useMessageStore((state) => conv(state)?.isStreaming ?? false)
   const streamingToolCalls = useMessageStore(
     (state) => conv(state)?.streamingToolCalls ?? EMPTY_TOOL_CALLS
@@ -39,6 +40,7 @@ export function useStreamingState(conversationId: string | null) {
     isWaitingForAI,
     waitingSince,
     respondingSince,
+    preparing,
     isStreaming,
     streamingToolCalls,
     streamingImages,

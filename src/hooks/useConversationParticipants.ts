@@ -58,24 +58,23 @@ export function useConversationParticipants() {
         return
       }
 
-      const participantsMap = new Map()
-
-      await Promise.all(
-        conversations.map(async (conversation) => {
-          try {
-            const participants = await invoke<ParticipantSummary[]>(
-              'get_conversation_participant_summary',
-              {
-                conversationId: conversation.id,
-                currentUserId: selfUser.id,
-              }
-            )
-            participantsMap.set(conversation.id, participants)
-          } catch (error) {
-            logger.error(`Failed to load participants for conversation ${conversation.id}:`, error)
-            participantsMap.set(conversation.id, [])
+      // One query for every conversation: a call per conversation (531 of
+      // them) saturated the database pool and held up a message insert
+      let fetched: Record<string, ParticipantSummary[]>
+      try {
+        fetched = await invoke<Record<string, ParticipantSummary[]>>(
+          'get_conversation_participant_summaries',
+          {
+            conversationIds: conversations.map((conversation) => conversation.id),
+            currentUserId: selfUser.id,
           }
-        })
+        )
+      } catch (error) {
+        logger.error('Failed to load conversation participants:', error)
+        return
+      }
+      const participantsMap = new Map<string, ParticipantSummary[]>(
+        conversations.map((conversation) => [conversation.id, fetched[conversation.id] ?? []])
       )
 
       setConversationParticipantsMap((prev) => mergeParticipants(prev, participantsMap))

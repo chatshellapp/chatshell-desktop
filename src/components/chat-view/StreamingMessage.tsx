@@ -47,6 +47,7 @@ export function StreamingMessage({
     isWaitingForAI,
     waitingSince,
     respondingSince,
+    preparing,
     isStreaming,
     streamingToolCalls,
     streamingImages,
@@ -261,6 +262,7 @@ export function StreamingMessage({
         startedAt={respondingSince ?? waitingSince ?? undefined}
         hasAnswer={finalContent.trim().length > 0 || streamingImages.length > 0}
         steps={processSteps}
+        preparing={preparing}
       />
       {hasPendingDecision && searchDecisionSteps.length === 0 && (
         <AttachmentPreview pendingSearchDecision={true} />

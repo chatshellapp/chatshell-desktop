@@ -141,6 +141,22 @@ pub async fn get_conversation_participant_summary(
         .map_err(|e| e.to_string())
 }
 
+/// Participant summaries of many conversations in one call (the sidebar's
+/// avatars), keyed by conversation id; conversations without other
+/// participants are absent.
+#[tauri::command]
+pub async fn get_conversation_participant_summaries(
+    state: State<'_, AppState>,
+    conversation_ids: Vec<String>,
+    current_user_id: String,
+) -> Result<std::collections::HashMap<String, Vec<ParticipantSummary>>, String> {
+    state
+        .db
+        .get_conversation_participant_summaries(&conversation_ids, &current_user_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Upper bound for the recent conversations lists on detail pages
 const MAX_PARTICIPANT_CONVERSATIONS: i64 = 50;
 

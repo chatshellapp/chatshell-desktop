@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import { prewarmMcpConnections } from '@/lib/mcp-prewarm'
 import { useTranslation } from 'react-i18next'
 import { open } from '@tauri-apps/plugin-dialog'
 import { InputGroup, InputGroupTextarea } from '@/components/ui/input-group'
@@ -241,6 +242,17 @@ export function ChatInput(/* _props: ChatInputProps */) {
       textareaRef.current?.setSelectionRange(pendingInput.length, pendingInput.length)
     })
   }, [pendingInput, currentConversationId, setPendingInput])
+
+  // Open this conversation's MCP connections ahead of the send (opening a
+  // conversation, focusing the composer), so the send does not wait for
+  // them. Throttled; the backend skips servers it confirmed recently.
+  const selectedAssistantId = selectedAssistant?.id
+  const prewarmMcp = useCallback(() => {
+    prewarmMcpConnections(currentConversationId, selectedAssistantId)
+  }, [currentConversationId, selectedAssistantId])
+  useEffect(() => {
+    prewarmMcp()
+  }, [prewarmMcp])
 
   // Parameter presets come from the shared store so Library edits show up here
   const parameterPresets = usePresetStore((state) => state.presets)
@@ -630,6 +642,7 @@ export function ChatInput(/* _props: ChatInputProps */) {
                 syncCaret()
               }}
               onSelect={syncCaret}
+              onFocus={prewarmMcp}
               onKeyDown={(e) => {
                 if (handleMentionKeyDown(e)) return
                 handleKeyDown(e)

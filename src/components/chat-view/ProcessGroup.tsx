@@ -42,7 +42,7 @@ import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion'
 import { useAutoReviewStore, type AutoReviewMarker } from '@/stores/autoReviewStore'
 import { useProcessMarkStore } from '@/stores/processMarkStore'
 import { clusterFoldKey, useRunFoldStore } from '@/stores/runFoldStore'
-import type { RunOutcome, StreamingToolCall } from '@/stores/message/types'
+import type { RunOutcome, StreamingToolCall, TurnPreparing } from '@/stores/message/types'
 import type { ToolCall } from '@/types'
 
 /** A tool call as either the saved row or the live streaming entry. */
@@ -123,6 +123,37 @@ interface ProcessGroupProps {
   steps: ProcessStepItem[]
   /** Turn duration of a finished run; omitted when unknown. */
   wallMs?: number
+  /** While waiting: a preparation step that may hold up the request. */
+  preparing?: TurnPreparing | null
+}
+
+/** A preparation step is named only once it has run this long, so fast
+ * sends show the spinner alone. */
+export const PREPARING_NOTE_AFTER_MS = 1000
+
+/** True once `since + delay` has passed (re-renders at that moment). */
+function useElapsed(since: number | undefined, delay: number): boolean {
+  const [, setTick] = useState(0)
+  const due = since === undefined ? undefined : since + delay
+  useEffect(() => {
+    if (due === undefined) return
+    const wait = due - Date.now()
+    if (wait <= 0) return
+    const id = setTimeout(() => setTick((n) => n + 1), wait)
+    return () => clearTimeout(id)
+  }, [due])
+  return due !== undefined && Date.now() >= due
+}
+
+/** The header note for a slow preparation step. */
+function preparingNote(preparing: TurnPreparing, t: TFunction): string {
+  if (preparing.step === 'attachments') {
+    return t('process.preparingStep.attachments', { count: preparing.count })
+  }
+  const [first, ...rest] = preparing.servers
+  return rest.length === 0
+    ? t('process.preparingStep.mcp', { server: first })
+    : t('process.preparingStep.mcpMore', { server: first, count: rest.length })
 }
 
 const ICON = 'h-3.5 w-3.5 shrink-0'
@@ -182,6 +213,7 @@ export function ProcessGroup({
   hasAnswer,
   steps,
   wallMs,
+  preparing,
 }: ProcessGroupProps) {
   const { t } = useTranslation('chat')
   const override = useRunFoldStore((state) => state.overrides[foldKey])
@@ -223,6 +255,12 @@ export function ProcessGroup({
   }, [holdOpen, foldKey, consumeJustSaved])
   const expanded = override ?? (holdOpen || defaultProcessExpanded(summary, hasAnswer))
 
+  const preparingDue = useElapsed(
+    live && waiting && preparing ? preparing.since : undefined,
+    PREPARING_NOTE_AFTER_MS
+  )
+  const showPreparing = live && waiting && preparingDue
+
   let headerText: ReactNode
   if (live) {
     // Before the first event the spinner stands alone. Then the time,
@@ -234,7 +272,13 @@ export function ProcessGroup({
     const duration = formatTurnDuration(elapsed, t)
     const onlyThinking =
       !steps.some((s) => s.kind === 'tool') && steps.some((s) => s.kind === 'thinking')
-    headerText = waiting ? null : (
+    headerText = waiting ? (
+      showPreparing && preparing ? (
+        <span className="text-muted-foreground" data-preparing-step={preparing.step}>
+          {preparingNote(preparing, t)}
+        </span>
+      ) : null
+    ) : (
       <span className="tabular-nums text-muted-foreground">
         {onlyThinking
           ? t('process.thinkingFor', { duration })

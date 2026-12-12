@@ -1,6 +1,7 @@
 use anyhow::Result;
 use chrono::Utc;
 use sqlx::Row;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::Database;
@@ -14,6 +15,62 @@ use crate::models::{
     Conversation, ConversationParticipant, CreateConversationParticipantRequest,
     CreateConversationRequest, Message, ParticipantSummary,
 };
+
+/// Active participants other than the current user, with their display
+/// names and avatars; the caller appends the conversation filter and order.
+/// Binds the current user id first.
+const PARTICIPANT_SUMMARY_SELECT: &str = "SELECT DISTINCT
+        cp.conversation_id,
+        cp.participant_type,
+        cp.participant_id,
+        COALESCE(cp.display_name, u.display_name, a.name, m.name, 'Unknown') as display_name,
+        COALESCE(
+            CASE cp.participant_type
+                WHEN 'user' THEN u.avatar_type
+                WHEN 'assistant' THEN a.avatar_type
+                ELSE 'text'
+            END, 'text'
+        ) as avatar_type,
+        CASE cp.participant_type
+            WHEN 'user' THEN u.avatar_bg
+            WHEN 'assistant' THEN a.avatar_bg
+            ELSE NULL
+        END as avatar_bg,
+        CASE cp.participant_type
+            WHEN 'user' THEN u.avatar_text
+            WHEN 'assistant' THEN a.avatar_text
+            ELSE NULL
+        END as avatar_text,
+        CASE cp.participant_type
+            WHEN 'user' THEN u.avatar_image_path
+            WHEN 'assistant' THEN a.avatar_image_path
+            ELSE NULL
+        END as avatar_image_path,
+        CASE cp.participant_type
+            WHEN 'user' THEN u.avatar_image_url
+            WHEN 'assistant' THEN a.avatar_image_url
+            ELSE NULL
+        END as avatar_image_url
+     FROM conversation_participants cp
+     LEFT JOIN users u ON cp.participant_type = 'user' AND cp.participant_id = u.id
+     LEFT JOIN assistants a ON cp.participant_type = 'assistant' AND cp.participant_id = a.id
+     LEFT JOIN models m ON cp.participant_type = 'model' AND cp.participant_id = m.id
+     WHERE cp.deleted_at IS NULL AND a.deleted_at IS NULL
+       AND cp.status = 'active'
+       AND NOT (cp.participant_type = 'user' AND cp.participant_id = ?)";
+
+fn participant_summary_from_row(row: &sqlx::sqlite::SqliteRow) -> ParticipantSummary {
+    ParticipantSummary {
+        participant_type: row.get("participant_type"),
+        participant_id: row.get("participant_id"),
+        display_name: row.get("display_name"),
+        avatar_type: row.get("avatar_type"),
+        avatar_bg: row.get("avatar_bg"),
+        avatar_text: row.get("avatar_text"),
+        avatar_image_path: row.get("avatar_image_path"),
+        avatar_image_url: row.get("avatar_image_url"),
+    }
+}
 
 impl Database {
     // Conversation CRUD operations
@@ -292,66 +349,45 @@ impl Database {
         conversation_id: &str,
         current_user_id: &str,
     ) -> Result<Vec<ParticipantSummary>> {
-        let rows = sqlx::query(
-            "SELECT DISTINCT
-                cp.participant_type,
-                cp.participant_id,
-                COALESCE(cp.display_name, u.display_name, a.name, m.name, 'Unknown') as display_name,
-                COALESCE(
-                    CASE cp.participant_type
-                        WHEN 'user' THEN u.avatar_type
-                        WHEN 'assistant' THEN a.avatar_type
-                        ELSE 'text'
-                    END, 'text'
-                ) as avatar_type,
-                CASE cp.participant_type
-                    WHEN 'user' THEN u.avatar_bg
-                    WHEN 'assistant' THEN a.avatar_bg
-                    ELSE NULL
-                END as avatar_bg,
-                CASE cp.participant_type
-                    WHEN 'user' THEN u.avatar_text
-                    WHEN 'assistant' THEN a.avatar_text
-                    ELSE NULL
-                END as avatar_text,
-                CASE cp.participant_type
-                    WHEN 'user' THEN u.avatar_image_path
-                    WHEN 'assistant' THEN a.avatar_image_path
-                    ELSE NULL
-                END as avatar_image_path,
-                CASE cp.participant_type
-                    WHEN 'user' THEN u.avatar_image_url
-                    WHEN 'assistant' THEN a.avatar_image_url
-                    ELSE NULL
-                END as avatar_image_url
-             FROM conversation_participants cp
-             LEFT JOIN users u ON cp.participant_type = 'user' AND cp.participant_id = u.id
-             LEFT JOIN assistants a ON cp.participant_type = 'assistant' AND cp.participant_id = a.id
-             LEFT JOIN models m ON cp.participant_type = 'model' AND cp.participant_id = m.id
-             WHERE cp.deleted_at IS NULL AND a.deleted_at IS NULL AND cp.conversation_id = ? 
-               AND cp.status = 'active'
-               AND NOT (cp.participant_type = 'user' AND cp.participant_id = ?)
-             ORDER BY cp.joined_at"
-        )
-        .bind(conversation_id)
+        let rows = sqlx::query(&format!(
+            "{PARTICIPANT_SUMMARY_SELECT} AND cp.conversation_id = ? ORDER BY cp.joined_at"
+        ))
         .bind(current_user_id)
+        .bind(conversation_id)
         .fetch_all(self.pool.as_ref())
         .await?;
+        Ok(rows.iter().map(participant_summary_from_row).collect())
+    }
 
-        let summaries = rows
-            .iter()
-            .map(|row| ParticipantSummary {
-                participant_type: row.get("participant_type"),
-                participant_id: row.get("participant_id"),
-                display_name: row.get("display_name"),
-                avatar_type: row.get("avatar_type"),
-                avatar_bg: row.get("avatar_bg"),
-                avatar_text: row.get("avatar_text"),
-                avatar_image_path: row.get("avatar_image_path"),
-                avatar_image_url: row.get("avatar_image_url"),
-            })
-            .collect();
-
+    /// `get_conversation_participant_summary` for many conversations in one
+    /// query, keyed by conversation id (conversations without participants
+    /// are absent). The sidebar loads every conversation's avatars at once:
+    /// one query per conversation saturated the connection pool (531
+    /// conversations held a message insert for a second).
+    pub async fn get_conversation_participant_summaries(
+        &self,
+        conversation_ids: &[String],
+        current_user_id: &str,
+    ) -> Result<HashMap<String, Vec<ParticipantSummary>>> {
+        if conversation_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = sqlx::query(&format!(
+            "{PARTICIPANT_SUMMARY_SELECT} \
+             AND cp.conversation_id IN (SELECT value FROM json_each(?)) \
+             ORDER BY cp.conversation_id, cp.joined_at"
+        ))
+        .bind(current_user_id)
+        .bind(serde_json::to_string(conversation_ids)?)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut summaries: HashMap<String, Vec<ParticipantSummary>> = HashMap::new();
+        for row in &rows {
+            summaries
+                .entry(row.get("conversation_id"))
+                .or_default()
+                .push(participant_summary_from_row(row));
+        }
         Ok(summaries)
     }
 
@@ -1303,6 +1339,46 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn participant_summaries_in_one_query_match_the_per_conversation_ones() {
+        let (db, _dir) = test_db().await;
+        let first = new_conversation(&db, "first").await.id;
+        let second = new_conversation(&db, "second").await.id;
+        let empty = new_conversation(&db, "empty").await.id;
+        add_user_participant(&db, &first, "me", Some("Me")).await;
+        add_typed_participant(&db, &first, "model", "model-a").await;
+        add_typed_participant(&db, &first, "model", "model-b").await;
+        add_typed_participant(&db, &second, "model", "model-c").await;
+
+        let ids = vec![first.clone(), second.clone(), empty.clone()];
+        let batch = db
+            .get_conversation_participant_summaries(&ids, "me")
+            .await
+            .unwrap();
+
+        for id in [&first, &second] {
+            let single = db
+                .get_conversation_participant_summary(id, "me")
+                .await
+                .unwrap();
+            let batched = batch.get(id).cloned().unwrap_or_default();
+            assert_eq!(
+                serde_json::to_value(&batched).unwrap(),
+                serde_json::to_value(&single).unwrap(),
+                "conversation {id}"
+            );
+        }
+        // The current user is left out; a conversation without others is absent
+        assert_eq!(batch[&first].len(), 2);
+        assert!(!batch.contains_key(&empty));
+        assert!(
+            db.get_conversation_participant_summaries(&[], "me")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

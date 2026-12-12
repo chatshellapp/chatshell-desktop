@@ -1,4 +1,5 @@
 import type { Message, Conversation, UserAttachment } from '@/types'
+import type { PreparingStep } from '@/hooks/chat-events/types'
 import type { Draft } from 'immer'
 
 // Streaming tool call (before saved to DB)
@@ -43,6 +44,9 @@ export interface RunOutcome {
 }
 
 // Per-conversation state
+/** A preparation step shown in the turn header, with when it began. */
+export type TurnPreparing = PreparingStep & { since: number }
+
 export interface ConversationState {
   // Tail window of loaded messages (see MESSAGES_PAGE_SIZE); grows upward
   // via loadOlderMessages and resets on loadMessages.
@@ -70,6 +74,10 @@ export interface ConversationState {
   // When the first response event (text, reasoning, tool call, image) ended
   // that wait (epoch ms); the turn's running time counts from here
   respondingSince: number | null
+  // The preparation step holding up the request before the first response
+  // event, and when that kind of step began (epoch ms); the header names
+  // it once it has run for a moment
+  preparing: TurnPreparing | null
   attachmentStatus: 'idle' | 'processing' | 'complete' | 'error'
   // Counter that increments to force attachment refresh
   attachmentRefreshKey: number
@@ -127,6 +135,7 @@ export const createDefaultConversationState = (): ConversationState => ({
   isWaitingForAI: false,
   waitingSince: null,
   respondingSince: null,
+  preparing: null,
   attachmentStatus: 'idle',
   attachmentRefreshKey: 0,
   urlStatuses: {},
@@ -180,6 +189,8 @@ export interface MessageStoreStreamingActions {
   // Per-tool progress inside a batch: rig only releases results once the
   // whole batch ran, so running/finished arrive separately from the output.
   setStreamingToolCallRunning: (conversationId: string, toolCallId: string) => void
+  /** The backend reports a preparation step (null: done). */
+  setTurnPreparing: (conversationId: string, step: PreparingStep | null) => void
   setStreamingToolCallFinished: (
     conversationId: string,
     toolCallId: string,

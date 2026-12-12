@@ -60,9 +60,11 @@ let chatCompleteHandler: ((event: { payload: { conversation_id?: string } }) => 
 
 function mockParticipantLookup() {
   vi.mocked(invoke).mockImplementation((async (cmd: string, args?: Record<string, unknown>) => {
-    if (cmd === 'get_conversation_participant_summary') {
-      if (args?.conversationId === 'conv-a') return participantsA
-      return participantsB
+    const lookup = (id: unknown) => (id === 'conv-a' ? participantsA : participantsB)
+    if (cmd === 'get_conversation_participant_summary') return lookup(args?.conversationId)
+    if (cmd === 'get_conversation_participant_summaries') {
+      const ids = (args?.conversationIds as string[]) ?? []
+      return Object.fromEntries(ids.map((id) => [id, lookup(id)]))
     }
     return undefined
   }) as typeof invoke)
@@ -114,12 +116,10 @@ describe('useConversationParticipants', () => {
     await waitFor(() => expect(result.current.conversationParticipantsMap.size).toBe(2))
     expect(result.current.conversationParticipantsMap.get('conv-a')).toEqual(participantsA)
     expect(result.current.conversationParticipantsMap.get('conv-b')).toEqual(participantsB)
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith('get_conversation_participant_summary', {
-      conversationId: 'conv-a',
-      currentUserId: 'user-1',
-    })
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith('get_conversation_participant_summary', {
-      conversationId: 'conv-b',
+    // One query for all conversations, not one per conversation
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith('get_conversation_participant_summaries', {
+      conversationIds: ['conv-a', 'conv-b'],
       currentUserId: 'user-1',
     })
   })
@@ -148,16 +148,26 @@ describe('useConversationParticipants', () => {
     expect(result.current.conversationParticipantsMap.size).toBe(0)
   })
 
-  it('stores an empty list for conversations whose lookup fails', async () => {
-    vi.mocked(invoke).mockRejectedValue(new Error('db down'))
+  it('stores an empty list for conversations without other participants', async () => {
+    vi.mocked(invoke).mockResolvedValue({ 'conv-a': participantsA })
     const { result } = renderHook(() => useConversationParticipants())
 
     await waitFor(() => expect(result.current.conversationParticipantsMap.size).toBe(2))
-    expect(result.current.conversationParticipantsMap.get('conv-a')).toEqual([])
-    expect(logger.error).toHaveBeenCalledWith(
-      'Failed to load participants for conversation conv-a:',
-      expect.any(Error)
+    expect(result.current.conversationParticipantsMap.get('conv-a')).toEqual(participantsA)
+    expect(result.current.conversationParticipantsMap.get('conv-b')).toEqual([])
+  })
+
+  it('keeps what it had when loading fails', async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error('db down'))
+    const { result } = renderHook(() => useConversationParticipants())
+
+    await waitFor(() =>
+      expect(logger.error).toHaveBeenCalledWith(
+        'Failed to load conversation participants:',
+        expect.any(Error)
+      )
     )
+    expect(result.current.conversationParticipantsMap.size).toBe(0)
   })
 
   it('refreshes a single conversation without touching the others', async () => {
@@ -232,7 +242,7 @@ describe('useConversationParticipants', () => {
     })
 
     expect(loadConversations).not.toHaveBeenCalled()
-    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1)
   })
 
   it('unsubscribes from chat-complete on unmount', async () => {

@@ -29,6 +29,7 @@ import type {
   ToolCallStartedEvent,
   ToolCallCompletedEvent,
   ToolCallRunningEvent,
+  TurnPreparingEvent,
   ToolCallFinishedEvent,
 } from './types'
 import { usePermissionStore } from '@/stores/permissionStore'
@@ -82,6 +83,7 @@ export function useChatEvents() {
   const {
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleTurnPreparing,
     handleToolCallRunning,
     handleToolCallFinished,
     handleMcpAuthRequired,
@@ -110,6 +112,7 @@ export function useChatEvents() {
     handleGenerationStopped,
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleTurnPreparing,
     handleToolCallRunning,
     handleToolCallFinished,
     handleMcpAuthRequired,
@@ -266,6 +269,11 @@ export function useChatEvents() {
         event.payload.tool_name,
         event.payload.tool_input
       )
+    })
+
+    // Slow preparation before the request (attachments, MCP connections)
+    const unlistenTurnPreparing = listen<TurnPreparingEvent>('turn-preparing', (event) => {
+      h().handleTurnPreparing(event.payload.conversation_id, event.payload.preparing)
     })
 
     // Per-tool progress within a batch (the batch's results land together)
@@ -428,6 +436,7 @@ export function useChatEvents() {
       unlistenReasoningStarted.then((fn) => fn())
       unlistenToolCallStarted.then((fn) => fn())
       unlistenToolCallCompleted.then((fn) => fn())
+      unlistenTurnPreparing.then((fn) => fn())
       unlistenToolCallRunning.then((fn) => fn())
       unlistenToolCallFinished.then((fn) => fn())
       unlistenMcpAuthRequired.then((fn) => fn())

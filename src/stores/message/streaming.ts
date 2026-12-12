@@ -1,4 +1,5 @@
 import type { ImmerSet, StoreGet, MessageStoreStreamingActions } from './types'
+import type { PreparingStep } from '@/hooks/chat-events/types'
 import {
   THROTTLE_MS,
   pendingChunks,
@@ -12,8 +13,13 @@ import {
 
 /** The first response event ends the pre-token wait; the turn's running
  * time counts from then (`respondingSince`). */
-function endWait(convState: { isWaitingForAI: boolean; respondingSince: number | null }) {
+function endWait(convState: {
+  isWaitingForAI: boolean
+  respondingSince: number | null
+  preparing: unknown
+}) {
   convState.respondingSince ??= Date.now()
+  convState.preparing = null
   convState.isWaitingForAI = false
 }
 
@@ -171,6 +177,7 @@ export const createStreamingActions = (
         if (isWaiting && !convState.isWaitingForAI) {
           convState.waitingSince = Date.now()
           convState.respondingSince = null
+          convState.preparing = null
         }
         convState.isWaitingForAI = isWaiting
       }
@@ -231,6 +238,23 @@ export const createStreamingActions = (
         convState.streamingToolCalls[toolCallId].tool_output = toolOutput
         convState.streamingToolCalls[toolCallId].status = 'success'
       }
+    })
+  },
+
+  setTurnPreparing: (conversationId: string, step: PreparingStep | null) => {
+    get().getConversationState(conversationId) // Ensure state exists
+    set((draft) => {
+      const convState = draft.conversationStates[conversationId]
+      // Only before the first response event: later reports are stale
+      if (!convState || !convState.isWaitingForAI) return
+      if (!step) {
+        convState.preparing = null
+        return
+      }
+      // The same kind of step keeps its start time as it narrows down
+      // (MCP servers finishing one by one)
+      const since = convState.preparing?.step === step.step ? convState.preparing.since : Date.now()
+      convState.preparing = { ...step, since }
     })
   },
 

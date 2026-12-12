@@ -39,6 +39,26 @@ impl Database {
         Ok(())
     }
 
+    /// A device-local value (`local_meta` in the local database, never
+    /// synced): state about this machine's providers and environment.
+    pub async fn get_local_meta(&self, key: &str) -> Result<Option<String>> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT value FROM local_meta WHERE key = ?")
+            .bind(key)
+            .fetch_optional(self.local_pool())
+            .await?;
+        Ok(row.map(|(value,)| value))
+    }
+
+    pub async fn set_local_meta(&self, key: &str, value: &str) -> Result<()> {
+        sqlx::query("INSERT OR REPLACE INTO local_meta (key, value, updated_at) VALUES (?, ?, ?)")
+            .bind(key)
+            .bind(value)
+            .bind(Utc::now().to_rfc3339())
+            .execute(self.local_pool())
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_all_settings(&self) -> Result<Vec<Setting>> {
         let rows = sqlx::query("SELECT key, value, updated_at FROM settings ORDER BY key")
             .fetch_all(self.pool.as_ref())
@@ -67,6 +87,20 @@ mod tests {
             .await
             .unwrap();
         (db, dir)
+    }
+
+    #[tokio::test]
+    async fn local_meta_round_trips_and_stays_out_of_settings() {
+        let (db, _dir) = test_db().await;
+        assert_eq!(db.get_local_meta("k").await.unwrap(), None);
+        db.set_local_meta("k", "one").await.unwrap();
+        db.set_local_meta("k", "two").await.unwrap();
+        assert_eq!(
+            db.get_local_meta("k").await.unwrap().as_deref(),
+            Some("two")
+        );
+        // Device-local: not a (synced) setting
+        assert_eq!(db.get_setting("k").await.unwrap(), None);
     }
 
     #[tokio::test]

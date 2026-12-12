@@ -33,6 +33,17 @@ export interface ToolCallStartedEvent {
   tool_input: string
 }
 
+// A preparation step that may hold up the request (backend `preparing.rs`)
+export type PreparingStep =
+  | { step: 'attachments'; count: number }
+  | { step: 'mcp'; servers: string[] }
+
+export interface TurnPreparingEvent {
+  conversation_id: string
+  /** Null: nothing is being prepared any more. */
+  preparing: PreparingStep | null
+}
+
 // Per-tool progress inside a batch (backend tool progress hook)
 export interface ToolCallRunningEvent {
   conversation_id: string

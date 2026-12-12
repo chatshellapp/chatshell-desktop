@@ -25,6 +25,15 @@ use crate::models::{McpAuthType, McpConfig, McpTransportType, OAuthMetadata, Too
 /// time a send takes to reach the server.
 const REFRESH_SKEW_SECS: i64 = 60;
 
+/// A cached connection confirmed alive (its tools listed) this recently
+/// serves a send at once and is re-checked in the background. Older ones
+/// are re-checked before the send: an idle HTTP session may have expired.
+const CONNECTION_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// A caller that waited for another caller's check or connect of the same
+/// server reuses that result if it is this recent, instead of repeating it.
+const JUST_CHECKED: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How a refreshed or cleared grant reaches storage.
 pub enum TokenUpdate {
     /// Leave `auth_token` as it is (metadata-only change).
@@ -158,6 +167,8 @@ pub struct McpServerConnection {
     /// advertise the `resources` capability).
     pub resources: Vec<Resource>,
     pub resource_templates: Vec<ResourceTemplate>,
+    /// When the server last answered a tools listing on this connection.
+    pub validated_at: std::time::Instant,
     /// The running service that keeps the connection alive
     /// IMPORTANT: This MUST be kept alive for the connection to work.
     /// Dropping this will cancel the background transport task.
@@ -173,12 +184,19 @@ impl Clone for McpServerConnection {
             call_options: self.call_options,
             resources: self.resources.clone(),
             resource_templates: self.resource_templates.clone(),
+            validated_at: self.validated_at,
             _running_service: Arc::clone(&self._running_service),
         }
     }
 }
 
 impl McpServerConnection {
+    /// Whether this connection can serve a send without re-listing first:
+    /// its transport is open and it was confirmed alive recently.
+    pub fn is_fresh(&self) -> bool {
+        !self.client.is_transport_closed() && self.validated_at.elapsed() < CONNECTION_FRESH_FOR
+    }
+
     /// The connection's handler: fulfils MRTR input rounds (FR-17).
     pub fn handler(&self) -> ChatShellClientHandler {
         self._running_service.service().clone()
@@ -229,6 +247,9 @@ pub struct McpConnectionManager {
     /// One lock per server, held across re-read → token POST → persist so
     /// two sends never redeem the same (possibly single-use) refresh token.
     refresh_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One lock per server around checking or opening its connection, so a
+    /// send and a pre-warm never connect the same server twice.
+    connect_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// HTTP client for token-endpoint calls.
     http: reqwest::Client,
 }
@@ -312,6 +333,15 @@ impl McpConnectionManager {
         self.token_store
             .read()
             .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn connect_lock(&self, server_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.connect_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(server_id.to_string())
+            .or_default()
             .clone()
     }
 
@@ -839,6 +869,7 @@ impl McpConnectionManager {
             call_options,
             resources,
             resource_templates,
+            validated_at: std::time::Instant::now(),
             _running_service: Arc::new(running_service),
         };
 
@@ -853,7 +884,31 @@ impl McpConnectionManager {
 
     /// Get a cached connection or create a new one.
     /// Validates cached connections by re-listing tools to detect stale auth tokens.
+    /// Callers for the same server take turns: one still connecting (a
+    /// send, a pre-warm, the tool list at startup) is waited for, and its
+    /// fresh result reused, so a server is never connected twice at once.
     pub async fn get_or_connect(&self, tool: &Tool) -> Result<McpServerConnection> {
+        let lock = self.connect_lock(&tool.id);
+        let _guard = lock.lock().await;
+        if let Some(conn) = self.just_checked_connection(&tool.id).await {
+            return Ok(conn);
+        }
+        self.get_or_connect_locked(tool).await
+    }
+
+    async fn just_checked_connection(&self, tool_id: &str) -> Option<McpServerConnection> {
+        self.connections
+            .read()
+            .await
+            .get(tool_id)
+            .filter(|conn| {
+                !conn.client.is_transport_closed() && conn.validated_at.elapsed() < JUST_CHECKED
+            })
+            .cloned()
+    }
+
+    /// `get_or_connect` with the server's connect lock already held.
+    async fn get_or_connect_locked(&self, tool: &Tool) -> Result<McpServerConnection> {
         // Check cache first
         let cached = {
             let connections = self.connections.read().await;
@@ -867,6 +922,7 @@ impl McpConnectionManager {
                     // Update cached tools (and resources) in case they changed
                     let mut updated = conn.clone();
                     updated.mcp_tools = tools;
+                    updated.validated_at = std::time::Instant::now();
                     (updated.resources, updated.resource_templates) =
                         list_resources_for(&conn.client, &tool.name).await;
                     {
@@ -888,6 +944,63 @@ impl McpConnectionManager {
 
         // Create new connection
         self.connect(tool).await
+    }
+
+    /// A connection for a send. A cached connection confirmed alive within
+    /// `CONNECTION_FRESH_FOR` serves at once, and is re-checked in the
+    /// background (a dead one is dropped, so the next send reconnects).
+    /// Otherwise the connection is checked or opened first, as
+    /// `get_or_connect` does, after any pre-warm of the same server.
+    pub async fn get_or_connect_for_send(
+        self: &Arc<Self>,
+        tool: &Tool,
+    ) -> Result<McpServerConnection> {
+        if let Some(conn) = self.fresh_connection(&tool.id).await {
+            self.revalidate_in_background(tool.clone());
+            return Ok(conn);
+        }
+        // Waits for a pre-warm of the same server, reusing its result
+        self.get_or_connect(tool).await
+    }
+
+    /// Check or open these servers' connections in the background, so the
+    /// next send finds them fresh. Servers already fresh are left alone.
+    pub fn prewarm(self: &Arc<Self>, tools: Vec<Tool>) {
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            for tool in tools {
+                if manager.fresh_connection(&tool.id).await.is_none() {
+                    manager.revalidate_in_background(tool);
+                }
+            }
+        });
+    }
+
+    async fn fresh_connection(&self, tool_id: &str) -> Option<McpServerConnection> {
+        self.connections
+            .read()
+            .await
+            .get(tool_id)
+            .filter(|conn| conn.is_fresh())
+            .cloned()
+    }
+
+    /// Re-check (or open) a server's connection in the background, unless
+    /// that is already happening.
+    fn revalidate_in_background(self: &Arc<Self>, tool: Tool) {
+        let lock = self.connect_lock(&tool.id);
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let Ok(_guard) = lock.try_lock() else {
+                return;
+            };
+            if let Err(e) = manager.get_or_connect_locked(&tool).await {
+                tracing::warn!(
+                    "⚠️ Background check of MCP server '{}' failed: {e:#}",
+                    tool.name
+                );
+            }
+        });
     }
 
     /// Disconnect from an MCP server
@@ -918,36 +1031,29 @@ impl McpConnectionManager {
     pub async fn connect_multiple(&self, tools: &[Tool]) -> Result<ConnectMultipleResult> {
         let results =
             futures::future::join_all(tools.iter().map(|tool| self.get_or_connect(tool))).await;
+        Ok(collect_connect_results(tools, results))
+    }
 
-        let mut connections = Vec::new();
-        let mut failures = Vec::new();
-        for (tool, result) in tools.iter().zip(results) {
-            match result {
-                Ok(conn) => {
-                    let mcp_tools = conn.mcp_tools.clone();
-                    connections.push((conn, mcp_tools));
-                }
-                Err(e) => {
-                    let error_str = format!("{e:#}");
-                    tracing::warn!(
-                        "⚠️ Failed to connect to MCP server {}: {}",
-                        tool.name,
-                        error_str
-                    );
-                    failures.push(ConnectFailure {
-                        tool_id: tool.id.clone(),
-                        tool_name: tool.name.clone(),
-                        needs_auth: auth_error::is_auth_error(&e),
-                        error: error_str,
-                    });
-                }
-            }
-        }
+    /// `connect_multiple` for a send: fresh cached connections serve at
+    /// once (see `get_or_connect_for_send`). `on_ready` runs as each server
+    /// finishes, connected or not.
+    pub async fn connect_multiple_for_send(
+        self: &Arc<Self>,
+        tools: &[Tool],
+        on_ready: &(dyn Fn(&Tool) + Send + Sync),
+    ) -> Result<ConnectMultipleResult> {
+        let results = futures::future::join_all(tools.iter().map(|tool| async move {
+            let result = self.get_or_connect_for_send(tool).await;
+            on_ready(tool);
+            result
+        }))
+        .await;
+        Ok(collect_connect_results(tools, results))
+    }
 
-        Ok(ConnectMultipleResult {
-            connections,
-            failures,
-        })
+    /// Whether a send could use this server's cached connection at once.
+    pub async fn has_fresh_connection(&self, tool_id: &str) -> bool {
+        self.fresh_connection(tool_id).await.is_some()
     }
 
     /// Test connection to an MCP server via HTTP
@@ -995,6 +1101,41 @@ impl McpConnectionManager {
     /// Test connection to an MCP server (auto-detect transport type)
     pub async fn test_connection(&self, endpoint: &str) -> Result<Vec<McpTool>> {
         self.test_http_connection(endpoint).await
+    }
+}
+
+/// Split per-server connection results into connections and failures.
+fn collect_connect_results(
+    tools: &[Tool],
+    results: Vec<Result<McpServerConnection>>,
+) -> ConnectMultipleResult {
+    let mut connections = Vec::new();
+    let mut failures = Vec::new();
+    for (tool, result) in tools.iter().zip(results) {
+        match result {
+            Ok(conn) => {
+                let mcp_tools = conn.mcp_tools.clone();
+                connections.push((conn, mcp_tools));
+            }
+            Err(e) => {
+                let error_str = format!("{e:#}");
+                tracing::warn!(
+                    "⚠️ Failed to connect to MCP server {}: {}",
+                    tool.name,
+                    error_str
+                );
+                failures.push(ConnectFailure {
+                    tool_id: tool.id.clone(),
+                    tool_name: tool.name.clone(),
+                    needs_auth: auth_error::is_auth_error(&e),
+                    error: error_str,
+                });
+            }
+        }
+    }
+    ConnectMultipleResult {
+        connections,
+        failures,
     }
 }
 
@@ -1857,5 +1998,170 @@ mod tests {
         assert!(McpConnectionManager::expires_soon(&meta(Some(now + 30))));
         assert!(!McpConnectionManager::expires_soon(&meta(Some(now + 600))));
         assert!(!McpConnectionManager::expires_soon(&meta(None)));
+    }
+
+    /// An in-memory MCP server that counts its `tools/list` requests.
+    #[derive(Clone, Default)]
+    struct CountingServer {
+        lists: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl rmcp::ServerHandler for CountingServer {
+        fn get_info(&self) -> rmcp::model::ServerConfig {
+            rmcp::model::ServerConfig::new(
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_tools()
+                    .build(),
+            )
+        }
+
+        async fn list_tools(
+            &self,
+            _request: Option<rmcp::model::PaginatedRequestParams>,
+            _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+            self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(rmcp::model::ListToolsResult::default())
+        }
+    }
+
+    /// Cache a live in-memory connection for `tool`, last confirmed at
+    /// `validated_at`; returns the server's `tools/list` counter.
+    async fn cache_connection(
+        manager: &McpConnectionManager,
+        tool: &Tool,
+        validated_at: std::time::Instant,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        use rmcp::ServiceExt;
+        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        let server = CountingServer::default();
+        let lists = server.lists.clone();
+        tokio::spawn(async move {
+            if let Ok(running) = server.serve(server_io).await {
+                let _ = running.waiting().await;
+            }
+        });
+        let running = ChatShellClientHandler::new(&tool.name, None)
+            .serve(client_io)
+            .await
+            .unwrap();
+        let connection = McpServerConnection {
+            tool: tool.clone(),
+            mcp_tools: Vec::new(),
+            client: running.peer().clone(),
+            call_options: McpCallOptions::default(),
+            resources: Vec::new(),
+            resource_templates: Vec::new(),
+            validated_at,
+            _running_service: Arc::new(running),
+        };
+        manager
+            .connections
+            .write()
+            .await
+            .insert(tool.id.clone(), connection);
+        lists
+    }
+
+    fn list_count(lists: &std::sync::atomic::AtomicUsize) -> usize {
+        lists.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn settle_background() {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fresh_connection_serves_a_send_and_is_rechecked_in_the_background() {
+        let manager = Arc::new(McpConnectionManager::new());
+        let tool = make_tool("t-fresh", "Fresh", None, None, None);
+        let lists = cache_connection(&manager, &tool, std::time::Instant::now()).await;
+
+        manager.get_or_connect_for_send(&tool).await.unwrap();
+        // Served without listing first
+        assert_eq!(list_count(&lists), 0);
+
+        settle_background().await;
+        assert_eq!(list_count(&lists), 1, "re-checked after the send");
+    }
+
+    #[tokio::test]
+    async fn a_connection_not_confirmed_recently_is_checked_before_the_send() {
+        let manager = Arc::new(McpConnectionManager::new());
+        let tool = make_tool("t-old", "Old", None, None, None);
+        let long_ago =
+            std::time::Instant::now() - CONNECTION_FRESH_FOR - std::time::Duration::from_secs(1);
+        let lists = cache_connection(&manager, &tool, long_ago).await;
+
+        let conn = manager.get_or_connect_for_send(&tool).await.unwrap();
+        assert_eq!(list_count(&lists), 1, "listed before the send");
+        assert!(conn.is_fresh(), "the check renews the connection");
+    }
+
+    #[tokio::test]
+    async fn prewarm_checks_stale_servers_and_leaves_fresh_ones_alone() {
+        let manager = Arc::new(McpConnectionManager::new());
+        let fresh = make_tool("t-a", "A", None, None, None);
+        let stale = make_tool("t-b", "B", None, None, None);
+        let fresh_lists = cache_connection(&manager, &fresh, std::time::Instant::now()).await;
+        let long_ago =
+            std::time::Instant::now() - CONNECTION_FRESH_FOR - std::time::Duration::from_secs(1);
+        let stale_lists = cache_connection(&manager, &stale, long_ago).await;
+
+        manager.prewarm(vec![fresh.clone(), stale.clone()]);
+        settle_background().await;
+
+        assert_eq!(list_count(&fresh_lists), 0);
+        assert_eq!(list_count(&stale_lists), 1);
+        // The send that follows finds it fresh and does not wait on a list
+        manager.get_or_connect_for_send(&stale).await.unwrap();
+        assert_eq!(list_count(&stale_lists), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_check_a_server_once() {
+        let manager = Arc::new(McpConnectionManager::new());
+        let tool = make_tool("t-busy", "Busy", None, None, None);
+        let long_ago =
+            std::time::Instant::now() - CONNECTION_FRESH_FOR - std::time::Duration::from_secs(1);
+        let lists = cache_connection(&manager, &tool, long_ago).await;
+
+        // The startup tool list, a pre-warm and a send at the same moment
+        let (a, b, c) = tokio::join!(
+            manager.get_or_connect(&tool),
+            manager.get_or_connect(&tool),
+            manager.get_or_connect_for_send(&tool),
+        );
+        a.unwrap();
+        b.unwrap();
+        c.unwrap();
+        assert_eq!(list_count(&lists), 1, "the others reuse the first check");
+    }
+
+    #[tokio::test]
+    async fn a_connection_whose_transport_closed_is_not_fresh() {
+        let manager = Arc::new(McpConnectionManager::new());
+        let tool = make_tool("t-closed", "Closed", None, None, None);
+        cache_connection(&manager, &tool, std::time::Instant::now()).await;
+        let conn = manager
+            .connections
+            .read()
+            .await
+            .get(&tool.id)
+            .cloned()
+            .unwrap();
+        assert!(conn.is_fresh());
+
+        conn._running_service.cancellation_token().cancel();
+        for _ in 0..100 {
+            if conn.client.is_transport_closed() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(!conn.is_fresh());
     }
 }

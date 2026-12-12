@@ -7,6 +7,7 @@ pub(crate) mod aux_models;
 mod compaction;
 mod message_builder;
 mod participants;
+mod preparing;
 mod search_processing;
 #[cfg(test)]
 mod snapcompact_eval;
@@ -594,6 +595,21 @@ async fn process_llm_request(
         .iter()
         .any(|id| id == BUILTIN_WEB_SEARCH_ID || id == BUILTIN_WEB_FETCH_ID);
 
+    // Storing and reading attachments can take a moment: the turn header
+    // names it if it does
+    let attachment_count = images.as_ref().map_or(0, Vec::len)
+        + files.as_ref().map_or(0, Vec::len)
+        + reuse_attachment_ids.len();
+    if attachment_count > 0 {
+        preparing::emit_preparing(
+            &app,
+            &conversation_id,
+            Some(preparing::PreparingStep::Attachments {
+                count: attachment_count,
+            }),
+        );
+    }
+
     // Store the user's attachments first: they depend on nothing below,
     // and the chat shows them only once stored, so they must not wait on
     // the search decision or URL fetching.
@@ -679,6 +695,9 @@ async fn process_llm_request(
         .await;
         (user_images, user_files, stored_files, stored_images)
     };
+    if attachment_count > 0 {
+        preparing::emit_preparing(&app, &conversation_id, None);
+    }
 
     // Step 1: Process search if enabled
     let search_result = if search_enabled {

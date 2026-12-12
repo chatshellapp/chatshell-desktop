@@ -144,6 +144,10 @@ pub fn run() {
                 });
             }
 
+            // Load the search tokenizer's dictionary in the background: the
+            // first message saved would otherwise wait for it
+            tokenizer::warm_up();
+
             let db_path = app_data_dir.join("data.db");
             tracing::info!("Database path: {:?}", db_path);
 
@@ -496,6 +500,7 @@ pub fn run() {
             commands::add_conversation_participant,
             commands::list_conversation_participants,
             commands::get_conversation_participant_summary,
+            commands::get_conversation_participant_summaries,
             commands::list_conversation_ids_by_participant,
             commands::list_conversation_ids_by_prompt,
             commands::list_conversation_ids_by_preset,
@@ -510,6 +515,7 @@ pub fn run() {
             commands::resolve_ask_user,
             commands::mcp::resolve_mcp_elicitation,
             commands::mcp::list_mcp_prompts,
+            commands::mcp::prewarm_mcp_connections,
             commands::mcp::get_mcp_prompt,
             commands::count_permission_grants,
             commands::clear_permission_grants,

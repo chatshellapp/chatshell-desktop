@@ -311,11 +311,39 @@ pub fn raise_budget(cache_key: &str, max_tokens: u32) {
     }
 }
 
+/// `local_meta` key prefix of a judge's probe hint: the thinking settings
+/// (`extra`) its last successful probe used.
+const PROBE_HINT_PREFIX: &str = "auto_review_probe_hint:";
+
+/// The probe's thinking candidates with the last successful one first.
+/// Most models accept only some of them, and each rejected candidate costs
+/// a round trip (two rejections made one probe take 7 s), so the probe
+/// starts with what worked last time on this device. A hint that is not a
+/// current candidate is ignored.
+fn candidates_with_hint(
+    mut candidates: Vec<serde_json::Value>,
+    hint: Option<&serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    if let Some(hint) = hint
+        && let Some(index) = candidates.iter().position(|candidate| candidate == hint)
+    {
+        let preferred = candidates.remove(index);
+        candidates.insert(0, preferred);
+    }
+    candidates
+}
+
 /// The judge's eligibility: cached for this run of the app, probed on
 /// first use (model selection, a model or classifier-model change, or the
 /// first `auto` turn). A cancelled probe is not cached. Concurrent callers
-/// share one probe (see [`single_flight`]).
-pub async fn eligibility_for(judge: &ProviderJudge, cancel: &CancellationToken) -> Eligibility {
+/// share one probe (see [`single_flight`]). The result is never reused
+/// across launches (AR-9); only the order the probe tries its thinking
+/// settings in is (`candidates_with_hint`).
+pub async fn eligibility_for(
+    db: &crate::db::Database,
+    judge: &ProviderJudge,
+    cancel: &CancellationToken,
+) -> Eligibility {
     let key = judge.cache_key();
     single_flight(&key, cancel, || async {
         tracing::info!(
@@ -323,9 +351,26 @@ pub async fn eligibility_for(judge: &ProviderJudge, cancel: &CancellationToken) 
             judge.label()
         );
         let started = std::time::Instant::now();
-        let candidates = thinking_candidates(&judge.provider_type, judge.api_style.as_deref());
+        let hint_key = format!("{PROBE_HINT_PREFIX}{key}");
+        let hint = db
+            .get_local_meta(&hint_key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok());
+        let candidates = candidates_with_hint(
+            thinking_candidates(&judge.provider_type, judge.api_style.as_deref()),
+            hint.as_ref(),
+        );
         let eligibility =
             engine::probe_with(judge, engine::JudgeParams::default(), &candidates, cancel).await;
+        if let Eligibility::Eligible(params) = &eligibility
+            && let Some(extra) = &params.extra
+            && hint.as_ref() != Some(extra)
+            && let Err(e) = db.set_local_meta(&hint_key, &extra.to_string()).await
+        {
+            tracing::debug!("🛡️ [auto_review] Probe hint not saved: {e:#}");
+        }
         match &eligibility {
             Eligibility::Eligible(params) => tracing::info!(
                 "🛡️ [auto_review] {} is eligible as the judge ({:.1}s, temperature {}, max_tokens {}, extra {})",
@@ -470,6 +515,31 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::RwLock;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn the_last_successful_thinking_setting_is_tried_first() {
+        let candidates = vec![
+            serde_json::json!({ "reasoning_effort": "none" }),
+            serde_json::json!({ "reasoning_effort": "minimal" }),
+            serde_json::json!({ "reasoning_effort": "low" }),
+        ];
+        let hint = serde_json::json!({ "reasoning_effort": "minimal" });
+        assert_eq!(
+            candidates_with_hint(candidates.clone(), Some(&hint)),
+            vec![
+                serde_json::json!({ "reasoning_effort": "minimal" }),
+                serde_json::json!({ "reasoning_effort": "none" }),
+                serde_json::json!({ "reasoning_effort": "low" }),
+            ]
+        );
+        // No hint, or one that is not a current candidate: order unchanged
+        assert_eq!(candidates_with_hint(candidates.clone(), None), candidates);
+        let stale = serde_json::json!({ "reasoning": { "effort": "minimal" } });
+        assert_eq!(
+            candidates_with_hint(candidates.clone(), Some(&stale)),
+            candidates
+        );
+    }
 
     fn action(conversation: &str, command: &str) -> PendingAction {
         PendingAction {

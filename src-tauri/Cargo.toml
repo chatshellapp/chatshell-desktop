@@ -120,3 +120,5 @@ tempfile = "3"
 zstd = "0.13"
 rusqlite = { version = "0.32", features = ["bundled"] }
 tauri = { version = "2", features = ["test"] }
+# In-memory MCP servers for connection-cache tests
+rmcp = { version = "3.11", default-features = false, features = ["server", "transport-async-rw"] }

@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import type { PreparingStep } from '../types'
 import { useMessageStore } from '@/stores/message'
 import { useMcpStore } from '@/stores/mcpStore'
 import { useProcessTimingStore } from '@/stores/processTimingStore'
@@ -34,6 +35,10 @@ export function useToolCallHandlers() {
     },
     []
   )
+  const handleTurnPreparing = useCallback((convId: string, step: PreparingStep | null) => {
+    useMessageStore.getState().setTurnPreparing(convId, step)
+  }, [])
+
   const handleToolCallRunning = useCallback((convId: string, toolCallId: string) => {
     useMessageStore.getState().setStreamingToolCallRunning(convId, toolCallId)
   }, [])
@@ -82,6 +87,7 @@ export function useToolCallHandlers() {
   return {
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleTurnPreparing,
     handleToolCallRunning,
     handleToolCallFinished,
     handleMcpAuthRequired,

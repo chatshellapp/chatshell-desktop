@@ -197,6 +197,47 @@ describe('ProcessGroup', () => {
     expect(screen.queryByText(/Still preparing/)).not.toBeInTheDocument()
   })
 
+  it('names a slow preparation step after a second, then follows it', () => {
+    vi.useFakeTimers()
+    const props = {
+      foldKey: liveRunFoldKey('c1'),
+      live: true,
+      waiting: true,
+      startedAt: Date.now(),
+      hasAnswer: false,
+      steps: [],
+    }
+    const since = Date.now()
+    const { rerender } = render(
+      <ProcessGroup
+        {...props}
+        preparing={{ step: 'mcp', servers: ['Context7', 'Example', 'Local'], since }}
+      />
+    )
+    // A fast step never shows text
+    expect(document.querySelector('[data-preparing-step]')).toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText('Connecting to Context7 and 2 more…')).toBeInTheDocument()
+
+    rerender(<ProcessGroup {...props} preparing={{ step: 'mcp', servers: ['Example'], since }} />)
+    expect(screen.getByText('Connecting to Example…')).toBeInTheDocument()
+
+    rerender(
+      <ProcessGroup
+        {...props}
+        preparing={{ step: 'attachments', count: 3, since: since - 2_000 }}
+      />
+    )
+    expect(screen.getByText('Reading 3 attachments…')).toBeInTheDocument()
+
+    // Done preparing: the spinner stands alone again
+    rerender(<ProcessGroup {...props} preparing={null} />)
+    expect(document.querySelector('[data-preparing-step]')).toBeNull()
+  })
+
   it('reads Thinking while the turn has only thought, Working from its first tool call', () => {
     vi.useFakeTimers()
     const startedAt = Date.now() - 4_000

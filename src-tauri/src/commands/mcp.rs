@@ -271,6 +271,46 @@ pub async fn create_mcp_server(
 /// List all MCP servers and builtin tools
 /// Returns both MCP servers (type='mcp') and builtin tools (type='builtin')
 /// for use in the tools selection dialog
+/// Check or open, in the background, the MCP connections the next send in
+/// this conversation will use (the assistant's servers and the
+/// conversation's enabled ones), so the send does not wait for them.
+/// Returns at once; failures surface on the send as before.
+#[tauri::command]
+pub async fn prewarm_mcp_connections(
+    state: State<'_, AppState>,
+    conversation_id: Option<String>,
+    assistant_id: Option<String>,
+) -> Result<(), String> {
+    let mut ids = Vec::new();
+    if let Some(assistant_id) = assistant_id.as_deref()
+        && let Ok(tool_ids) = state.db.get_assistant_tool_ids(assistant_id).await
+    {
+        ids.extend(tool_ids);
+    }
+    if let Some(conversation_id) = conversation_id.as_deref()
+        && let Ok(settings) = state.db.get_conversation_settings(conversation_id).await
+    {
+        ids.extend(settings.enabled_mcp_server_ids);
+    }
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let servers: Vec<Tool> = state
+        .db
+        .get_tools_by_ids(&ids)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|tool| tool.r#type == "mcp" && tool.is_enabled)
+        .collect();
+    if !servers.is_empty() {
+        state.mcp_manager.prewarm(servers);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn list_mcp_servers(state: State<'_, AppState>) -> Result<Vec<Tool>, String> {
     // Return all tools (MCP + builtin) so the UI can display both
