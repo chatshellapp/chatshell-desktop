@@ -98,10 +98,7 @@ describe('summarizeProcessGroup', () => {
       tools: [tool('a', 'completed'), tool('b', 'blocked'), tool('c', 'failed')],
     })
     expect(summary.toolCount).toBe(3)
-    expect(summary.blockedCount).toBe(1)
-    expect(summary.failedCount).toBe(1)
     expect(summary.status).toBe('partially_failed')
-    expect(summary.needsAttention).toBe(true)
   })
 
   it('reports blocked when every tool was blocked', () => {
@@ -144,12 +141,14 @@ describe('defaultProcessExpanded', () => {
     expect(defaultProcessExpanded(completed, false)).toBe(true)
   })
 
-  it('expands when a step needs action', () => {
-    const blocked = summarizeProcessGroup({
+  it('collapses behind an answer even when calls failed or were blocked', () => {
+    // The agent works around failures and reports what it could not do
+    const troubled = summarizeProcessGroup({
       ...base,
-      tools: [tool('a', 'completed'), tool('b', 'blocked')],
+      tools: [tool('a', 'completed'), tool('b', 'blocked'), tool('c', 'failed')],
     })
-    expect(defaultProcessExpanded(blocked, true)).toBe(true)
+    expect(defaultProcessExpanded(troubled, true)).toBe(false)
+    expect(defaultProcessExpanded(troubled, false)).toBe(true)
   })
 })
 

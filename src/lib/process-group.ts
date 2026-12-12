@@ -123,13 +123,9 @@ export interface ProcessGroupSummary {
   status: ProcessGroupStatus
   /** Every requested tool step, including blocked, failed, and canceled. */
   toolCount: number
-  failedCount: number
-  blockedCount: number
   hasThinking: boolean
   /** What the collapsed header shows while the group runs. */
   active: ActiveStep
-  /** A failed or blocked step the user should see without expanding. */
-  needsAttention: boolean
 }
 
 export function summarizeProcessGroup(input: ProcessGroupInput): ProcessGroupSummary {
@@ -161,23 +157,21 @@ export function summarizeProcessGroup(input: ProcessGroupInput): ProcessGroupSum
   return {
     status,
     toolCount,
-    failedCount,
-    blockedCount,
     hasThinking: input.thinkingBlocks > 0,
     active,
-    needsAttention: failedCount + blockedCount > 0,
   }
 }
 
 /**
  * Default expansion: open while running, so text the model writes between
  * tool calls stays where it appeared; collapsed once complete with an
- * answer; expanded when the process is the only result or a step needs
- * action. A manual toggle always wins and is applied by the caller.
+ * answer; expanded when the process is the only result. A failed or
+ * blocked call does not keep it open: the agent works around failures and
+ * reports what it could not do in its answer. A manual toggle always wins
+ * and is applied by the caller.
  */
 export function defaultProcessExpanded(summary: ProcessGroupSummary, hasAnswer: boolean): boolean {
   if (summary.status === 'running') return true
-  if (summary.needsAttention) return true
   return !hasAnswer
 }
 

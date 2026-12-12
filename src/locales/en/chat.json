@@ -332,10 +332,6 @@
       "mcpMore_one": "Connecting to {{server}} and {{count}} more…",
       "mcpMore_other": "Connecting to {{server}} and {{count}} more…"
     },
-    "failedCount_one": "{{count}} failed",
-    "failedCount_other": "{{count}} failed",
-    "blockedCount_one": "{{count}} blocked",
-    "blockedCount_other": "{{count}} blocked",
     "workedFor": "Worked for {{duration}}",
     "status": {
       "partially_failed": "Partially failed",

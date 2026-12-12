@@ -326,11 +326,6 @@ export function ProcessGroup({
     )
   }
 
-  const issues: string[] = []
-  if (summary.failedCount > 0) issues.push(t('process.failedCount', { count: summary.failedCount }))
-  if (summary.blockedCount > 0)
-    issues.push(t('process.blockedCount', { count: summary.blockedCount }))
-
   return (
     <div data-run-fold={summary.status} data-process-group={foldKey} className="not-prose">
       <button
@@ -345,7 +340,6 @@ export function ProcessGroup({
         {statusText && !statusInHeader && (
           <span className="text-muted-foreground">· {statusText}</span>
         )}
-        {issues.length > 0 && <span className="text-destructive">· {issues.join(' · ')}</span>}
         {hasSteps && (
           <span className="text-muted-foreground/60">
             {expanded ? (
@@ -504,8 +498,6 @@ function ClusterLine({
   let activeIndex = live ? labels.findIndex((l) => l.running && l.view) : -1
   if (live && activeIndex < 0) activeIndex = labels.findIndex((l) => l.running)
   const active = activeIndex >= 0 ? labels[activeIndex] : undefined
-  const failed = labels.filter((l) => l.view?.status === 'failed').length
-  const blocked = labels.filter((l) => l.view?.status === 'blocked').length
   // While the line runs, the running step's own icon; once it is done, the
   // first entry's icon.
   const Icon = entryIcon(entries[active ? activeIndex : 0])
@@ -531,16 +523,6 @@ function ClusterLine({
       ) : (
         <span className="truncate">
           {toolCount > 0 ? t('process.toolsUsed') : t('process.thought')}
-        </span>
-      )}
-      {failed > 0 && (
-        <span className="shrink-0 text-destructive">
-          · {t('process.failedCount', { count: failed })}
-        </span>
-      )}
-      {blocked > 0 && (
-        <span className="shrink-0 text-amber-600 dark:text-amber-400">
-          · {t('process.blockedCount', { count: blocked })}
         </span>
       )}
       {thought !== null && activeEntry && (

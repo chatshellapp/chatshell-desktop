@@ -624,7 +624,7 @@ describe('ProcessGroup', () => {
     expect(useRunFoldStore.getState().justSaved).toEqual({ 'saved-1': true })
   })
 
-  it('opens a run with a blocked tool and names the block', () => {
+  it('folds a run with a blocked tool like any other, showing the block only inside', () => {
     useAutoReviewStore.setState({
       markers: {
         t2: {
@@ -650,8 +650,16 @@ describe('ProcessGroup', () => {
       />
     )
 
-    expect(screen.getByRole('button', { expanded: true })).toBeInTheDocument()
-    expect(screen.getAllByText('· 1 blocked').length).toBeGreaterThan(0)
+    // Folded behind the answer, with no count in the header
+    const header = document.querySelector('[data-process-group] > button') as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/blocked/)).toBeNull()
+
+    // Inside, the line names nothing either; the entry carries its status
+    fireEvent.click(header)
+    expect(screen.queryByText(/· \d+ blocked/)).toBeNull()
+    fireEvent.click(document.querySelector('[data-process-cluster]') as HTMLElement)
+    expect(screen.getAllByText(/blocked/i).length).toBeGreaterThan(0)
   })
 
   it('keeps a manual toggle across remounts', () => {

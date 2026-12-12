@@ -332,8 +332,6 @@
       "mcpMore_one": "正在连接 {{server}} 及另外 {{count}} 个服务…",
       "mcpMore_other": "正在连接 {{server}} 及另外 {{count}} 个服务…"
     },
-    "failedCount_other": "{{count}} 个失败",
-    "blockedCount_other": "{{count}} 个被拦截",
     "workedFor": "用时 {{duration}}",
     "status": {
       "partially_failed": "部分失败",
