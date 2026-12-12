@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { ConversationTitle } from '@/components/conversation-title'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, SquarePen, X } from 'lucide-react'
 import { MorphSpinner } from '@/components/ui/morph-spinner'
@@ -231,19 +232,28 @@ export function ChatPage() {
             {!isTranslation && <CollapsedNewConversationButton onClick={startNewConversation} />}
             <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
             <h1 className="min-w-0 truncate text-sm font-medium">
-              {isTranslation
-                ? t('sidebar:translation')
-                : showContactProfile
-                  ? contactName
-                  : showPromptDetail
-                    ? selectedPrompt.name
-                    : showPresetDetail
-                      ? selectedPreset.name
-                      : showSkillDetail
-                        ? selectedSkill.name
-                        : currentConversation
-                          ? currentConversation.title || t('chat:newConversation')
-                          : t('chat:selectConversation')}
+              {isTranslation ? (
+                t('sidebar:translation')
+              ) : showContactProfile ? (
+                contactName
+              ) : showPromptDetail ? (
+                selectedPrompt.name
+              ) : showPresetDetail ? (
+                selectedPreset.name
+              ) : showSkillDetail ? (
+                selectedSkill.name
+              ) : currentConversation ? (
+                // Keyed by conversation: switching shows the title
+                // at once; only this conversation's first title
+                // types in
+                <ConversationTitle
+                  key={currentConversation.id}
+                  title={currentConversation.title}
+                  placeholder={t('chat:newConversation')}
+                />
+              ) : (
+                t('chat:selectConversation')
+              )}
             </h1>
           </header>
           <SyncLockedBanner />
