@@ -11,6 +11,7 @@ import { useMcpStore } from '@/stores/mcpStore'
 import { cleanupThrottleState, THROTTLE_MS } from '@/stores/message/throttle'
 import type { Message } from '@/types'
 import { takePrimedResources } from '@/lib/primed-message-resources'
+import { useProcessTimingStore } from '@/stores/processTimingStore'
 
 // Capture the handler each listen() registration installs, keyed by event
 // name, plus the unlisten callback it resolves with.
@@ -313,6 +314,47 @@ describe('useChatEvents', () => {
       expect(useMessageStore.getState().getConversationState('conv-2').streamingContent).toBe(
         'theirs'
       )
+    })
+  })
+
+  describe('response timing', () => {
+    it('times the turn from its first response event, not from submit', async () => {
+      vi.setSystemTime(new Date('2026-12-12T10:00:00Z'))
+      beginStreaming()
+      setupHook()
+      expect(convState().respondingSince).toBeNull()
+
+      // A 3 s wait for the first token is not part of the running time
+      vi.advanceTimersByTime(3_000)
+      emit('chat-stream-reasoning', { conversation_id: CONV, content: 'Think' })
+      vi.advanceTimersByTime(THROTTLE_MS)
+      const respondedAt = convState().respondingSince
+      expect(respondedAt).toBe(Date.parse('2026-12-12T10:00:03Z') + THROTTLE_MS)
+
+      // Later events keep the first one
+      vi.advanceTimersByTime(1_000)
+      emit('chat-stream', { conversation_id: CONV, content: 'Answer' })
+      vi.advanceTimersByTime(THROTTLE_MS)
+      expect(convState().respondingSince).toBe(respondedAt)
+
+      vi.advanceTimersByTime(5_000)
+      emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'Answer') })
+      await settle()
+      expect(useProcessTimingStore.getState().saved['msg-1'].wallMs).toBe(
+        Date.now() - (respondedAt as number)
+      )
+    })
+
+    it('starts each send without a response time', () => {
+      useMessageStore.setState((state) => {
+        state.conversationStates[CONV] = {
+          ...useMessageStore.getState().getConversationState(CONV),
+          respondingSince: 123,
+        }
+        return state
+      })
+      useMessageStore.getState().setIsWaitingForAI(CONV, true)
+      expect(convState().respondingSince).toBeNull()
     })
   })
 

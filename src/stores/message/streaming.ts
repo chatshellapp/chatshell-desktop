@@ -10,6 +10,13 @@ import {
   cleanupThrottleState,
 } from './throttle'
 
+/** The first response event ends the pre-token wait; the turn's running
+ * time counts from then (`respondingSince`). */
+function endWait(convState: { isWaitingForAI: boolean; respondingSince: number | null }) {
+  convState.respondingSince ??= Date.now()
+  convState.isWaitingForAI = false
+}
+
 export const createStreamingActions = (
   set: ImmerSet,
   get: StoreGet
@@ -84,7 +91,7 @@ export const createStreamingActions = (
           const convState = draft.conversationStates[conversationId]
           if (convState) {
             convState.streamingContent = convState.streamingContent + allChunks
-            convState.isWaitingForAI = false
+            endWait(convState)
           }
         })
       }, THROTTLE_MS)
@@ -128,7 +135,7 @@ export const createStreamingActions = (
           const convState = draft.conversationStates[conversationId]
           if (convState) {
             convState.streamingReasoningContent = convState.streamingReasoningContent + allChunks
-            convState.isWaitingForAI = false
+            endWait(convState)
           }
         })
       }, THROTTLE_MS)
@@ -151,7 +158,7 @@ export const createStreamingActions = (
         if (!isDuplicate) {
           convState.streamingImages.push(imageUrl)
         }
-        convState.isWaitingForAI = false
+        endWait(convState)
       }
     })
   },
@@ -161,7 +168,10 @@ export const createStreamingActions = (
     set((draft) => {
       const convState = draft.conversationStates[conversationId]
       if (convState) {
-        if (isWaiting && !convState.isWaitingForAI) convState.waitingSince = Date.now()
+        if (isWaiting && !convState.isWaitingForAI) {
+          convState.waitingSince = Date.now()
+          convState.respondingSince = null
+        }
         convState.isWaitingForAI = isWaiting
       }
     })
@@ -208,7 +218,7 @@ export const createStreamingActions = (
           reasoningBefore: reasoningBefore,
         }
         // When a tool call starts, we're no longer waiting for AI
-        convState.isWaitingForAI = false
+        endWait(convState)
       }
     })
   },

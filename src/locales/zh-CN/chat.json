@@ -322,6 +322,7 @@
     "thinking": "正在思考",
     "thought": "已思考",
     "thoughtFor": "已思考 {{duration}}",
+    "thinkingFor": "思考中 {{duration}}",
     "working": "正在处理",
     "failedCount_other": "{{count}} 个失败",
     "blockedCount_other": "{{count}} 个被拦截",
@@ -345,7 +346,6 @@
     "closeInspector": "关闭过程详情",
     "inspectorEmpty": "该过程已不在视图中。",
     "preparing": "助手正在准备",
-    "stillPreparing": "仍在准备…",
     "generating": "正在生成回复",
     "tool": {
       "webSearch": {

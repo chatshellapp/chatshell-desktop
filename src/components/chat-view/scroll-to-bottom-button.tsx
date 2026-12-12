@@ -6,6 +6,9 @@ interface ScrollToBottomButtonProps {
   isVisible: boolean
   /** A reply is generating: the ring runs (design §4.12). */
   isRunning: boolean
+  /** The running turn's header spinner is in view: it already shows the
+   * progress, so the ring fades out meanwhile. */
+  isProgressInView?: boolean
   /** Dot for "something failed there". */
   hasBadge: boolean
   inputAreaHeight: number
@@ -21,6 +24,7 @@ interface ScrollToBottomButtonProps {
 export function ScrollToBottomButton({
   isVisible,
   isRunning,
+  isProgressInView = false,
   hasBadge,
   inputAreaHeight,
   buttonLeft,
@@ -50,8 +54,15 @@ export function ScrollToBottomButton({
       >
         {/* Mounted for the whole run, not only while the button shows:
             remounting on every show restarted its color cycle. The button's
-            fade hides it with the button. */}
-        {isRunning && <ProcessRing className="absolute -inset-0.5" />}
+            fade hides it with the button; while the header spinner is in
+            view it fades out, so one progress indicator shows at a time. */}
+        {isRunning && (
+          <ProcessRing
+            className={`absolute -inset-0.5 transition-opacity duration-200 ${
+              isProgressInView ? 'opacity-0' : 'opacity-100'
+            }`}
+          />
+        )}
         <ArrowDown className="h-4 w-4" />
         {hasBadge && (
           <span

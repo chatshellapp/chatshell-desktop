@@ -46,6 +46,7 @@ export function StreamingMessage({
     isReasoningActive,
     isWaitingForAI,
     waitingSince,
+    respondingSince,
     isStreaming,
     streamingToolCalls,
     streamingImages,
@@ -236,15 +237,17 @@ export function StreamingMessage({
   }
 
   // The turn header is the first line from submit on: the pre-token
-  // spinner (and "Still preparing…"), then "Working for X seconds" on
-  // the same line, so nothing above the reply disappears.
+  // spinner alone, then "Thinking/Working for X seconds" on the same
+  // line, so nothing above the reply disappears.
   const streamingHeaderContent = (
     <div className="space-y-1.5 mb-2">
       <ProcessGroup
         foldKey={liveRunFoldKey(conversationId)}
         live={isStreaming || isWaitingForAI}
         waiting={isWaitingForAI}
-        startedAt={waitingSince ?? undefined}
+        // The running time counts from the first response event, not
+        // from submit: the wait shows the spinner alone
+        startedAt={respondingSince ?? waitingSince ?? undefined}
         hasAnswer={finalContent.trim().length > 0 || streamingImages.length > 0}
         steps={processSteps}
       />

@@ -5,9 +5,6 @@
 
 import type { AutoReviewMarkerKind } from '@/stores/autoReviewStore'
 
-/** A pre-token wait longer than this gets visible "Still preparing…" copy. */
-export const STILL_PREPARING_AFTER_MS = 3000
-
 export type ProcessStepStatus =
   | 'pending'
   | 'running'

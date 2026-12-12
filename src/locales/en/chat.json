@@ -322,6 +322,7 @@
     "thinking": "Thinking",
     "thought": "Thought",
     "thoughtFor": "Thought for {{duration}}",
+    "thinkingFor": "Thinking for {{duration}}",
     "working": "Working",
     "failedCount_one": "{{count}} failed",
     "failedCount_other": "{{count}} failed",
@@ -347,7 +348,6 @@
     "closeInspector": "Close process details",
     "inspectorEmpty": "This process is no longer in view.",
     "preparing": "Assistant is preparing",
-    "stillPreparing": "Still preparing…",
     "generating": "Generating response",
     "tool": {
       "webSearch": {

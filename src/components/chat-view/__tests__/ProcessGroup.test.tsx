@@ -4,6 +4,7 @@ import i18n from '@/lib/i18n'
 import { ProcessGroup, segmentSteps, type ProcessStepItem } from '../ProcessGroup'
 import { liveRunFoldKey, useRunFoldStore } from '@/stores/runFoldStore'
 import { useAutoReviewStore } from '@/stores/autoReviewStore'
+import { useProcessMarkStore } from '@/stores/processMarkStore'
 import type { ToolCall } from '@/types'
 
 void i18n
@@ -187,12 +188,126 @@ describe('ProcessGroup', () => {
       />
     )
 
+    // Before the first event: the spinner alone, however long it takes
     expect(screen.getByRole('status', { name: 'Assistant is preparing' })).toBeInTheDocument()
-    expect(screen.queryByText(/Still preparing/)).not.toBeInTheDocument()
     act(() => {
-      vi.advanceTimersByTime(3_000)
+      vi.advanceTimersByTime(5_000)
     })
-    expect(screen.getByText(/Still preparing/)).toBeInTheDocument()
+    expect(screen.queryByText(/for \d+ seconds?/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Still preparing/)).not.toBeInTheDocument()
+  })
+
+  it('reads Thinking while the turn has only thought, Working from its first tool call', () => {
+    vi.useFakeTimers()
+    const startedAt = Date.now() - 4_000
+    const thinking: ProcessStepItem = {
+      kind: 'thinking',
+      id: 'k1',
+      content: 'Let me think',
+      active: true,
+    }
+    const props = {
+      foldKey: liveRunFoldKey('c1'),
+      live: true,
+      startedAt,
+      hasAnswer: false,
+    }
+    const { rerender } = render(<ProcessGroup {...props} steps={[thinking]} />)
+    // Counted from startedAt, the first response event
+    expect(screen.getByText('Thinking for 4 seconds')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Generating response' })).toBeInTheDocument()
+
+    rerender(<ProcessGroup {...props} steps={[thinking, ...runSteps]} />)
+    expect(screen.getByText('Working for 4 seconds')).toBeInTheDocument()
+
+    // Back to thinking after the tools: still Working
+    rerender(<ProcessGroup {...props} steps={[...runSteps, { ...thinking, id: 'k2' }]} />)
+    expect(screen.getByText('Working for 4 seconds')).toBeInTheDocument()
+
+    // A reply that streams text without thinking or tools
+    rerender(<ProcessGroup {...props} steps={[]} />)
+    expect(screen.getByText('Working for 4 seconds')).toBeInTheDocument()
+  })
+
+  it('reports whether the running spinner is in view, until the run ends', () => {
+    let report: ((entries: { isIntersecting: boolean }[]) => void) | undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: typeof report) {
+          report = callback
+        }
+        observe() {}
+        disconnect = disconnect
+      }
+    )
+    const key = liveRunFoldKey('c1')
+    const { unmount } = render(
+      <ProcessGroup foldKey={key} live startedAt={Date.now()} hasAnswer={false} steps={[]} />
+    )
+
+    act(() => report?.([{ isIntersecting: true }]))
+    expect(useProcessMarkStore.getState().visible[key]).toBe(true)
+    act(() => report?.([{ isIntersecting: false }]))
+    expect(useProcessMarkStore.getState().visible[key]).toBe(false)
+
+    unmount()
+    expect(disconnect).toHaveBeenCalled()
+    expect(key in useProcessMarkStore.getState().visible).toBe(false)
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the spinner in front while the run works, then shows how it ended', () => {
+    const { rerender } = render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={runSteps}
+      />
+    )
+    expect(document.querySelector('[data-process-mark]')).toHaveAttribute(
+      'data-process-mark',
+      'running'
+    )
+
+    rerender(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={12_000} />)
+    expect(document.querySelector('[data-process-mark]')).toHaveAttribute(
+      'data-process-mark',
+      'completed'
+    )
+
+    rerender(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        outcome={{ kind: 'stopped' }}
+        hasAnswer
+        steps={runSteps}
+        wallMs={12_000}
+      />
+    )
+    expect(document.querySelector('[data-process-mark]')).toHaveAttribute(
+      'data-process-mark',
+      'canceled'
+    )
+
+    rerender(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        outcome={{ kind: 'failed', error: 'boom' }}
+        hasAnswer
+        steps={runSteps}
+        wallMs={12_000}
+      />
+    )
+    expect(document.querySelector('[data-process-mark]')).toHaveAttribute(
+      'data-process-mark',
+      'failed'
+    )
   })
 
   it('expands a line in the chat, then each entry in place', async () => {

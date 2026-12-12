@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  AlertCircle,
   Ban,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleSlash,
@@ -28,7 +30,6 @@ import { parseToolName } from '@/lib/tool-name'
 import {
   defaultProcessExpanded,
   splitDuration,
-  STILL_PREPARING_AFTER_MS,
   summarizeProcessGroup,
   toolLabelKind,
   toolStepStatus,
@@ -38,6 +39,7 @@ import {
 import { cn } from '@/lib/utils'
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion'
 import { useAutoReviewStore, type AutoReviewMarker } from '@/stores/autoReviewStore'
+import { useProcessMarkStore } from '@/stores/processMarkStore'
 import { clusterFoldKey, useRunFoldStore } from '@/stores/runFoldStore'
 import type { RunOutcome, StreamingToolCall } from '@/stores/message/types'
 import type { ToolCall } from '@/types'
@@ -222,24 +224,22 @@ export function ProcessGroup({
 
   let headerText: ReactNode
   if (live) {
+    // Before the first event the spinner stands alone. Then the time,
+    // counted from that event (`startedAt`): "Thinking for" while the
+    // turn has only thought,
+    // "Working for" from its first tool call on (it never switches back),
+    // and for a reply that streams text without thinking.
     const elapsed = Math.max(0, now - (startedAt ?? now))
-    if (waiting) {
-      headerText =
-        elapsed >= STILL_PREPARING_AFTER_MS ? (
-          <span className="text-muted-foreground">
-            {t('process.stillPreparing')}{' '}
-            <span className="tabular-nums text-muted-foreground/70">
-              {formatTurnDuration(elapsed, t)}
-            </span>
-          </span>
-        ) : null
-    } else {
-      headerText = (
-        <span className="tabular-nums text-muted-foreground">
-          {t('process.workingFor', { duration: formatTurnDuration(elapsed, t) })}
-        </span>
-      )
-    }
+    const duration = formatTurnDuration(elapsed, t)
+    const onlyThinking =
+      !steps.some((s) => s.kind === 'tool') && steps.some((s) => s.kind === 'thinking')
+    headerText = waiting ? null : (
+      <span className="tabular-nums text-muted-foreground">
+        {onlyThinking
+          ? t('process.thinkingFor', { duration })
+          : t('process.workingFor', { duration })}
+      </span>
+    )
   } else {
     // Design §4.3: a turn with tool calls "Worked for X", a thinking-only
     // turn "Thought for X" (both the turn's wall time). Without a usable
@@ -260,10 +260,17 @@ export function ProcessGroup({
   if (summary.failedCount > 0) issues.push(t('process.failedCount', { count: summary.failedCount }))
   if (summary.blockedCount > 0)
     issues.push(t('process.blockedCount', { count: summary.blockedCount }))
+  const ended: 'canceled' | 'failed' | null = live
+    ? null
+    : summary.status === 'canceled'
+      ? 'canceled'
+      : outcome?.kind === 'failed'
+        ? 'failed'
+        : null
   const statusText =
-    !live && summary.status === 'canceled'
+    ended === 'canceled'
       ? t('process.status.canceled')
-      : !live && outcome?.kind === 'failed'
+      : ended === 'failed'
         ? t('process.status.failed')
         : null
 
@@ -276,7 +283,7 @@ export function ProcessGroup({
         onClick={() => setExpanded(foldKey, !expanded)}
         className="flex min-h-7 w-full items-center gap-2 py-1 text-left text-sm cursor-pointer disabled:cursor-default"
       >
-        {waiting && <WaitingMark />}
+        {live ? <LiveMark foldKey={foldKey} waiting={waiting} /> : <EndMark ended={ended} />}
         {headerText}
         {statusText && <span className="text-muted-foreground">· {statusText}</span>}
         {issues.length > 0 && <span className="text-destructive">· {issues.join(' · ')}</span>}
@@ -321,17 +328,62 @@ export function ProcessGroup({
   )
 }
 
-/** Pre-token mark: the morph spinner (a static ring under reduced motion). */
-function WaitingMark() {
+/**
+ * The running turn's mark: the morph spinner (a static ring under reduced
+ * motion). Reports whether it is inside the transcript viewport, so the
+ * jump-to-latest button can drop its own progress ring meanwhile.
+ */
+function LiveMark({ foldKey, waiting }: { foldKey: string; waiting: boolean }) {
   const { t } = useTranslation('chat')
   const reducedMotion = usePrefersReducedMotion()
+  const ref = useRef<HTMLSpanElement>(null)
+  const setVisible = useProcessMarkStore((state) => state.setVisible)
+  const clear = useProcessMarkStore((state) => state.clear)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(foldKey, entry.isIntersecting),
+      { root: el.closest('[data-transcript-scroll]') }
+    )
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      clear(foldKey)
+    }
+  }, [foldKey, setVisible, clear])
   return (
-    <span role="status" aria-label={t('process.preparing')} className="flex h-4 w-4 shrink-0">
+    <span
+      ref={ref}
+      role="status"
+      aria-label={waiting ? t('process.preparing') : t('process.generating')}
+      data-process-mark="running"
+      className="flex h-4 w-4 shrink-0 items-center justify-center"
+    >
       {reducedMotion ? (
         <span aria-hidden="true" className="h-4 w-4 rounded-full border-2 border-primary/60" />
       ) : (
         <MorphSpinner size={16} aria-hidden="true" />
       )}
+    </span>
+  )
+}
+
+/** A finished turn's mark: a check, or how it ended early. */
+function EndMark({ ended }: { ended: 'canceled' | 'failed' | null }) {
+  const Icon = ended === 'failed' ? AlertCircle : ended === 'canceled' ? CircleSlash : Check
+  return (
+    <span
+      aria-hidden="true"
+      data-process-mark={ended ?? 'completed'}
+      className="flex h-4 w-4 shrink-0 items-center justify-center"
+    >
+      <Icon
+        className={cn(
+          'h-3.5 w-3.5',
+          ended === 'failed' ? 'text-destructive' : 'text-muted-foreground'
+        )}
+      />
     </span>
   )
 }

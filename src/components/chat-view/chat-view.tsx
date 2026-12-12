@@ -10,6 +10,8 @@ import { PermissionApprovalDialog } from './PermissionApprovalDialog'
 import { McpElicitationDialog } from './McpElicitationDialog'
 import { AskUserDialog } from './AskUserDialog'
 import { useSearchStore } from '@/stores/searchStore'
+import { useProcessMarkStore } from '@/stores/processMarkStore'
+import { liveRunFoldKey } from '@/stores/runFoldStore'
 import { unconfirmedMessageIds, useMessageStore } from '@/stores/message'
 import { useAttachmentBlobStore } from '@/stores/attachmentBlobStore'
 import { requestTranscriptScroll } from '@/lib/transcript-scroll'
@@ -170,6 +172,12 @@ export function ChatView() {
   // or when there's frozen partial content from a stopped generation.
   const showStreamingMessage = isWaitingForAI || (isStreaming && hasStreamingData)
 
+  // The live turn's header spinner is on screen: the jump button's ring
+  // would only repeat it.
+  const isProgressInView = useProcessMarkStore((state) =>
+    conversationId ? (state.visible[liveRunFoldKey(conversationId)] ?? false) : false
+  )
+
   const lastUserMessage = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].sender_type === 'user') return messages[i]
@@ -286,6 +294,7 @@ export function ChatView() {
       <ScrollToBottomButton
         isVisible={showJumpToLatest}
         isRunning={isStreaming}
+        isProgressInView={isProgressInView}
         hasBadge={failedTurn?.kind === 'failed'}
         inputAreaHeight={inputAreaHeight}
         buttonLeft={buttonLeft}

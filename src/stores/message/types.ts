@@ -67,6 +67,9 @@ export interface ConversationState {
   // When the current wait began (epoch ms); the elapsed timer reads it so it
   // survives the waiting row remounting, e.g. on a conversation switch
   waitingSince: number | null
+  // When the first response event (text, reasoning, tool call, image) ended
+  // that wait (epoch ms); the turn's running time counts from here
+  respondingSince: number | null
   attachmentStatus: 'idle' | 'processing' | 'complete' | 'error'
   // Counter that increments to force attachment refresh
   attachmentRefreshKey: number
@@ -123,6 +126,7 @@ export const createDefaultConversationState = (): ConversationState => ({
   isReasoningActive: false,
   isWaitingForAI: false,
   waitingSince: null,
+  respondingSince: null,
   attachmentStatus: 'idle',
   attachmentRefreshKey: 0,
   urlStatuses: {},

@@ -45,7 +45,7 @@ export function useChatHandlers() {
         }
       }
       const store = useMessageStore.getState()
-      const { stopRequested, waitingSince } = store.getConversationState(convId)
+      const { stopRequested, waitingSince, respondingSince } = store.getConversationState(convId)
       if (message) {
         store.addMessage(convId, message)
         // A reply that kept partial output after a failure or a stop gets a
@@ -57,7 +57,10 @@ export function useChatHandlers() {
         }
         // A toggle on the live run fold carries over to the saved reply
         useRunFoldStore.getState().adoptLiveOverride(convId, message.id)
-        useProcessTimingStore.getState().adoptLive(convId, message.id, waitingSince)
+        // Timed from the first response event, as the live header was
+        useProcessTimingStore
+          .getState()
+          .adoptLive(convId, message.id, respondingSince ?? waitingSince)
       } else {
         // Stopped before any output: nothing was saved
         store.failTurn(convId, 'stopped', null)

@@ -12,7 +12,8 @@ interface LiveTiming {
 }
 
 export interface RunTiming {
-  /** Submit to completion, including tool time. */
+  /** First response event to completion (the pre-token wait excluded),
+   * including tool time. */
   wallMs: number
   /** Time spent streaming reasoning; 0 when none was observed. */
   thinkingMs: number
@@ -26,7 +27,8 @@ interface ProcessTimingState {
   markThinking: (conversationId: string, now?: number) => void
   /** Answer text or a tool call arrived: thinking paused. */
   pauseThinking: (conversationId: string, now?: number) => void
-  /** The live run was saved as `messageId`; `startedAt` is the submit time. */
+  /** The live run was saved as `messageId`; `startedAt` is when its first
+   * response event arrived. */
   adoptLive: (
     conversationId: string,
     messageId: string,
