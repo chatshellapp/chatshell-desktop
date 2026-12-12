@@ -1,110 +1,28 @@
-//! Agent streaming module for handling streaming chat responses.
+//! Agent streaming: desktop's adapter over the shared turn loop.
 //!
-//! This module provides the streaming implementation for all agent types,
-//! handling cancellation, error recovery, and thinking content parsing.
+//! The loop itself (cancellation, reasoning correlation, error recovery,
+//! thinking extraction) lives in `chatshell_agent_core::conversation`; this
+//! module maps its events onto desktop's `StreamChunkType` callback and its
+//! result onto [`ChatResponse`].
 
 use anyhow::Result;
-use futures::StreamExt;
-use rig::agent::{Agent, MultiTurnStreamItem, StreamingError};
-use rig::completion::{FinishReason, Message, PromptError};
-use rig::message::{AssistantContent, DocumentSourceKind, Image, Reasoning};
-use rig::prelude::StreamingChat;
-use rig::streaming::{StreamedAssistantContent, StreamedUserContent};
+use chatshell_agent_core::conversation::{self, TurnEvent, TurnOptions};
+use rig::agent::Agent;
+use rig::completion::Message;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
 use crate::llm::common::{StreamChunkType, ToolCallInfo, ToolResultInfo};
-use crate::llm::turn_limit::{self, FinalCallHook};
-use crate::thinking_parser;
+
+pub use chatshell_agent_core::conversation::StreamErrors;
+#[cfg(test)]
+use chatshell_agent_core::conversation::{image_data_urls, strip_internal_prefixes};
 
 /// Reported as the turn's interruption when the model stopped because it
 /// reached `max_tokens`: the saved reply is partial, and without this it
 /// looks like a complete answer that simply ends mid-sentence.
 pub const OUTPUT_LIMIT_REACHED: &str = "The response was cut off because it reached the output \
      token limit (max_tokens). Raise Max Tokens in the model parameters to allow longer replies.";
-
-/// Model-call cap for a chat turn, the same on every platform. The last
-/// call runs without tools and asks the model to summarize.
-pub const MAX_TURNS: usize = 1000;
-
-/// The run stopped because the model-call budget ran out: rig refused a
-/// further call, or the final-call hook refused tools on the last one.
-fn is_turn_limit_end(error: &StreamingError) -> bool {
-    match error {
-        StreamingError::Prompt(error) => match error.as_ref() {
-            PromptError::MaxTurnsError { .. } => true,
-            PromptError::PromptCancelled { reason, .. } => reason == turn_limit::TURN_LIMIT_STOP,
-            _ => false,
-        },
-        StreamingError::Completion(_) => false,
-    }
-}
-
-/// Strip internal error prefixes (e.g. "CompletionError: ProviderError: ") to
-/// produce a cleaner user-facing message.
-fn strip_internal_prefixes(error: &str) -> String {
-    let mut s = error;
-    for prefix in &[
-        "CompletionError: ",
-        "ProviderError: ",
-        "Error sending request: ",
-        "HTTP error: ",
-    ] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest;
-        }
-    }
-    s.to_string()
-}
-
-/// Extract inline assistant images as data URLs. rig 0.42 delivers generated
-/// images inside the final aggregated response content rather than as a
-/// dedicated stream variant.
-fn image_data_urls(content: &[AssistantContent]) -> Vec<String> {
-    content
-        .iter()
-        .filter_map(|item| match item {
-            AssistantContent::Image(Image {
-                data: DocumentSourceKind::Base64(b64),
-                media_type,
-                ..
-            }) => {
-                let mime = media_type
-                    .as_ref()
-                    .map(|mt| rig::message::MimeType::to_mime_type(mt).to_string())
-                    .unwrap_or_else(|| "image/png".to_string());
-                Some(format!("data:{mime};base64,{b64}"))
-            }
-            AssistantContent::Image(Image {
-                data: DocumentSourceKind::Url(url),
-                ..
-            }) => Some(url.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Who reports a stream's errors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamErrors {
-    /// This function logs them at error level (chat turns).
-    Log,
-    /// The caller does: they arrive in the result and are logged here at
-    /// debug only. For callers whose failures are routine and handled,
-    /// such as the auto-mode judge's capability probe, which expects some
-    /// request fields to be rejected.
-    Caller,
-}
-
-/// Log a stream error at the level `errors` asks for.
-macro_rules! stream_error {
-    ($errors:expr, $($arg:tt)*) => {
-        match $errors {
-            StreamErrors::Log => tracing::error!($($arg)*),
-            StreamErrors::Caller => tracing::debug!($($arg)*),
-        }
-    };
-}
 
 /// Implementation for streaming with any agent type
 pub async fn stream_agent(
@@ -127,32 +45,38 @@ pub async fn stream_agent(
     .await
 }
 
-/// [`stream_agent`] with the error reporting chosen by the caller.
-pub async fn stream_agent_with(
-    agent: Agent,
-    prompt: Message,
-    chat_history: Vec<Message>,
-    cancel_token: CancellationToken,
-    callback: impl FnMut(String, StreamChunkType) -> bool + Send,
-    log_prefix: &str,
-    errors: StreamErrors,
-) -> Result<ChatResponse> {
-    stream_agent_capped(
-        agent,
-        prompt,
-        chat_history,
-        cancel_token,
-        callback,
-        log_prefix,
-        errors,
-        MAX_TURNS,
-    )
-    .await
+/// Map one shared-loop event onto desktop's callback shape.
+fn to_chunk(event: TurnEvent) -> (String, StreamChunkType) {
+    match event {
+        TurnEvent::TextDelta { text } => (text, StreamChunkType::Text),
+        TurnEvent::ReasoningDelta { text } => (text, StreamChunkType::Reasoning),
+        TurnEvent::ToolCallQueued {
+            id,
+            call_id,
+            name,
+            arguments_json,
+        } => (
+            String::new(),
+            StreamChunkType::ToolCall(ToolCallInfo {
+                id,
+                call_id,
+                tool_name: name,
+                tool_input: arguments_json,
+            }),
+        ),
+        TurnEvent::ToolCallCompleted { id, output } => (
+            String::new(),
+            StreamChunkType::ToolResult(ToolResultInfo {
+                id,
+                tool_output: output,
+            }),
+        ),
+        TurnEvent::Image { data_url } => (data_url.clone(), StreamChunkType::Image(data_url)),
+    }
 }
 
-/// [`stream_agent_with`] under a caller-chosen model-call cap.
-#[allow(clippy::too_many_arguments)]
-async fn stream_agent_capped(
+/// [`stream_agent`] with the error reporting chosen by the caller.
+pub async fn stream_agent_with(
     agent: Agent,
     prompt: Message,
     chat_history: Vec<Message>,
@@ -160,371 +84,38 @@ async fn stream_agent_capped(
     mut callback: impl FnMut(String, StreamChunkType) -> bool + Send,
     log_prefix: &str,
     errors: StreamErrors,
-    max_turns: usize,
 ) -> Result<ChatResponse> {
-    tracing::info!("🤖 [{}] Agent created, starting stream chat", log_prefix);
-
-    let mut request = agent.stream_chat(prompt, chat_history).max_turns(max_turns);
-    if let Some(hook) = FinalCallHook::for_budget(max_turns) {
-        request = request.add_hook(hook);
-    }
-    let mut stream = request.await;
-
-    let mut full_content = String::new();
-    // Aggregated reasoning, kept per correlator id so a complete block can
-    // supersede the deltas already forwarded for the same block (rig's
-    // streaming contract) without duplicating the text.
-    let mut reasoning_parts: Vec<(String, String)> = Vec::new();
-    let mut cancelled = false;
-    let mut consecutive_errors = 0;
-    let mut is_reasoning = false;
-    let mut last_error: Option<String> = None;
-    // The error that ended the stream, if no item arrived after it. A
-    // transient error followed by more output is recovered and cleared.
-    let mut trailing_error: Option<String> = None;
-    // The run's last model call stopped at the output-token limit.
-    let mut output_limited = false;
-    const MAX_CONSECUTIVE_ERRORS: u32 = 3;
-
-    tracing::info!("📥 [{}] Processing stream...", log_prefix);
-
-    // Process stream with cancellation support.
-    // Use tokio::select! so cancellation takes effect immediately,
-    // even while a tool call is executing inside stream.next().
-    loop {
-        let result = tokio::select! {
-            biased;
-            _ = cancel_token.cancelled() => {
-                tracing::info!("🛑 [{}] Cancellation detected, stopping stream", log_prefix);
-                cancelled = true;
-                drop(stream);
-                break;
-            }
-            item = stream.next() => {
-                match item {
-                    Some(r) => r,
-                    None => break,
-                }
-            }
-        };
-
-        match result {
-            Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Text(text))) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                // Detect transition from reasoning to text
-                if is_reasoning {
-                    is_reasoning = false;
-                    tracing::info!("💡 [{}] Reasoning ended", log_prefix);
-                }
-                let text_str = &text.text;
-                if !text_str.is_empty() {
-                    full_content.push_str(text_str);
-
-                    if !callback(text_str.to_string(), StreamChunkType::Text) {
-                        tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                        cancelled = true;
-                        break;
-                    }
-                }
-            }
-            Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Reasoning {
-                reasoning: Reasoning { content, .. },
-                id,
-            })) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                if !is_reasoning {
-                    is_reasoning = true;
-                    tracing::info!("💡 [{}] Reasoning started", log_prefix);
-                }
-                let reasoning_text: String = content
-                    .iter()
-                    .filter_map(|rc| match rc {
-                        rig::message::ReasoningContent::Text { text, .. } => Some(text.as_str()),
-                        rig::message::ReasoningContent::Summary(s) => Some(s.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("");
-                if reasoning_text.is_empty() {
-                    continue;
-                }
-                // A complete block supersedes the deltas already forwarded for
-                // the same correlator id: replace the aggregated text instead
-                // of appending it, and do not re-emit it to the callback —
-                // every delta of the block was already delivered.
-                if let Some(part) = reasoning_parts
-                    .iter_mut()
-                    .find(|(part_id, _)| part_id == &id)
-                {
-                    part.1 = reasoning_text;
-                } else {
-                    reasoning_parts.push((id.clone(), reasoning_text.clone()));
-
-                    if !callback(reasoning_text, StreamChunkType::Reasoning) {
-                        tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                        cancelled = true;
-                        break;
-                    }
-                }
-            }
-            Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::ToolCall {
-                tool_call,
-                ..
-            })) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                let tool_input = serde_json::to_string(&tool_call.function.arguments)
-                    .unwrap_or_else(|_| "{}".to_string());
-
-                tracing::info!(
-                    "🔧 [{}] Tool call: {} (id: {})",
-                    log_prefix,
-                    tool_call.function.name,
-                    tool_call.id
-                );
-
-                let call_id = tool_call
-                    .provider
-                    .as_ref()
-                    .map(|provider| provider.call_id.to_string());
-                let tool_info = ToolCallInfo {
-                    id: tool_call.id.to_string(),
-                    call_id,
-                    tool_name: tool_call.function.name.clone(),
-                    tool_input,
-                };
-
-                if !callback(String::new(), StreamChunkType::ToolCall(tool_info)) {
-                    tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                    cancelled = true;
-                    break;
-                }
-            }
-            Ok(MultiTurnStreamItem::StreamUserItem(StreamedUserContent::ToolResult {
-                tool_result,
-                ..
-            })) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                // Image blocks (rewritten from read results) persist as their
-                // data lines, so history replay restores the same blocks.
-                let content: Vec<_> = tool_result.content.iter().cloned().collect();
-                let tool_output = chatshell_agent_core::tool_images::tool_result_text(&content);
-
-                tracing::info!(
-                    "📦 [{}] Tool result received (id: {}, {} chars)",
-                    log_prefix,
-                    tool_result.call,
-                    tool_output.len()
-                );
-
-                let result_info = ToolResultInfo {
-                    id: tool_result.call.to_string(),
-                    tool_output,
-                };
-
-                if !callback(String::new(), StreamChunkType::ToolResult(result_info)) {
-                    tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                    cancelled = true;
-                    break;
-                }
-            }
-            Ok(MultiTurnStreamItem::FinalResponse(final_response)) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                output_limited = final_response
-                    .completion_calls()
-                    .last()
-                    .is_some_and(|call| call.finish_reason == Some(FinishReason::Length));
-                if output_limited {
-                    tracing::warn!(
-                        "✂️ [{}] Response stopped at the output token limit (max_tokens)",
-                        log_prefix
-                    );
-                }
-                // Log final response usage if available
-                let usage = final_response.usage();
-                if usage.input_tokens > 0 || usage.output_tokens > 0 {
-                    tracing::info!(
-                        "📊 [{}] Usage: {} input, {} output tokens",
-                        log_prefix,
-                        usage.input_tokens,
-                        usage.output_tokens
-                    );
-                }
-                // Generated images arrive inside the final aggregated content.
-                for data_url in image_data_urls(final_response.content()) {
-                    tracing::info!(
-                        "🖼️ [{}] Image received ({} bytes)",
-                        log_prefix,
-                        data_url.len()
-                    );
-                    if !callback(data_url.clone(), StreamChunkType::Image(data_url)) {
-                        tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                        cancelled = true;
-                        break;
-                    }
-                }
-            }
-            Ok(MultiTurnStreamItem::StreamAssistantItem(
-                StreamedAssistantContent::ReasoningDelta { id, reasoning, .. },
-            )) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-                if !is_reasoning {
-                    is_reasoning = true;
-                    tracing::info!("💡 [{}] Reasoning started", log_prefix);
-                }
-                if !reasoning.is_empty() {
-                    if let Some(part) = reasoning_parts
-                        .iter_mut()
-                        .find(|(part_id, _)| part_id == &id)
-                    {
-                        part.1.push_str(&reasoning);
-                    } else {
-                        reasoning_parts.push((id.clone(), reasoning.clone()));
-                    }
-
-                    if !callback(reasoning, StreamChunkType::Reasoning) {
-                        tracing::info!("🛑 [{}] Callback signaled cancellation", log_prefix);
-                        cancelled = true;
-                        break;
-                    }
-                }
-            }
-            Ok(_) => {
-                consecutive_errors = 0;
-                trailing_error = None;
-            }
-            Err(e) if is_turn_limit_end(&e) && !full_content.is_empty() => {
-                // The budget is spent: the turn ends on the text so far.
-                // With no text at all it falls through and fails below.
-                tracing::warn!(
-                    "⏱️ [{}] Turn ended at the model-call limit ({})",
-                    log_prefix,
-                    max_turns
-                );
-                break;
-            }
-            Err(e) => {
-                consecutive_errors += 1;
-                let error_str = e.to_string();
-                last_error = Some(strip_internal_prefixes(&error_str));
-                trailing_error = last_error.clone();
-
-                let is_decode_error = error_str.contains("decoding response body")
-                    || error_str.contains("error reading a body")
-                    || error_str.contains("connection")
-                    || error_str.contains("stream");
-
-                if is_decode_error && !full_content.is_empty() {
-                    stream_error!(
-                        errors,
-                        "⚠️ [{}] Stream decode error after receiving content, treating as stream end: {}",
-                        log_prefix,
-                        error_str
-                    );
-                    break;
-                }
-
-                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
-                    stream_error!(
-                        errors,
-                        "❌ [{}] Too many consecutive stream errors ({}): {}",
-                        log_prefix,
-                        consecutive_errors,
-                        error_str
-                    );
-                    if !full_content.is_empty() {
-                        stream_error!(
-                            errors,
-                            "⚠️ [{}] Returning partial content ({} chars) due to stream errors",
-                            log_prefix,
-                            full_content.len()
-                        );
-                        break;
-                    }
-                    return Err(anyhow::anyhow!("{}", strip_internal_prefixes(&error_str)));
-                }
-
-                stream_error!(
-                    errors,
-                    "⚠️ [{}] Stream error ({}/{}), continuing: {}",
-                    log_prefix,
-                    consecutive_errors,
-                    MAX_CONSECUTIVE_ERRORS,
-                    error_str
-                );
-            }
-        }
-    }
-
-    // If stream ended with no content and there were errors, return the error
-    if full_content.is_empty()
-        && !cancelled
-        && let Some(err) = last_error
-    {
-        let clean_err = strip_internal_prefixes(&err);
-        stream_error!(
-            errors,
-            "❌ [{}] Stream ended with no content after error(s), propagating: {}",
-            log_prefix,
-            clean_err
-        );
-        return Err(anyhow::anyhow!("{}", clean_err));
-    }
-
-    // Flatten the reasoning parts (in correlator order) into one text.
-    let full_reasoning: String = reasoning_parts
-        .iter()
-        .map(|(_, text)| text.as_str())
-        .collect();
-
-    // Parse thinking content from XML tags in the text
-    let parsed = thinking_parser::parse_thinking_content(&full_content);
-
-    // Combine API-provided reasoning with XML-parsed thinking content
-    let final_thinking = if !full_reasoning.is_empty() {
-        Some(full_reasoning.trim().to_string())
-    } else {
-        parsed.thinking_content
+    let options = TurnOptions::new(conversation::DESKTOP_MAX_TURNS, log_prefix).with_errors(errors);
+    let mut sink = |event: TurnEvent| {
+        let (payload, kind) = to_chunk(event);
+        callback(payload, kind)
     };
+    let result = conversation::run_turn(
+        agent,
+        prompt,
+        chat_history,
+        &cancel_token,
+        &options,
+        &mut sink,
+    )
+    .await
+    .map_err(|error| match error {
+        chatshell_agent_core::types::AgentError::Provider(message) => anyhow::anyhow!(message),
+        other => anyhow::anyhow!(other.to_string()),
+    })?;
 
-    // Handle case where reasoning was active when stream ended
-    if is_reasoning {
-        tracing::info!("💡 [{}] Reasoning ended", log_prefix);
-    }
-
-    let interrupted = if cancelled {
+    let interrupted = if result.cancelled {
         None
     } else {
-        trailing_error.or_else(|| output_limited.then(|| OUTPUT_LIMIT_REACHED.to_string()))
+        result.interrupted.or_else(|| {
+            result
+                .output_limited
+                .then(|| OUTPUT_LIMIT_REACHED.to_string())
+        })
     };
-    if cancelled {
-        tracing::warn!("⚠️ [{}] Stream was cancelled", log_prefix);
-    } else if let Some(err) = &interrupted {
-        stream_error!(
-            errors,
-            "⚠️ [{}] Stream ended on an error after partial output: {}",
-            log_prefix,
-            err
-        );
-    } else {
-        tracing::info!("✅ [{}] Stream completed successfully", log_prefix);
-    }
-
-    tracing::info!(
-        "📊 [{}] Parsed content: {} chars, API reasoning: {} chars, final thinking: {}",
-        log_prefix,
-        parsed.content.len(),
-        full_reasoning.len(),
-        final_thinking.is_some()
-    );
     Ok(ChatResponse {
-        content: parsed.content,
-        thinking_content: final_thinking,
+        content: result.content,
+        thinking_content: result.reasoning,
         tokens: None,
         interrupted,
     })
@@ -533,6 +124,8 @@ async fn stream_agent_capped(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rig::completion::FinishReason;
+    use rig::message::{AssistantContent, DocumentSourceKind, Image, Reasoning};
     use std::collections::VecDeque;
     use std::convert::Infallible;
     use std::sync::{Arc, Mutex};
@@ -546,7 +139,7 @@ mod tests {
     use rig::completion::{
         CompletionError, CompletionModel, CompletionRequest, CompletionResponse, Usage,
     };
-    use rig::message::{ImageMediaType, ReasoningContent, ToolChoice};
+    use rig::message::{ImageMediaType, ReasoningContent};
     use rig::streaming::{
         RawStreamingChoice, RawStreamingToolCall, StreamFinal, StreamPartId,
         StreamingCompletionResponse, WireId,
@@ -630,8 +223,6 @@ mod tests {
     /// scripted fails the test.
     struct ScriptedModel {
         turns: Arc<Mutex<VecDeque<Vec<MockEvent>>>>,
-        /// Every streamed request, in call order.
-        requests: Arc<Mutex<Vec<CompletionRequest>>>,
     }
 
     impl CompletionModel for ScriptedModel {
@@ -646,9 +237,8 @@ mod tests {
 
         async fn stream(
             &self,
-            request: CompletionRequest,
+            _request: CompletionRequest,
         ) -> Result<StreamingCompletionResponse, CompletionError> {
-            self.requests.lock().unwrap().push(request);
             let events = self
                 .turns
                 .lock()
@@ -701,7 +291,6 @@ mod tests {
     fn build_agent(turns: Vec<Vec<MockEvent>>, with_echo_tool: bool) -> Agent {
         let model = ScriptedModel {
             turns: Arc::new(Mutex::new(turns.into())),
-            requests: Arc::default(),
         };
         if with_echo_tool {
             AgentBuilder::new(model).tool(EchoTool).build()
@@ -778,7 +367,6 @@ mod tests {
     ) -> Agent {
         let model = ScriptedModel {
             turns: Arc::new(Mutex::new(turns.into())),
-            requests: Arc::default(),
         };
         let registry = ApprovalRegistry::new();
         let grants: GrantStore = Arc::new(std::sync::Mutex::new(HashMap::new()));
@@ -858,7 +446,6 @@ mod tests {
                 ]
                 .into(),
             )),
-            requests: Arc::default(),
         };
         let agent = AgentBuilder::new(model)
             .add_hook(hook)
@@ -1446,108 +1033,5 @@ mod tests {
         assert_eq!(response.content, "");
         assert_eq!(response.thinking_content, None);
         assert!(chunks.is_empty());
-    }
-
-    /// Run a tool-enabled turn under a `max_turns` budget, returning the
-    /// result, the callback chunks, and every request the model received.
-    async fn record_capped(
-        turns: Vec<Vec<MockEvent>>,
-        max_turns: usize,
-    ) -> (
-        anyhow::Result<ChatResponse>,
-        Vec<Chunk>,
-        Vec<CompletionRequest>,
-    ) {
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let model = ScriptedModel {
-            turns: Arc::new(Mutex::new(turns.into())),
-            requests: requests.clone(),
-        };
-        let mut chunks: Vec<Chunk> = Vec::new();
-        let result = stream_agent_capped(
-            AgentBuilder::new(model).tool(EchoTool).build(),
-            Message::user("test prompt"),
-            Vec::new(),
-            CancellationToken::new(),
-            |payload, kind| {
-                chunks.push(normalize(&payload, &kind));
-                true
-            },
-            "test",
-            StreamErrors::Log,
-            max_turns,
-        )
-        .await;
-        let requests = requests.lock().unwrap().clone();
-        (result, chunks, requests)
-    }
-
-    fn has_limit_notice(request: &CompletionRequest) -> bool {
-        request.chat_history.iter().any(|message| {
-            matches!(message, Message::System { content } if content == turn_limit::TURN_LIMIT_NOTICE)
-        })
-    }
-
-    #[tokio::test]
-    async fn final_call_at_the_limit_runs_without_tools_and_summarizes() {
-        let (result, chunks, requests) = record_capped(
-            vec![
-                vec![
-                    tool_call_event("call-1", "echo", json!({"text": "one"})),
-                    final_event(),
-                ],
-                vec![text_event("Summary of the work"), final_event()],
-            ],
-            2,
-        )
-        .await;
-
-        let response = result.expect("turn succeeds");
-        assert_eq!(response.content, "Summary of the work");
-        assert_eq!(response.interrupted, None);
-        assert_eq!(
-            chunks.last(),
-            Some(&Chunk::Text("Summary of the work".into()))
-        );
-
-        assert_eq!(requests.len(), 2);
-        assert_ne!(requests[0].tool_choice, Some(ToolChoice::None));
-        assert!(!has_limit_notice(&requests[0]));
-        assert_eq!(requests[1].tool_choice, Some(ToolChoice::None));
-        assert!(has_limit_notice(&requests[1]));
-        // Tool definitions stay advertised for the tool history.
-        assert!(!requests[1].tools.is_empty());
-    }
-
-    #[tokio::test]
-    async fn tools_requested_on_the_final_call_are_not_run() {
-        let (result, chunks, _) = record_capped(
-            vec![
-                vec![
-                    tool_call_event("call-1", "echo", json!({"text": "one"})),
-                    final_event(),
-                ],
-                vec![
-                    text_event("Partial summary"),
-                    tool_call_event("call-2", "echo", json!({"text": "two"})),
-                    final_event(),
-                ],
-            ],
-            2,
-        )
-        .await;
-
-        let response = result.expect("turn ends without an error");
-        assert_eq!(response.content, "Partial summary");
-        assert_eq!(response.interrupted, None);
-        assert!(!chunks.iter().any(|chunk| matches!(
-            chunk,
-            Chunk::ToolResult { id, .. } if id == "call-2"
-        )));
-    }
-
-    #[test]
-    fn chat_turns_use_the_shared_cap() {
-        assert_eq!(MAX_TURNS, 1000);
     }
 }
