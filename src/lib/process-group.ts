@@ -214,3 +214,17 @@ export function formatProcessDuration(ms: number): string {
   const rest = minutes % 60
   return rest ? `${hours}h ${rest}m` : `${hours}h`
 }
+
+/**
+ * Streaming reasoning as one line of plain text for the thought ticker:
+ * Markdown emphasis, heading and code marks are dropped and all whitespace
+ * collapses to single spaces. Character-wise, so the result only grows at
+ * its end while the reasoning streams. Null when there is nothing to show.
+ */
+export function flattenThought(text: string): string | null {
+  const flat = text
+    .replace(/[*_`#>~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trimStart()
+  return flat.length > 0 ? flat : null
+}

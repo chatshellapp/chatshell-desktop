@@ -29,6 +29,7 @@ import { MorphSpinner } from '@/components/ui/morph-spinner'
 import { parseToolName } from '@/lib/tool-name'
 import {
   defaultProcessExpanded,
+  flattenThought,
   splitDuration,
   summarizeProcessGroup,
   toolLabelKind,
@@ -455,6 +456,13 @@ function ClusterLine({
   // While the line runs, the running step's own icon; once it is done, the
   // first entry's icon.
   const Icon = entryIcon(entries[active ? activeIndex : 0])
+  // While the model thinks (and the line is collapsed), its reasoning
+  // types out in the rest of the row, after the label: a long think
+  // visibly makes progress, and the row's height never changes. Clicking
+  // it opens the full text, so screen readers skip this echo.
+  const activeEntry = active ? entries[activeIndex] : undefined
+  const thought =
+    activeEntry?.kind === 'thinking' && !expanded ? flattenThought(activeEntry.content) : null
 
   return (
     <button
@@ -482,9 +490,72 @@ function ClusterLine({
           · {t('process.blockedCount', { count: blocked })}
         </span>
       )}
+      {thought !== null && activeEntry && (
+        <>
+          <span className="shrink-0 text-muted-foreground/50" aria-hidden="true">
+            ·
+          </span>
+          <ThoughtTicker key={activeEntry.id} text={thought} />
+        </>
+      )}
       <DisclosureChevron expanded={expanded} />
     </button>
   )
+}
+
+/**
+ * Streaming reasoning as a typewriter that shows only its last line, in
+ * the rest of a step line's row: the text types out at a steady pace and
+ * wraps normally inside a box one line tall, pinned to the bottom, so the
+ * line being typed is the visible one. The browser does the wrapping (word
+ * breaks for English, any character for Chinese).
+ */
+function ThoughtTicker({ text }: { text: string }) {
+  const typed = useTypewriter(text)
+  return (
+    <span
+      aria-hidden="true"
+      data-thought-preview="true"
+      className="flex h-5 min-w-0 flex-1 flex-col justify-end overflow-hidden leading-5 text-muted-foreground/60"
+    >
+      <span className="block break-words">{typed}</span>
+    </span>
+  )
+}
+
+/** Typing speed while the reveal keeps up with the stream (chars/s). */
+const TYPE_CHARS_PER_SECOND = 80
+/** A burst is typed out within this many seconds of arriving. */
+const TYPE_MAX_LAG_SECONDS = 1.5
+
+/**
+ * Reveals streaming text at a steady pace instead of in the bursts it
+ * arrives in, so each line visibly fills to its end before the next one
+ * starts. Starts with the text already there; reduced motion shows it all.
+ */
+function useTypewriter(text: string): string {
+  const reducedMotion = usePrefersReducedMotion()
+  const [shown, setShown] = useState(text.length)
+  const position = useRef(text.length)
+  const target = text.length
+  useEffect(() => {
+    if (reducedMotion) return
+    if (position.current > target) position.current = target
+    if (position.current >= target) return
+    // Fixed per update: whatever has arrived is typed out within the lag
+    // limit, at no less than the normal speed
+    const rate = Math.max(TYPE_CHARS_PER_SECOND, (target - position.current) / TYPE_MAX_LAG_SECONDS)
+    let last = performance.now()
+    let frame = requestAnimationFrame(function step(now) {
+      const seconds = Math.max(0, now - last) / 1000
+      last = now
+      position.current = Math.min(target, position.current + rate * seconds)
+      setShown(Math.floor(position.current))
+      if (position.current < target) frame = requestAnimationFrame(step)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target, reducedMotion])
+  return reducedMotion ? text : text.slice(0, Math.min(shown, target))
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   defaultProcessExpanded,
   formatProcessDuration,
+  flattenThought,
   savedWallMs,
   splitDuration,
   summarizeProcessGroup,
@@ -177,5 +178,27 @@ describe('splitDuration', () => {
   it('splits whole minutes and seconds', () => {
     expect(splitDuration(49_412)).toEqual({ minutes: 0, seconds: 49 })
     expect(splitDuration(65_000)).toEqual({ minutes: 1, seconds: 5 })
+  })
+})
+
+describe('flattenThought', () => {
+  it('drops Markdown marks and collapses whitespace', () => {
+    expect(flattenThought('## Plan\n\n- **Read** the `config`  file')).toBe(
+      'Plan - Read the config file'
+    )
+  })
+
+  it('only grows at its end while the text streams', () => {
+    const full = 'First idea.\n\nSecond **point** here'
+    const flat = flattenThought(full) as string
+    for (let n = 1; n < full.length; n++) {
+      const partial = flattenThought(full.slice(0, n))
+      if (partial !== null) expect(flat.startsWith(partial.trimEnd())).toBe(true)
+    }
+  })
+
+  it('has nothing to show for empty reasoning', () => {
+    expect(flattenThought('')).toBeNull()
+    expect(flattenThought('  \n ')).toBeNull()
   })
 })

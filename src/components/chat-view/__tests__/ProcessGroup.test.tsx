@@ -258,6 +258,111 @@ describe('ProcessGroup', () => {
     vi.unstubAllGlobals()
   })
 
+  it('streams the thought under a thinking line while it is collapsed', () => {
+    vi.useFakeTimers()
+    const thinking = (content: string, active: boolean): ProcessStepItem => ({
+      kind: 'thinking',
+      id: 'k1',
+      content,
+      active,
+    })
+    const props = {
+      foldKey: liveRunFoldKey('c1'),
+      live: true,
+      startedAt: Date.now(),
+      hasAnswer: false,
+    }
+    const preview = () => document.querySelector('[data-thought-preview]')
+    const { rerender } = render(
+      <ProcessGroup
+        {...props}
+        steps={[thinking('Read the config first. Then compare both files', true)]}
+      />
+    )
+    expect(preview()).toHaveTextContent('Then compare both files')
+    expect(preview()).toHaveAttribute('aria-hidden', 'true')
+    // In the step line's own row, which keeps its name
+    const row = document.querySelector('[data-process-cluster]') as HTMLElement
+    expect(row).toContainElement(preview() as HTMLElement)
+    expect(screen.getByRole('button', { name: 'Thinking' })).toBe(row)
+
+    // It follows the stream, typing the new text out at a steady pace
+    // instead of showing the burst at once
+    rerender(
+      <ProcessGroup
+        {...props}
+        steps={[
+          thinking('Read the config first. Then compare both files. The second one is newer', true),
+        ]}
+      />
+    )
+    expect(preview()).toHaveTextContent(/files$/)
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    const partial = preview()?.textContent ?? ''
+    expect(partial.length).toBeGreaterThan('Read the config first. Then compare both files'.length)
+    expect(partial).not.toContain('newer')
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(preview()).toHaveTextContent(/The second one is newer$/)
+
+    // Expanded, the full text shows instead
+    const line = document.querySelector('[data-process-cluster]') as HTMLElement
+    fireEvent.click(line)
+    expect(preview()).not.toBeInTheDocument()
+    fireEvent.click(line)
+    expect(preview()).toHaveTextContent('The second one is newer')
+
+    // Once thinking ends, the preview goes away
+    rerender(
+      <ProcessGroup
+        {...props}
+        steps={[thinking('Read the config first. Then compare both files.', false)]}
+      />
+    )
+    expect(preview()).not.toBeInTheDocument()
+  })
+
+  it('types a large burst out within 1.5 seconds', () => {
+    vi.useFakeTimers()
+    const step = (content: string): ProcessStepItem[] => [
+      { kind: 'thinking', id: 'k1', content, active: true },
+    ]
+    const props = {
+      foldKey: liveRunFoldKey('c1'),
+      live: true,
+      startedAt: Date.now(),
+      hasAnswer: false,
+    }
+    const preview = () => document.querySelector('[data-thought-preview]')
+    const { rerender } = render(<ProcessGroup {...props} steps={step('Start.')} />)
+    const burst = 'Start.' + ' word'.repeat(120) + ' end'
+    rerender(<ProcessGroup {...props} steps={step(burst)} />)
+    act(() => {
+      vi.advanceTimersByTime(700)
+    })
+    expect(preview()?.textContent).not.toMatch(/end$/)
+    act(() => {
+      vi.advanceTimersByTime(900)
+    })
+    expect(preview()).toHaveTextContent(/word end$/)
+  })
+
+  it('shows no preview while a tool call runs', () => {
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={runSteps}
+      />
+    )
+    expect(document.querySelector('[data-thought-preview]')).not.toBeInTheDocument()
+  })
+
   it('keeps the spinner in front while the run works, then shows how it ended', () => {
     const { rerender } = render(
       <ProcessGroup
