@@ -233,20 +233,9 @@
     "stoppedBeforeResponse": "Stopped before a response",
     "showPreviousReply": "Show previous reply",
     "runFailed": "Run failed",
-    "runStopped": "Stopped",
-    "waitingForResponse": "Waiting for response"
+    "runStopped": "Stopped"
   },
   "jumpToLatest": "Jump to latest",
-  "runFold": {
-    "running": "Running",
-    "completed": "Completed",
-    "failed": "Run failed",
-    "stopped": "Stopped",
-    "steps_one": "{{count}} step",
-    "steps_other": "{{count}} steps",
-    "failedTools_one": "{{count}} tool failed",
-    "failedTools_other": "{{count}} tools failed"
-  },
   "welcome": {
     "title": "What can I help with?",
     "subtitle": "Ask anything. ChatShell can search the web, read your files, and get things done on your computer.",
@@ -328,5 +317,108 @@
       "high": "high risk",
       "critical": "critical risk"
     }
+  },
+  "process": {
+    "thinking": "Thinking",
+    "thought": "Thought",
+    "thoughtFor": "Thought for {{duration}}",
+    "working": "Working",
+    "failedCount_one": "{{count}} failed",
+    "failedCount_other": "{{count}} failed",
+    "blockedCount_one": "{{count}} blocked",
+    "blockedCount_other": "{{count}} blocked",
+    "workedFor": "Worked for {{duration}}",
+    "status": {
+      "partially_failed": "Partially failed",
+      "failed": "Run failed",
+      "canceled": "Stopped",
+      "blocked": "Blocked by policy"
+    },
+    "stepStatus": {
+      "pending": "Pending",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "canceled": "Canceled",
+      "skipped": "Skipped",
+      "blocked": "Blocked by policy"
+    },
+    "inspectorTitle": "Process",
+    "closeInspector": "Close process details",
+    "inspectorEmpty": "This process is no longer in view.",
+    "preparing": "Assistant is preparing",
+    "stillPreparing": "Still preparing…",
+    "generating": "Generating response",
+    "tool": {
+      "webSearch": {
+        "running": "Searching the web",
+        "done": "Searched the web"
+      },
+      "webFetch": {
+        "running": "Reading page",
+        "done": "Read page"
+      },
+      "bash": {
+        "running": "Running command",
+        "done": "Ran command"
+      },
+      "killShell": {
+        "running": "Stopping process",
+        "done": "Stopped process"
+      },
+      "read": {
+        "running": "Reading file",
+        "done": "Read file"
+      },
+      "write": {
+        "running": "Writing file",
+        "done": "Wrote file"
+      },
+      "edit": {
+        "running": "Editing file",
+        "done": "Edited file"
+      },
+      "glob": {
+        "running": "Finding files",
+        "done": "Found files"
+      },
+      "grep": {
+        "running": "Searching file contents",
+        "done": "Searched file contents"
+      },
+      "mcp": {
+        "running": "Calling tool",
+        "done": "Called tool"
+      },
+      "askUser": {
+        "running": "Waiting for your answer",
+        "done": "Answered"
+      },
+      "skill": {
+        "running": "Using skill",
+        "done": "Used skill"
+      },
+      "generic": {
+        "running": "Using tool",
+        "done": "Used tool"
+      },
+      "mcpSchema": {
+        "running": "Looking up tool details",
+        "done": "Looked up tool details"
+      },
+      "mcpResource": {
+        "running": "Reading resource",
+        "done": "Read resource"
+      }
+    },
+    "autoApproved": "Auto-approved",
+    "seconds_one": "{{count}} second",
+    "seconds_other": "{{count}} seconds",
+    "minutesSeconds": "{{minutes}} min {{seconds}} s",
+    "minutes": "{{minutes}} min",
+    "entries": "Steps",
+    "toolsUsed": "Relevant tools have been used",
+    "completed": "Completed",
+    "workingFor": "Working for {{duration}}"
   }
 }

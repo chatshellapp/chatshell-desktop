@@ -1,18 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  AlertTriangle,
-  Check,
-  Code,
-  Copy,
-  Download,
-  Image as ImageIcon,
-  Maximize2,
-  Minus,
-  Pause,
-  Play,
-  Plus,
-} from 'lucide-react'
+import { AlertTriangle, Code, Download, Maximize2, Minus, Pause, Play, Plus } from 'lucide-react'
 import { save } from '@tauri-apps/plugin-dialog'
 import { writeTextFile } from '@tauri-apps/plugin-fs'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -26,7 +14,8 @@ import {
   type PreparedSvg,
   type SvgFigureError,
 } from '@/lib/svg-figure'
-import { CodeBlock } from './code-block'
+import { CodeBlock, SourceDialog } from './code-block'
+import { BlockAction, BlockFrame, CopyBlockAction } from './block-chrome'
 import { useMarkdownStreaming } from './streaming-context'
 import type { SvgFigureBlockProps } from './types'
 
@@ -41,9 +30,6 @@ function figureTitle(source: string): string | null {
   const match = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(source)
   return match ? match[1].trim() || null : null
 }
-
-const actionButton =
-  'flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent rounded transition-colors'
 
 export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
   const { t } = useTranslation(['attachments'])
@@ -64,7 +50,6 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
     return cached && !cached.ok ? cached.error : null
   })
   const [showSource, setShowSource] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [viewerOpen, setViewerOpen] = useState(false)
   const [zoom, setZoom] = useState(1)
 
@@ -95,12 +80,6 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
   const title = useMemo(() => figureTitle(code), [code])
   const alt = title ?? t('attachments:svgFigureAlt')
 
-  const handleCopy = useCallback(async () => {
-    await navigator.clipboard.writeText(code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }, [code])
-
   const handleDownload = useCallback(async () => {
     try {
       const filePath = await save({
@@ -121,10 +100,6 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
     })
   }, [])
 
-  const container = flat
-    ? 'border border-border rounded-md overflow-hidden'
-    : 'my-2 border border-border rounded-md overflow-hidden'
-
   if (failure && !streaming) {
     return (
       <div className={flat ? '' : 'my-2'} data-testid="svg-figure-fallback">
@@ -137,94 +112,43 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
     )
   }
 
-  if (showSource) {
-    return (
-      <div className={flat ? '' : 'my-2'}>
-        <div className="flex justify-end pb-1">
-          <button
-            type="button"
-            onClick={() => setShowSource(false)}
-            className={actionButton}
-            aria-label={t('attachments:svgShowFigure')}
-          >
-            <ImageIcon className="h-3.5 w-3.5" />
-            <span>{t('attachments:svgShowFigure')}</span>
-          </button>
-        </div>
-        <CodeBlock language="svg" code={code} flat={flat} />
-      </div>
-    )
-  }
-
   return (
-    <div className={container} data-testid="svg-figure">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-muted/50 border-b border-border">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground font-mono">svg</span>
-          {streaming && figure && (
-            <span className="text-xs text-muted-foreground/60 italic">
-              {t('attachments:updating')}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
+    <BlockFrame
+      flat={flat}
+      data-testid="svg-figure"
+      actions={
+        <>
           {figure?.animated && !reducedMotion && (
-            <button
-              type="button"
+            <BlockAction
+              label={paused ? t('attachments:svgPlay') : t('attachments:svgPause')}
               onClick={() => setPaused((value) => !value)}
-              className={actionButton}
-              aria-label={paused ? t('attachments:svgPlay') : t('attachments:svgPause')}
-              title={paused ? t('attachments:svgPlay') : t('attachments:svgPause')}
             >
-              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            </button>
+              {paused ? <Play /> : <Pause />}
+            </BlockAction>
           )}
-          <button
-            type="button"
-            onClick={() => setShowSource(true)}
-            className={actionButton}
-            aria-label={t('attachments:svgShowSource')}
-            title={t('attachments:svgShowSource')}
-          >
-            <Code className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className={actionButton}
-            aria-label={copied ? t('attachments:copied') : t('attachments:copyCode')}
-            title={t('attachments:copyCode')}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            className={actionButton}
-            aria-label={t('attachments:downloadSvg')}
-            title={t('attachments:downloadSvg')}
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
+          <BlockAction label={t('attachments:viewSource')} onClick={() => setShowSource(true)}>
+            <Code />
+          </BlockAction>
+          <CopyBlockAction label={t('attachments:copyCode')} getText={() => code} />
+          <BlockAction label={t('attachments:downloadSvg')} onClick={handleDownload}>
+            <Download />
+          </BlockAction>
           {figure && (
-            <button
-              type="button"
+            <BlockAction
+              label={t('attachments:openFullScreen')}
               onClick={() => {
                 setZoom(1)
                 setViewerOpen(true)
               }}
-              className={actionButton}
-              aria-label={t('attachments:svgOpenViewer')}
-              title={t('attachments:svgOpenViewer')}
             >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
+              <Maximize2 />
+            </BlockAction>
           )}
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {figure && dataUrl ? (
-        <div className="p-3 flex justify-center overflow-hidden">
+        <div className="flex justify-center overflow-hidden">
           <img
             src={dataUrl}
             alt={alt}
@@ -242,10 +166,18 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
           />
         </div>
       ) : (
-        <div className="p-4 flex items-center justify-center bg-muted/30">
+        <div className="p-4 flex items-center justify-center rounded-md bg-muted/30">
           <span className="text-sm text-muted-foreground">{t('attachments:svgDrawing')}</span>
         </div>
       )}
+
+      <SourceDialog
+        open={showSource}
+        onOpenChange={setShowSource}
+        title={alt}
+        language="svg"
+        code={code}
+      />
 
       {figure && dataUrl && (
         <Dialog open={viewerOpen} onOpenChange={setViewerOpen}>
@@ -253,25 +185,15 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
             <div className="flex items-center justify-between pr-8">
               <DialogTitle className="text-sm font-medium">{alt}</DialogTitle>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => zoomBy(-1)}
-                  className={actionButton}
-                  aria-label={t('attachments:svgZoomOut')}
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
+                <BlockAction label={t('attachments:svgZoomOut')} onClick={() => zoomBy(-1)}>
+                  <Minus />
+                </BlockAction>
                 <span className="w-12 text-center text-xs tabular-nums text-muted-foreground">
                   {Math.round(zoom * 100)}%
                 </span>
-                <button
-                  type="button"
-                  onClick={() => zoomBy(1)}
-                  className={actionButton}
-                  aria-label={t('attachments:svgZoomIn')}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+                <BlockAction label={t('attachments:svgZoomIn')} onClick={() => zoomBy(1)}>
+                  <Plus />
+                </BlockAction>
               </div>
             </div>
             <div className="overflow-auto flex min-h-0">
@@ -289,6 +211,6 @@ export function SvgFigureBlock({ code, flat = false }: SvgFigureBlockProps) {
           </DialogContent>
         </Dialog>
       )}
-    </div>
+    </BlockFrame>
   )
 }

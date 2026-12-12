@@ -124,7 +124,7 @@ describe('OpenUI blocks in Markdown', () => {
     useSettingsStore.setState({ settings: { [RENDER_OPENUI_BLOCKS_SETTING]: 'false' } })
     render(<MarkdownContent content={fenced(STATS)} />)
     expect(screen.queryByText('Revenue')).toBeNull()
-    expect(screen.getByText(/openui-lang/i)).toBeInTheDocument()
+    expect(document.querySelector('[data-code-block="openui-lang"]')).not.toBeNull()
   })
 
   it('falls back to the source when a finished block has nothing to render', async () => {

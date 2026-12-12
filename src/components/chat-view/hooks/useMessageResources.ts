@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { Message, MessageResources } from '@/types'
 import { logger } from '@/lib/logger'
@@ -8,12 +8,17 @@ interface UseMessageResourcesOptions {
   messages: Message[]
   attachmentStatus: string
   attachmentRefreshKey: number
+  /** Ids whose resources have resolved (found, known empty, or failed).
+   * The transcript stays hidden on open until the window has resolved, so a
+   * reply never shows its raw text and then swaps to its folded process. */
+  resolvedIds?: MutableRefObject<Set<string>>
 }
 
 export function useMessageResources({
   messages,
   attachmentStatus,
   attachmentRefreshKey,
+  resolvedIds,
 }: UseMessageResourcesOptions) {
   // Store resources for each message (keyed by message id)
   // Contains { attachments, contexts, steps } for each message
@@ -22,6 +27,16 @@ export function useMessageResources({
   // Message ids already fetched that turned out to have no resources; avoids
   // re-querying them on every effect run (R4.2).
   const checkedEmptyRef = useRef<Set<string>>(new Set())
+  // Fetched ids waiting for their render to commit; they become resolved in
+  // the layout effect below, so "resolved" never precedes the rows showing
+  // their resources.
+  const pendingResolvedRef = useRef<string[]>([])
+  const [resolveTick, setResolveTick] = useState(0)
+  useLayoutEffect(() => {
+    if (!resolvedIds || pendingResolvedRef.current.length === 0) return
+    for (const id of pendingResolvedRef.current) resolvedIds.current.add(id)
+    pendingResolvedRef.current = []
+  }, [resolveTick, resolvedIds])
 
   // Fetch resources (attachments, contexts, steps) for messages
   // Re-run when attachmentStatus changes to 'complete' or attachmentRefreshKey changes
@@ -52,7 +67,10 @@ export function useMessageResources({
           idsToFetch.push(msg.id)
           continue
         }
-        if (messageResources[msg.id] || checkedEmptyRef.current.has(msg.id)) continue
+        if (messageResources[msg.id] || checkedEmptyRef.current.has(msg.id)) {
+          resolvedIds?.current.add(msg.id)
+          continue
+        }
         idsToFetch.push(msg.id)
       }
 
@@ -68,6 +86,8 @@ export function useMessageResources({
         for (const id of idsToFetch) {
           if (!fetched[id]) checkedEmptyRef.current.add(id)
         }
+        pendingResolvedRef.current.push(...idsToFetch)
+        setResolveTick((tick) => tick + 1)
         if (Object.keys(fetched).length > 0) {
           setMessageResources((prev) => ({ ...prev, ...fetched }))
           // Stored attachments replace the in-memory ones of a just-sent message
@@ -85,6 +105,9 @@ export function useMessageResources({
         }
       } catch (e) {
         logger.error('Failed to fetch message resources (batch)', e)
+        // Nothing more will arrive: do not keep the transcript hidden
+        pendingResolvedRef.current.push(...idsToFetch)
+        setResolveTick((tick) => tick + 1)
       }
     }
 

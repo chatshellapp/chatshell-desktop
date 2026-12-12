@@ -41,6 +41,7 @@ interface HookProps {
   messages: Message[]
   attachmentStatus: string
   attachmentRefreshKey: number
+  resolvedIds?: { current: Set<string> }
 }
 
 function renderResources(props: Partial<HookProps> = {}) {
@@ -170,5 +171,21 @@ describe('useMessageResources', () => {
       'Failed to fetch message resources (batch)',
       expect.any(Error)
     )
+  })
+  it('reports fetched ids as resolved, found or empty, after they render', async () => {
+    vi.mocked(invoke).mockResolvedValue({ m1: resourcesFor('m1') })
+    const resolvedIds = { current: new Set<string>() }
+    const { result } = renderResources({ messages: [m1, m2], resolvedIds })
+
+    await waitFor(() => expect(result.current.m1).toBeDefined())
+    expect([...resolvedIds.current].sort()).toEqual(['m1', 'm2'])
+  })
+
+  it('reports ids as resolved when the fetch fails, so nothing waits forever', async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error('ipc down'))
+    const resolvedIds = { current: new Set<string>() }
+    renderResources({ messages: [m1], resolvedIds })
+
+    await waitFor(() => expect(resolvedIds.current.has('m1')).toBe(true))
   })
 })

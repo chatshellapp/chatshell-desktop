@@ -54,7 +54,7 @@ describe('MarkdownContent HTML sanitizing', () => {
     expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(2)
     expect(container.querySelector('.katex-display')).not.toBeNull()
     expect(container.querySelector('input[type="checkbox"]')).not.toBeNull()
-    expect(container).toHaveTextContent('python')
+    expect(container.querySelector('[data-code-block="python"]')).not.toBeNull()
   })
 
   it('keeps https image sources and drops script URLs', () => {

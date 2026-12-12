@@ -233,18 +233,9 @@
     "stoppedBeforeResponse": "已在回复前停止",
     "showPreviousReply": "显示上一个回复",
     "runFailed": "运行失败",
-    "runStopped": "已停止",
-    "waitingForResponse": "等待响应"
+    "runStopped": "已停止"
   },
   "jumpToLatest": "跳到最新",
-  "runFold": {
-    "running": "运行中",
-    "completed": "已完成",
-    "failed": "运行失败",
-    "stopped": "已停止",
-    "steps_other": "{{count}} 个步骤",
-    "failedTools_other": "{{count}} 个工具失败"
-  },
   "welcome": {
     "title": "有什么可以帮你？",
     "subtitle": "随便问。ChatShell 可以搜索网页、读取你的文件，并在电脑上帮你完成任务。",
@@ -326,5 +317,105 @@
       "high": "高风险",
       "critical": "严重风险"
     }
+  },
+  "process": {
+    "thinking": "正在思考",
+    "thought": "已思考",
+    "thoughtFor": "已思考 {{duration}}",
+    "working": "正在处理",
+    "failedCount_other": "{{count}} 个失败",
+    "blockedCount_other": "{{count}} 个被拦截",
+    "workedFor": "用时 {{duration}}",
+    "status": {
+      "partially_failed": "部分失败",
+      "failed": "运行失败",
+      "canceled": "已停止",
+      "blocked": "已被策略拦截"
+    },
+    "stepStatus": {
+      "pending": "等待中",
+      "running": "进行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "canceled": "已取消",
+      "skipped": "已跳过",
+      "blocked": "已被策略拦截"
+    },
+    "inspectorTitle": "过程",
+    "closeInspector": "关闭过程详情",
+    "inspectorEmpty": "该过程已不在视图中。",
+    "preparing": "助手正在准备",
+    "stillPreparing": "仍在准备…",
+    "generating": "正在生成回复",
+    "tool": {
+      "webSearch": {
+        "running": "正在搜索网页",
+        "done": "已搜索网页"
+      },
+      "webFetch": {
+        "running": "正在读取网页",
+        "done": "已读取网页"
+      },
+      "bash": {
+        "running": "正在执行命令",
+        "done": "已执行命令"
+      },
+      "killShell": {
+        "running": "正在终止进程",
+        "done": "已终止进程"
+      },
+      "read": {
+        "running": "正在读取文件",
+        "done": "已读取文件"
+      },
+      "write": {
+        "running": "正在写入文件",
+        "done": "已写入文件"
+      },
+      "edit": {
+        "running": "正在编辑文件",
+        "done": "已编辑文件"
+      },
+      "glob": {
+        "running": "正在查找文件",
+        "done": "已找到文件"
+      },
+      "grep": {
+        "running": "正在搜索文件内容",
+        "done": "已搜索文件内容"
+      },
+      "mcp": {
+        "running": "正在调用工具",
+        "done": "已调用工具"
+      },
+      "askUser": {
+        "running": "正在等待你的回答",
+        "done": "已回答"
+      },
+      "skill": {
+        "running": "正在使用技能",
+        "done": "已使用技能"
+      },
+      "generic": {
+        "running": "正在使用工具",
+        "done": "已使用工具"
+      },
+      "mcpSchema": {
+        "running": "正在查看工具说明",
+        "done": "已查看工具说明"
+      },
+      "mcpResource": {
+        "running": "正在读取资源",
+        "done": "已读取资源"
+      }
+    },
+    "autoApproved": "自动批准",
+    "seconds_other": "{{count}} 秒",
+    "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒",
+    "minutes": "{{minutes}} 分钟",
+    "entries": "步骤",
+    "toolsUsed": "已使用相关工具",
+    "completed": "已完成",
+    "workingFor": "已用时 {{duration}}"
   }
 }

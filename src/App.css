@@ -279,3 +279,37 @@
   animation: search-highlight-fade 2.5s ease-out forwards;
   border-radius: var(--radius-md);
 }
+
+/* Active process label shimmer (design §4.13): a 48%-wide band of the
+   foreground color sweeping left to right every 1600ms over the muted text
+   color. Explicit theme colors, not currentColor: the text itself is
+   transparent so the gradient can show through it. Reduced motion keeps the
+   plain muted text. */
+@keyframes process-shimmer-sweep {
+  from {
+    background-position:
+      -48% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      148% 0,
+      0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .process-shimmer {
+    background-image:
+      linear-gradient(90deg, transparent 0%, var(--color-foreground) 50%, transparent 100%),
+      linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground));
+    background-size:
+      48% 100%,
+      100% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: process-shimmer-sweep 1600ms linear infinite;
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { groupOrderedSteps, splitRunItems, countRunSteps } from '../step-grouping'
+import { groupOrderedSteps, splitRunItems } from '../step-grouping'
 import type { ProcessStep } from '@/types'
 
 const makeThinking = (id: string, content: string): ProcessStep => ({
@@ -86,8 +86,15 @@ describe('groupOrderedSteps', () => {
 })
 
 describe('splitRunItems', () => {
-  it('has no fold without tool calls', () => {
+  it('folds the thinking before the answer when there are no tool calls', () => {
     const items = groupOrderedSteps([makeThinking('th1', 'x'), makeContent('c1', 'answer')])
+    const { fold, after } = splitRunItems(items)
+    expect(fold.map((i) => i.id)).toEqual(['th1'])
+    expect(after.map((i) => i.id)).toEqual(['c1'])
+  })
+
+  it('has no fold for a plain answer', () => {
+    const items = groupOrderedSteps([makeContent('c1', 'answer')])
     expect(splitRunItems(items)).toEqual({ fold: [], after: items })
   })
 
@@ -109,18 +116,5 @@ describe('splitRunItems', () => {
   it('folds everything when the run ends on a tool call', () => {
     const items = groupOrderedSteps([makeTool('t1'), makeThinking('th1', 'x')])
     expect(splitRunItems(items)).toEqual({ fold: items, after: [] })
-  })
-})
-
-describe('countRunSteps', () => {
-  it('counts tool calls and thinking blocks, and failed tools', () => {
-    const items = groupOrderedSteps([
-      makeThinking('th1', 'plan'),
-      makeTool('t1'),
-      makeContent('c1', 'between'),
-      makeTool('t2', 'error'),
-      makeThinking('th2', 'after'),
-    ])
-    expect(countRunSteps(items)).toEqual({ steps: 4, failedTools: 1 })
   })
 })

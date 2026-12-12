@@ -7,8 +7,12 @@ export interface StreamingToolCall {
   tool_name: string
   tool_input: string
   tool_output?: string
+  // pending: announced by the model, queued; running: executing now (the
+  // backend's tool-call-running event); success once it finished.
   status: 'pending' | 'running' | 'success' | 'error' | 'cancelled'
   error?: string
+  // Measured run time (tool-call-finished), before the batch's results land
+  duration_ms?: number
   // Order in which this tool call was received (for proper display ordering)
   order: number
   // Content that was accumulated before this tool call started
@@ -169,6 +173,14 @@ export interface MessageStoreStreamingActions {
     toolInput: string
   ) => void
   updateStreamingToolCall: (conversationId: string, toolCallId: string, toolOutput: string) => void
+  // Per-tool progress inside a batch: rig only releases results once the
+  // whole batch ran, so running/finished arrive separately from the output.
+  setStreamingToolCallRunning: (conversationId: string, toolCallId: string) => void
+  setStreamingToolCallFinished: (
+    conversationId: string,
+    toolCallId: string,
+    durationMs: number | null
+  ) => void
   clearStreamingToolCalls: (conversationId: string) => void
 }
 

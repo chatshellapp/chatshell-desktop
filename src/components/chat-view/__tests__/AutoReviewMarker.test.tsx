@@ -90,6 +90,16 @@ describe('AutoReviewMarker', () => {
     expect(screen.getByText('Authorization high')).toBeInTheDocument()
   })
 
+  it('spans the full width when collapsed inside a process step', () => {
+    useAutoReviewStore.getState().receive(decided({ kind: 'allowed', risk_level: 'low' }))
+    const { unmount } = render(<AutoReviewMarker toolCallId="call-1" />)
+    expect(screen.getByTestId('auto-review-marker')).toHaveClass('w-fit')
+    unmount()
+
+    render(<AutoReviewMarker toolCallId="call-1" fullWidth />)
+    expect(screen.getByTestId('auto-review-marker')).toHaveClass('w-full')
+  })
+
   it('offers run-anyway only on denials, failures, and sandbox blocks', () => {
     useAutoReviewStore.getState().receive(decided({ kind: 'allowed' }))
     const { rerender } = render(<AutoReviewMarker toolCallId="call-1" />)

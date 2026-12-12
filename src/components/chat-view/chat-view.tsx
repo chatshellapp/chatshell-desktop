@@ -10,9 +10,10 @@ import { PermissionApprovalDialog } from './PermissionApprovalDialog'
 import { McpElicitationDialog } from './McpElicitationDialog'
 import { AskUserDialog } from './AskUserDialog'
 import { useSearchStore } from '@/stores/searchStore'
-import { useMessageStore } from '@/stores/message'
+import { unconfirmedMessageIds, useMessageStore } from '@/stores/message'
 import { useAttachmentBlobStore } from '@/stores/attachmentBlobStore'
 import { requestTranscriptScroll } from '@/lib/transcript-scroll'
+import type { Message } from '@/types'
 import {
   useTranscriptScroll,
   useInputResize,
@@ -57,6 +58,14 @@ export function ChatView() {
     void loadOlderMessages(conversationId)
   }, [conversationId, loadOlderMessages])
 
+  // Messages whose resources (process steps) have resolved; the opening
+  // reveal waits for the window (see useTranscriptScroll isWindowReady).
+  const resolvedResourceIds = useRef(new Set<string>())
+  const areResourcesResolved = useCallback(
+    (window: Message[]) =>
+      window.every((m) => unconfirmedMessageIds.has(m.id) || resolvedResourceIds.current.has(m.id)),
+    []
+  )
   const {
     containerRef: messagesContainerRef,
     contentRef: transcriptContentRef,
@@ -65,7 +74,12 @@ export function ChatView() {
     showJumpToLatest,
     jumpToLatest,
     buttonLeft,
-  } = useTranscriptScroll({ conversationId, messages, onNearTop: handleNearTop })
+  } = useTranscriptScroll({
+    conversationId,
+    messages,
+    onNearTop: handleNearTop,
+    isWindowReady: areResourcesResolved,
+  })
   // The rendered message window (screenshot export reads it)
   const messagesContentRef = useRef<HTMLDivElement>(null)
 
@@ -76,6 +90,7 @@ export function ChatView() {
     messages,
     attachmentStatus,
     attachmentRefreshKey,
+    resolvedIds: resolvedResourceIds,
   })
 
   // Fetch-on-open (plan §5): materialize attachment bytes referenced by this
@@ -171,6 +186,7 @@ export function ChatView() {
   useEffect(() => {
     setRevealAll(false)
   }, [conversationId])
+
   useEffect(() => {
     if (!targetMessageId || !conversationId) return
     let cancelled = false
@@ -212,7 +228,10 @@ export function ChatView() {
       <div
         ref={messagesContainerRef}
         data-transcript-scroll="true"
-        className="flex-1 overflow-y-auto px-4 [overflow-anchor:none]"
+        // Stable gutter: a classic scrollbar appearing or disappearing while
+        // content animates would change the width, shift the centered column
+        // sideways, and rewrap the text (which changes heights again).
+        className="flex-1 overflow-y-auto px-4 [overflow-anchor:none] [scrollbar-gutter:stable]"
         onScroll={handleScroll}
       >
         {/* Transcript content: rows, then the last-turn floor (sized by
@@ -266,7 +285,8 @@ export function ChatView() {
       {/* Jump to latest */}
       <ScrollToBottomButton
         isVisible={showJumpToLatest}
-        hasBadge={isStreaming || failedTurn?.kind === 'failed'}
+        isRunning={isStreaming}
+        hasBadge={failedTurn?.kind === 'failed'}
         inputAreaHeight={inputAreaHeight}
         buttonLeft={buttonLeft}
         onScrollToBottom={jumpToLatest}

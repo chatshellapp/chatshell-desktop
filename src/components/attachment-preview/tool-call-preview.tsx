@@ -46,6 +46,11 @@ interface ToolCallPreviewProps {
   toolCall?: ToolCall
   streamingToolCall?: StreamingToolCall
   isStreaming?: boolean
+  /** Open the body on first render. */
+  defaultExpanded?: boolean
+  /** Body only (input, output, error, review card), no header row: the
+   * process inspector renders its own row above it. */
+  bodyOnly?: boolean
 }
 
 // Format JSON for display with proper indentation.
@@ -79,7 +84,7 @@ const SPECIALIZED_TOOLS = new Set([
   'glob',
 ])
 
-function getToolIcon(parsed: ParsedToolName) {
+export function getToolIcon(parsed: ParsedToolName) {
   if (parsed.type === 'mcp') return Plug
   return getToolIconByName(parsed.toolName)
 }
@@ -155,9 +160,11 @@ export function ToolCallPreview({
   toolCall,
   streamingToolCall,
   isStreaming = false,
+  defaultExpanded = false,
+  bodyOnly = false,
 }: ToolCallPreviewProps) {
   const { t } = useTranslation('tools')
-  const [isExpanded, setIsExpanded] = useState(false)
+  const [isExpanded, setIsExpanded] = useState(defaultExpanded)
 
   const tc = toolCall || streamingToolCall
   if (!tc) return null
@@ -180,7 +187,12 @@ export function ToolCallPreview({
 
   const isInProgress = isStreaming || status === 'running' || status === 'pending'
   const isBuiltin = parsed.type === 'builtin'
-  const isMcp = parsed.type === 'mcp'
+  // MCP server tools, and the built-in meta-tools that call a server tool
+  // or read a server resource, share the MCP arguments/output renderer.
+  const isMcp =
+    parsed.type === 'mcp' ||
+    parsed.toolName === 'mcp_tool_use' ||
+    parsed.toolName === 'mcp_resource_read'
   const hasSpecializedRenderer = isBuiltin && SPECIALIZED_TOOLS.has(parsed.toolName)
   const mcpProgress = useMcpStore((s) =>
     isMcp && isInProgress ? findToolProgress(s.toolProgress, toolName) : undefined
@@ -236,6 +248,43 @@ export function ToolCallPreview({
     }
     return inputSummary
   }, [isBuiltin, parsed.toolName, toolInput, inputSummary])
+
+  if (bodyOnly) {
+    // The detail and its review card span the step's full width alike.
+    return (
+      <div className="space-y-1.5">
+        {/* One scroll height for every tool's detail in the inspector: the
+            renderers' own height caps are lifted inside it. */}
+        <div className="w-full rounded border border-muted/50 bg-muted/20 overflow-hidden">
+          <div
+            data-tool-detail-body="true"
+            className="max-h-96 overflow-y-auto px-2.5 py-2.5 space-y-2.5 [&_*]:max-h-none"
+          >
+            {hasSpecializedRenderer ? (
+              <ToolOutputRenderer
+                toolName={parsed.toolName}
+                toolInput={toolInput}
+                toolOutput={toolOutput}
+              />
+            ) : isMcp ? (
+              <McpToolOutput toolInput={toolInput} toolOutput={rawOutput} />
+            ) : (
+              <pre className="text-xs whitespace-pre-wrap break-words font-mono text-muted-foreground">
+                {toolOutput || toolInput}
+              </pre>
+            )}
+            {hasError && <ErrorBlock error={error ?? ''} />}
+            {isInProgress && !hasOutput && !hasError && (
+              <p className="text-xs text-muted-foreground/50 italic">
+                {t('toolCallPreview.waitingForResult')}
+              </p>
+            )}
+          </div>
+        </div>
+        <AutoReviewMarker toolCallId={tc.id} subject={reviewSubject} fullWidth />
+      </div>
+    )
+  }
 
   const containerClass = isExpanded
     ? 'w-full rounded border border-muted/50 bg-muted/20 overflow-hidden'

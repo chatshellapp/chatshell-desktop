@@ -18,6 +18,8 @@ const TARGET_TIMEOUT_MS = 3000
 const SMOOTH_SCROLL_MS = 600
 /** Longest the opening position stays hidden while it settles. */
 const SETTLE_MAX_FRAMES = 12
+/** Longest it stays hidden waiting for the window's resources (~750ms). */
+const SETTLE_MAX_WAIT_FRAMES = 45
 /** Keys that scroll the transcript when it has focus. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
@@ -47,6 +49,10 @@ interface UseTranscriptScrollOptions {
   messages: Message[]
   /** Called when the user scrolls near the top of the loaded window. */
   onNearTop?: () => void
+  /** Whether the rows' resources (process steps) have arrived. Until they
+   * have, a reply renders its raw text and then swaps to its folded
+   * process, so the opening reveal waits for them (bounded). */
+  isWindowReady?: (messages: Message[]) => boolean
 }
 
 export interface UseTranscriptScrollReturn {
@@ -84,12 +90,17 @@ export function useTranscriptScroll({
   conversationId,
   messages,
   onNearTop,
+  isWindowReady,
 }: UseTranscriptScrollOptions): UseTranscriptScrollReturn {
   const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const floorRef = useRef<HTMLDivElement>(null)
 
   const messagesRef = useRef(messages)
+  const isWindowReadyRef = useRef(isWindowReady)
+  useEffect(() => {
+    isWindowReadyRef.current = isWindowReady
+  }, [isWindowReady])
   const onNearTopRef = useRef(onNearTop)
   useEffect(() => {
     onNearTopRef.current = onNearTop
@@ -228,8 +239,13 @@ export function useTranscriptScroll({
         // The reader took over, or another intent replaced the anchor
         if (!el || !anchor || anchor.id !== messageId) return reveal()
         const actual = el.getBoundingClientRect().top - container.getBoundingClientRect().top
-        stable = Math.abs(actual - anchor.offset) <= 1 ? stable + 1 : 0
-        if (stable >= 2 || frames >= SETTLE_MAX_FRAMES) return reveal()
+        const ready = isWindowReadyRef.current?.(messagesRef.current) ?? true
+        // Stability only counts once the rows' content is final.
+        stable = ready && Math.abs(actual - anchor.offset) <= 1 ? stable + 1 : 0
+        if (stable >= 2) return reveal()
+        if (ready ? frames >= SETTLE_MAX_FRAMES : frames >= SETTLE_MAX_WAIT_FRAMES) {
+          return reveal()
+        }
         settleRef.current = { raf: requestAnimationFrame(check) }
       }
       settleRef.current = { raf: requestAnimationFrame(check) }
@@ -465,11 +481,31 @@ export function useTranscriptScroll({
       updateButtonPosition()
     })
     observer.observe(container)
-    if (content) observer.observe(content)
+    // The content wrapper is at least one viewport tall, so a row shrinking
+    // while the transcript is short (a fold animating closed) does not
+    // resize it; observe its children too, or the floor keeps a stale
+    // height from mid-animation. The floor itself is skipped: its own
+    // writes would only echo back.
+    const observed = new Set<Element>()
+    const observeChildren = () => {
+      if (!content) return
+      for (const child of Array.from(content.children)) {
+        if (child === floorRef.current || observed.has(child)) continue
+        observed.add(child)
+        observer.observe(child)
+      }
+    }
+    const mutations = new MutationObserver(observeChildren)
+    if (content) {
+      observer.observe(content)
+      observeChildren()
+      mutations.observe(content, { childList: true })
+    }
     const onResize = () => updateButtonPosition()
     window.addEventListener('resize', onResize)
     return () => {
       observer.disconnect()
+      mutations.disconnect()
       window.removeEventListener('resize', onResize)
     }
   }, [conversationId, onLayoutChange])

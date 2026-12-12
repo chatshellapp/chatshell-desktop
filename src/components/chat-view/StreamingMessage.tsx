@@ -3,12 +3,9 @@ import { useStreamingState } from './hooks/useStreamingState'
 import { ChatMessage } from '@/components/chat-message'
 import {
   AttachmentPreview,
-  ThinkingPreview,
   ImageLightbox,
   type ImageAttachmentData,
 } from '@/components/attachment-preview'
-import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
-import { MarkdownContent } from '@/components/markdown-content'
 import { parseThinkingContent } from '@/lib/utils'
 import { liveRunFoldKey } from '@/stores/runFoldStore'
 import type { Message, UrlStatus } from '@/types'
@@ -16,8 +13,7 @@ import type { MessageResources } from '@/types/message-resources'
 import { CHAT_CONFIG } from './utils'
 import type { DisplayInfo } from './hooks'
 import { useTranslation } from 'react-i18next'
-import { WaitingForResponse } from './WaitingForResponse'
-import { RunFold } from './RunFold'
+import { ProcessGroup, type ProcessStepItem } from './ProcessGroup'
 
 interface StreamingMessageProps {
   conversationId: string
@@ -76,7 +72,6 @@ export function StreamingMessage({
   // parent already searched the low-frequency messages window)
 
   // Build headerContent with contexts, steps, and thinking preview
-  let streamingHeaderContent: React.ReactNode = undefined
   const lastUserResources = lastUserMessage
     ? messageResources[lastUserMessage.id] || {
         attachments: [],
@@ -91,7 +86,6 @@ export function StreamingMessage({
   const searchDecisionSteps = lastUserResources.steps.filter((s) => s.type === 'search_decision')
 
   const hasPendingDecision = lastUserMessage ? pendingSearchDecisions[lastUserMessage.id] : false
-  const hasAssistantResources = searchResultContexts.length > 0 || searchDecisionSteps.length > 0
   const hasStreamingToolCalls = Object.keys(streamingToolCalls).length > 0
 
   // Show thinking when reasoning has actually started (received first reasoning chunk)
@@ -133,10 +127,11 @@ export function StreamingMessage({
   }
 
   // Process steps in display order: thinking, tool calls, and text between
-  // tool calls. With a tool call they sit under the live run fold; a
-  // thinking-only run keeps its own collapsible thinking block.
-  const processElements: React.ReactNode[] = []
-  let thinkingBlocks = 0
+  // tool calls. They form the live process group; the answer after the last
+  // tool call renders outside it.
+  const processSteps: ProcessStepItem[] = []
+  const toolIsLive = (status: string) =>
+    isStreaming && (status === 'running' || status === 'pending')
 
   if (hasInterleavedContent) {
     for (let index = 0; index < sortedToolCalls.length; index++) {
@@ -166,35 +161,29 @@ export function StreamingMessage({
         xmlThinkingSegment = parsed.thinkingContent
       }
 
+      // Chronological order within the gap since the previous tool call:
+      // the thinking, then the text, then this call. Attaching the
+      // thinking to the call moved it below text it came before.
       const thinkingParts = [reasoningSegment, xmlThinkingSegment].filter(
         (p): p is string => !!p && p.trim().length > 0
       )
-      const thinkingContent = thinkingParts.length > 0 ? thinkingParts.join('\n\n') : undefined
-      const showThinking = !!thinkingContent && searchDecisionResolved
-      if (showThinking) thinkingBlocks += 1
-
-      if (contentSegment.trim()) {
-        processElements.push(
-          <div
-            key={`content-${index}`}
-            className="text-base text-foreground prose prose-sm dark:prose-invert max-w-none"
-          >
-            <MarkdownContent content={contentSegment} />
-          </div>
-        )
+      if (thinkingParts.length > 0 && searchDecisionResolved) {
+        processSteps.push({
+          kind: 'thinking',
+          id: `thinking-${index}`,
+          content: thinkingParts.join('\n\n'),
+          active: false,
+        })
       }
-
-      processElements.push(
-        <div key={toolCall.id} className="space-y-2">
-          {showThinking && <ThinkingPreview content={thinkingContent} isStreaming={false} />}
-          <ToolCallPreview
-            streamingToolCall={toolCall}
-            isStreaming={
-              isStreaming && (toolCall.status === 'running' || toolCall.status === 'pending')
-            }
-          />
-        </div>
-      )
+      if (contentSegment.trim()) {
+        processSteps.push({ kind: 'content', id: `content-${index}`, content: contentSegment })
+      }
+      processSteps.push({
+        kind: 'tool',
+        id: toolCall.id,
+        toolCall,
+        streaming: toolIsLive(toolCall.status),
+      })
     }
 
     // Reasoning/thinking after the last tool call
@@ -203,93 +192,79 @@ export function StreamingMessage({
     if (streamingReasoningContent.length > lastReasoningLength) {
       const remainingReasoning = streamingReasoningContent.slice(lastReasoningLength)
       if (remainingReasoning.trim() && searchDecisionResolved) {
-        thinkingBlocks += 1
-        processElements.push(
-          <ThinkingPreview
-            key="remaining-api-reasoning"
-            content={remainingReasoning}
-            isStreaming={isStreaming && !finalContent.trim()}
-          />
-        )
+        processSteps.push({
+          kind: 'thinking',
+          id: 'remaining-api-reasoning',
+          content: remainingReasoning,
+          active: isStreaming && !finalContent.trim(),
+        })
       }
     }
     const lastContentLength = lastToolCall?.contentBefore?.length || 0
     if (streamingContent.length > lastContentLength) {
       const parsed = parseThinkingContent(streamingContent.slice(lastContentLength))
       if (parsed.thinkingContent?.trim() && searchDecisionResolved) {
-        thinkingBlocks += 1
-        processElements.push(
-          <ThinkingPreview
-            key="remaining-xml-thinking"
-            content={parsed.thinkingContent}
-            isStreaming={parsed.isThinkingInProgress}
-          />
-        )
+        processSteps.push({
+          kind: 'thinking',
+          id: 'remaining-xml-thinking',
+          content: parsed.thinkingContent,
+          active: parsed.isThinkingInProgress,
+        })
       }
     }
   } else {
-    // Show the thinking placeholder while waiting, or actual content when
-    // available; only once the search decision is resolved.
+    // The thinking step appears with the first reasoning event, once the
+    // search decision is resolved.
     if (searchDecisionResolved && (showThinkingPlaceholder || combinedThinkingContent)) {
-      thinkingBlocks += 1
-      processElements.push(
-        <ThinkingPreview
-          key="thinking"
-          content={combinedThinkingContent || ''}
-          isStreaming={
-            !hasStreamingToolCalls &&
-            ((showThinkingPlaceholder && !answerStarted) || isThinkingInProgress)
-          }
-        />
-      )
+      processSteps.push({
+        kind: 'thinking',
+        id: 'thinking',
+        content: combinedThinkingContent || '',
+        active:
+          !hasStreamingToolCalls &&
+          ((showThinkingPlaceholder && !answerStarted) || isThinkingInProgress),
+      })
     }
     for (const toolCall of sortedToolCalls) {
-      processElements.push(
-        <ToolCallPreview
-          key={toolCall.id}
-          streamingToolCall={toolCall}
-          isStreaming={
-            isStreaming && (toolCall.status === 'running' || toolCall.status === 'pending')
-          }
-        />
-      )
+      processSteps.push({
+        kind: 'tool',
+        id: toolCall.id,
+        toolCall,
+        streaming: toolIsLive(toolCall.status),
+      })
     }
   }
 
-  if (hasAssistantResources || hasPendingDecision || processElements.length > 0) {
-    streamingHeaderContent = (
-      <div className="space-y-1.5 mb-2">
-        {hasPendingDecision && searchDecisionSteps.length === 0 && (
-          <AttachmentPreview pendingSearchDecision={true} />
-        )}
-        {searchDecisionSteps.map((step) => (
-          <AttachmentPreview key={step.id} step={step} />
-        ))}
-        {/* Search results (fetch results from search are shown inside) */}
-        {searchResultContexts.map((context) => (
-          <AttachmentPreview
-            key={context.id}
-            context={context}
-            urlStatuses={lastUserMessage ? urlStatuses[lastUserMessage.id] : undefined}
-            messageId={lastUserMessage?.id}
-          />
-        ))}
-        {hasStreamingToolCalls ? (
-          <RunFold
-            foldKey={liveRunFoldKey(conversationId)}
-            live={true}
-            status="running"
-            steps={sortedToolCalls.length + thinkingBlocks}
-            failedTools={sortedToolCalls.filter((tc) => tc.status === 'error').length}
-          >
-            {processElements}
-          </RunFold>
-        ) : (
-          processElements
-        )}
-      </div>
-    )
-  }
+  // The turn header is the first line from submit on: the pre-token
+  // spinner (and "Still preparing…"), then "Working for X seconds" on
+  // the same line, so nothing above the reply disappears.
+  const streamingHeaderContent = (
+    <div className="space-y-1.5 mb-2">
+      <ProcessGroup
+        foldKey={liveRunFoldKey(conversationId)}
+        live={isStreaming || isWaitingForAI}
+        waiting={isWaitingForAI}
+        startedAt={waitingSince ?? undefined}
+        hasAnswer={finalContent.trim().length > 0 || streamingImages.length > 0}
+        steps={processSteps}
+      />
+      {hasPendingDecision && searchDecisionSteps.length === 0 && (
+        <AttachmentPreview pendingSearchDecision={true} />
+      )}
+      {searchDecisionSteps.map((step) => (
+        <AttachmentPreview key={step.id} step={step} />
+      ))}
+      {/* Search results (fetch results from search are shown inside) */}
+      {searchResultContexts.map((context) => (
+        <AttachmentPreview
+          key={context.id}
+          context={context}
+          urlStatuses={lastUserMessage ? urlStatuses[lastUserMessage.id] : undefined}
+          messageId={lastUserMessage?.id}
+        />
+      ))}
+    </div>
+  )
 
   // Only show content when:
   // 1. Not waiting for AI, AND
@@ -359,9 +334,8 @@ export function StreamingMessage({
       userMessageAlign={CHAT_CONFIG.userMessageAlign}
       userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
       isLoading={isWaitingForAI || !searchDecisionResolved}
-      loadingContent={
-        isWaitingForAI ? <WaitingForResponse startedAt={waitingSince ?? undefined} /> : undefined
-      }
+      // The waiting state lives in the turn header above
+      loadingContent={isWaitingForAI ? <></> : undefined}
       isStreaming={isStreaming}
       headerContent={streamingHeaderContent}
       footerContent={streamingImagesContent}

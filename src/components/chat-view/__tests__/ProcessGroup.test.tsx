@@ -1,0 +1,346 @@
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
+import i18n from '@/lib/i18n'
+import { ProcessGroup, segmentSteps, type ProcessStepItem } from '../ProcessGroup'
+import { liveRunFoldKey, useRunFoldStore } from '@/stores/runFoldStore'
+import { useAutoReviewStore } from '@/stores/autoReviewStore'
+import type { ToolCall } from '@/types'
+
+void i18n
+
+function savedTool(id: string, toolName: string, status = 'success', input = '{}'): ToolCall {
+  return {
+    id,
+    call_id: null,
+    message_id: 'm1',
+    tool_name: toolName,
+    tool_input: input,
+    tool_output: '"ok"',
+    status,
+    display_order: 0,
+    created_at: '2026-12-11T00:00:00Z',
+  }
+}
+
+const toolStep = (toolCall: ToolCall, streaming = false): ProcessStepItem => ({
+  kind: 'tool',
+  id: toolCall.id,
+  toolCall,
+  streaming,
+})
+
+// The shape of the "call 9 tools in 3 groups" run: a sentence, three tools,
+// thinking, a report, three more tools (the final report is the answer).
+const runSteps: ProcessStepItem[] = [
+  { kind: 'content', id: 'c0', content: "I'll call 3 tools per group." },
+  toolStep(savedTool('t1', 'bash', 'success', '{"command":"uname -a"}')),
+  toolStep(savedTool('t2', 'glob')),
+  toolStep(savedTool('t3', 'web_search', 'success', '{"query":"MCP"}')),
+  { kind: 'thinking', id: 'th1', content: 'Group 1 done.', active: false },
+  { kind: 'content', id: 'c1', content: 'Group 1 results' },
+  toolStep(savedTool('t4', 'web_fetch')),
+]
+
+describe('segmentSteps', () => {
+  it('merges consecutive tool calls and thinking into one line between text', () => {
+    const segments = segmentSteps(runSteps)
+    expect(segments.map((s) => s.kind)).toEqual(['content', 'cluster', 'content', 'cluster'])
+    const first = segments[1]
+    expect(first.kind === 'cluster' && first.entries.map((e) => e.id)).toEqual([
+      't1',
+      't2',
+      't3',
+      'th1',
+    ])
+    expect(first.id).toBe('t1')
+  })
+})
+
+describe('ProcessGroup', () => {
+  beforeEach(() => {
+    useRunFoldStore.setState({ overrides: {}, justSaved: {} })
+    useAutoReviewStore.setState({ markers: {} })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('says how long the turn took once done and folds the process behind the answer', () => {
+    render(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={49_412} />)
+
+    expect(screen.getByText('Worked for 49 seconds')).toBeInTheDocument()
+    expect(screen.queryByText("I'll call 3 tools per group.")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    // Text between tool calls reads as body text, not muted
+    const sentence = screen.getByText("I'll call 3 tools per group.")
+    expect(sentence.closest('.prose')).toHaveClass('text-base', 'text-foreground')
+    // One line per run of consecutive steps, led by its first entry's icon
+    const lines = document.querySelectorAll('[data-process-cluster]')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toHaveTextContent('Relevant tools have been used')
+    expect(lines[0].querySelector('svg')).not.toBeNull()
+  })
+
+  it('says Completed without a time for a turn under a second', () => {
+    render(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={400} />)
+    expect(screen.getByText('Completed')).toBeInTheDocument()
+    expect(screen.queryByText(/0 seconds/)).toBeNull()
+  })
+
+  it('says Thought for a thinking-only turn and Completed when not timed', () => {
+    const thinkingOnly: ProcessStepItem[] = [
+      { kind: 'thinking', id: 'th', content: 'plan', active: false },
+    ]
+    const { unmount } = render(
+      <ProcessGroup foldKey="m1" live={false} hasAnswer steps={thinkingOnly} wallMs={12_000} />
+    )
+    expect(screen.getByText('Thought for 12 seconds')).toBeInTheDocument()
+    unmount()
+
+    // An earlier session's regenerated reply has no duration
+    render(<ProcessGroup foldKey="m2" live={false} hasAnswer steps={runSteps} />)
+    expect(screen.getByText('Completed')).toBeInTheDocument()
+  })
+
+  it('counts the run time live from submit and keeps the text in place', () => {
+    vi.useFakeTimers()
+    const startedAt = Date.now()
+    vi.advanceTimersByTime(12_000)
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={startedAt}
+        hasAnswer={false}
+        steps={[
+          { kind: 'content', id: 'content-0', content: "I'll call 3 tools per group." },
+          toolStep(savedTool('t1', 'bash', 'running'), true),
+          toolStep(savedTool('t2', 'web_search', 'running'), true),
+          toolStep(savedTool('t3', 'mcp_schema', 'running'), true),
+        ]}
+      />
+    )
+
+    expect(screen.getByText('Working for 12 seconds')).toBeInTheDocument()
+    expect(screen.getByText("I'll call 3 tools per group.")).toBeInTheDocument()
+    // Calls issued together run in order: the line names the first one,
+    // as visible text with the shimmer, no spinner and no tool count
+    const label = screen.getByText('Running command')
+    expect(label).toHaveClass('process-shimmer')
+    const line = label.closest('[data-process-cluster]') as HTMLElement
+    expect(line).toHaveTextContent(/^Running command$/)
+    // Led by the running tool's own icon
+    expect(line.querySelector('svg')).toHaveClass('lucide-terminal')
+
+    act(() => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(screen.getByText('Working for 14 seconds')).toBeInTheDocument()
+  })
+
+  it("switches the line to the running step's icon, then the first entry's once done", () => {
+    const running = (statuses: [string, string, string]) => [
+      toolStep(savedTool('t1', 'bash', statuses[0]), statuses[0] === 'running'),
+      toolStep(savedTool('t2', 'web_search', statuses[1]), statuses[1] === 'running'),
+      toolStep(savedTool('t3', 'read', statuses[2]), statuses[2] === 'running'),
+    ]
+    const icon = () =>
+      (document.querySelector('[data-process-cluster]') as HTMLElement).querySelector('svg')
+    const { rerender } = render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={running(['success', 'running', 'running'])}
+      />
+    )
+    expect(screen.getByText('Searching the web')).toBeInTheDocument()
+    expect(icon()).toHaveClass('lucide-search')
+
+    rerender(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={running(['success', 'success', 'success'])}
+      />
+    )
+    expect(screen.getByText('Relevant tools have been used')).toBeInTheDocument()
+    expect(icon()).toHaveClass('lucide-terminal')
+  })
+
+  it('shows the pre-token wait on the header line', () => {
+    vi.useFakeTimers()
+    const startedAt = Date.now()
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        waiting
+        startedAt={startedAt}
+        hasAnswer={false}
+        steps={[]}
+      />
+    )
+
+    expect(screen.getByRole('status', { name: 'Assistant is preparing' })).toBeInTheDocument()
+    expect(screen.queryByText(/Still preparing/)).not.toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(3_000)
+    })
+    expect(screen.getByText(/Still preparing/)).toBeInTheDocument()
+  })
+
+  it('expands a line in the chat, then each entry in place', async () => {
+    render(
+      <ProcessGroup foldKey="m1" live={false} hasAnswer={false} steps={runSteps} wallMs={49_000} />
+    )
+
+    const firstLine = document.querySelectorAll('[data-process-cluster]')[0] as HTMLElement
+    expect(firstLine).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(firstLine)
+    expect(firstLine).toHaveAttribute('aria-expanded', 'true')
+
+    const list = screen.getByRole('list', { name: 'Steps' })
+    // Right below the line, in time order (the thought last), only its own
+    expect(firstLine.parentElement).toContainElement(list)
+    const rows = list.querySelectorAll('[data-process-step]')
+    expect(Array.from(rows).map((r) => r.getAttribute('data-process-step'))).toEqual([
+      't1',
+      't2',
+      't3',
+      'th1',
+    ])
+    expect(list.querySelector('[data-process-step="t4"]')).toBeNull()
+
+    const search = list.querySelector('[data-process-step="t3"]') as HTMLElement
+    fireEvent.click(search)
+    expect(search).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(list.querySelector('[data-process-step="th1"]') as HTMLElement)
+    expect(within(list).getAllByText('Group 1 done.')).toHaveLength(2)
+    fireEvent.click(search)
+    expect(search).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(firstLine)
+    // Collapses with an animation, then unmounts
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull())
+  })
+
+  it('shows the collapsed chevron on hover only and the expanded one always', () => {
+    render(
+      <ProcessGroup foldKey="m1" live={false} hasAnswer={false} steps={runSteps} wallMs={49_000} />
+    )
+
+    const line = document.querySelectorAll('[data-process-cluster]')[0] as HTMLElement
+    expect(line.querySelector('[data-chevron="collapsed"]')).toHaveClass(
+      'opacity-0',
+      'group-hover/disclosure:opacity-100'
+    )
+    fireEvent.click(line)
+    expect(line.querySelector('[data-chevron="expanded"]')).not.toHaveClass('opacity-0')
+    const row = document.querySelector('[data-process-step="t1"]') as HTMLElement
+    expect(row.querySelector('[data-chevron="collapsed"]')).toHaveClass('opacity-0')
+    // Entries share the line title's left edge: no indentation
+    expect(screen.getByRole('list', { name: 'Steps' }).className).not.toMatch(/\bpl-/)
+  })
+
+  it('opens a single-entry line straight to its detail, with no list level', () => {
+    render(
+      <ProcessGroup foldKey="m1" live={false} hasAnswer={false} steps={runSteps} wallMs={49_000} />
+    )
+
+    fireEvent.click(document.querySelectorAll('[data-process-cluster]')[1] as HTMLElement)
+    expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull()
+    expect(document.querySelector('[data-process-step="t4"]')).toBeNull()
+    expect(document.querySelector('[data-process-entry-detail="t4"]')).not.toBeNull()
+  })
+
+  it('keeps a line open from the live run to the saved reply', () => {
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={runSteps}
+      />
+    )
+    fireEvent.click(document.querySelectorAll('[data-process-cluster]')[0] as HTMLElement)
+
+    act(() => useRunFoldStore.getState().adoptLiveOverride('c1', 'saved-1'))
+    expect(useRunFoldStore.getState().overrides).toEqual({ 'saved-1::t1': true })
+  })
+
+  it('folds a just-finished reply with an animation instead of mounting folded', async () => {
+    useRunFoldStore.setState({ justSaved: { m1: true } })
+    render(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={49_000} />)
+
+    // Mounts open, as the live run was
+    expect(screen.getByText("I'll call 3 tools per group.")).toBeInTheDocument()
+    expect(useRunFoldStore.getState().justSaved).toEqual({})
+    // Then folds: the content animates closed and unmounts
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Worked for/ })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      )
+    )
+    await waitFor(() =>
+      expect(screen.queryByText("I'll call 3 tools per group.")).not.toBeInTheDocument()
+    )
+  })
+
+  it('marks a saved live run so its fold animates', () => {
+    act(() => useRunFoldStore.getState().adoptLiveOverride('c1', 'saved-1'))
+    expect(useRunFoldStore.getState().justSaved).toEqual({ 'saved-1': true })
+  })
+
+  it('opens a run with a blocked tool and names the block', () => {
+    useAutoReviewStore.setState({
+      markers: {
+        t2: {
+          toolCallId: 't2',
+          conversationId: 'c1',
+          decisionId: 'd1',
+          kind: 'denied',
+          riskLevel: 'high',
+          userAuthorization: null,
+          rationale: null,
+          durationMs: null,
+          overridden: false,
+        },
+      },
+    })
+    render(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        hasAnswer
+        steps={[toolStep(savedTool('t1', 'read')), toolStep(savedTool('t2', 'bash', 'error'))]}
+        wallMs={5_000}
+      />
+    )
+
+    expect(screen.getByRole('button', { expanded: true })).toBeInTheDocument()
+    expect(screen.getAllByText('· 1 blocked').length).toBeGreaterThan(0)
+  })
+
+  it('keeps a manual toggle across remounts', () => {
+    const props = {
+      conversationId: 'c1',
+      foldKey: 'm1',
+      live: false,
+      hasAnswer: true,
+      steps: [toolStep(savedTool('t1', 'read'))],
+    }
+    const { unmount } = render(<ProcessGroup {...props} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    unmount()
+    render(<ProcessGroup {...props} />)
+    expect(screen.getByRole('button', { expanded: true })).toBeInTheDocument()
+  })
+})

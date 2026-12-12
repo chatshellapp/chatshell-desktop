@@ -121,6 +121,9 @@ pub struct AgentConfig {
     /// Approval gate; when set, a permission hook intercepts every tool
     /// call before execution (allow / deny / UI prompt).
     pub permission_gate: Option<Arc<crate::llm::permission::PermissionGate>>,
+    /// Per-tool progress (running / finished with duration); rig surfaces a
+    /// turn's tool results only after the whole batch settles.
+    pub tool_progress: Option<crate::llm::tool_progress::ToolProgressHook>,
 }
 
 impl AgentConfig {
@@ -285,6 +288,12 @@ impl AgentConfig {
     /// Write operations are restricted to this directory; sensitive paths
     pub fn with_project_root(mut self, root: PathBuf) -> Self {
         self.project_root = Some(root);
+        self
+    }
+
+    /// Report per-tool progress through this hook
+    pub fn with_tool_progress(mut self, hook: crate::llm::tool_progress::ToolProgressHook) -> Self {
+        self.tool_progress = Some(hook);
         self
     }
 
@@ -615,6 +624,10 @@ fn build_agent(mut builder: AgentBuilder, config: &AgentConfig) -> Agent {
     // hook intercepts every tool call regardless of the typestate phase.
     if let Some(gate) = &config.permission_gate {
         builder = builder.add_hook(crate::llm::permission::PermissionHook::new(gate.clone()));
+    }
+    // After the gate: a call's progress starts once it is allowed to run.
+    if let Some(progress) = &config.tool_progress {
+        builder = builder.add_hook(progress.clone());
     }
 
     // Check if we need to add any native tools or MCP tools

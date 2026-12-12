@@ -33,6 +33,18 @@ export interface ToolCallStartedEvent {
   tool_input: string
 }
 
+// Per-tool progress inside a batch (backend tool progress hook)
+export interface ToolCallRunningEvent {
+  conversation_id: string
+  tool_call_id: string
+}
+
+export interface ToolCallFinishedEvent {
+  conversation_id: string
+  tool_call_id: string
+  duration_ms: number | null
+}
+
 export interface ToolCallCompletedEvent {
   conversation_id: string
   tool_call_id: string

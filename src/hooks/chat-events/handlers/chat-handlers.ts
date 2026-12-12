@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMessageStore } from '@/stores/message'
 import { useRunFoldStore } from '@/stores/runFoldStore'
+import { useProcessTimingStore } from '@/stores/processTimingStore'
 import type { Message } from '@/types'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
@@ -12,11 +13,13 @@ import { logger } from '@/lib/logger'
 export function useChatHandlers() {
   const handleStreamChunk = useCallback((convId: string, chunk: string) => {
     logger.info('[useChatEvents] Appending chunk to conversation:', convId)
+    useProcessTimingStore.getState().pauseThinking(convId)
     useMessageStore.getState().appendStreamingChunk(convId, chunk)
   }, [])
 
   const handleStreamReasoningChunk = useCallback((convId: string, chunk: string) => {
     logger.info('[useChatEvents] Appending reasoning chunk to conversation:', convId)
+    useProcessTimingStore.getState().markThinking(convId)
     useMessageStore.getState().appendStreamingReasoningChunk(convId, chunk)
   }, [])
 
@@ -24,7 +27,7 @@ export function useChatHandlers() {
     (convId: string, message: Message | null, error?: string | null) => {
       logger.info('[useChatEvents] handleChatComplete called', { conversation: convId, message })
       const store = useMessageStore.getState()
-      const { stopRequested } = store.getConversationState(convId)
+      const { stopRequested, waitingSince } = store.getConversationState(convId)
       if (message) {
         store.addMessage(convId, message)
         // A reply that kept partial output after a failure or a stop gets a
@@ -36,10 +39,12 @@ export function useChatHandlers() {
         }
         // A toggle on the live run fold carries over to the saved reply
         useRunFoldStore.getState().adoptLiveOverride(convId, message.id)
+        useProcessTimingStore.getState().adoptLive(convId, message.id, waitingSince)
       } else {
         // Stopped before any output: nothing was saved
         store.failTurn(convId, 'stopped', null)
         useRunFoldStore.getState().clearLiveOverride(convId)
+        useProcessTimingStore.getState().clearLive(convId)
       }
       store.setIsStreaming(convId, false)
       store.setStreamingContent(convId, '')
@@ -66,6 +71,7 @@ export function useChatHandlers() {
     const store = useMessageStore.getState()
     store.failTurn(convId, 'failed', error)
     useRunFoldStore.getState().clearLiveOverride(convId)
+    useProcessTimingStore.getState().clearLive(convId)
     store.clearStreamingToolCalls(convId)
     store.setIsStreaming(convId, false)
     // No-op while the failed turn pauses the queue

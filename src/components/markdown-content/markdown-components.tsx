@@ -3,6 +3,7 @@ import { MermaidBlock } from './mermaid-block'
 import { CodeBlock } from './code-block'
 import { SvgFigureBlock } from './svg-figure-block'
 import { OpenUiBlock } from './openui-block'
+import { MarkdownTable, MarkdownTableCell, MarkdownTableHeaderCell } from './markdown-table'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { RENDER_SVG_FIGURES_SETTING } from '@/lib/svg-figure'
 import {
@@ -192,16 +193,10 @@ export function useMarkdownComponents({
       },
 
       table(props: PropsWithChildren) {
-        return (
-          <div className={flat ? 'overflow-x-auto' : 'overflow-x-auto my-2'}>
-            <table className="min-w-full border-collapse border border-border">
-              {props.children}
-            </table>
-          </div>
-        )
+        return <MarkdownTable flat={flat}>{props.children}</MarkdownTable>
       },
       thead(props: PropsWithChildren) {
-        return <thead className="bg-muted">{props.children}</thead>
+        return <thead>{props.children}</thead>
       },
       tbody(props: PropsWithChildren) {
         return <tbody>{props.children}</tbody>
@@ -210,30 +205,10 @@ export function useMarkdownComponents({
         return <tr className="border-b border-border">{props.children}</tr>
       },
       th(props: PropsWithChildren) {
-        return (
-          <th
-            className={
-              flat
-                ? 'border border-border px-3 py-1 text-left text-xs font-semibold'
-                : 'border border-border px-3 py-1 text-left text-sm font-semibold'
-            }
-          >
-            {props.children}
-          </th>
-        )
+        return <MarkdownTableHeaderCell flat={flat}>{props.children}</MarkdownTableHeaderCell>
       },
       td(props: PropsWithChildren) {
-        return (
-          <td
-            className={
-              flat
-                ? 'border border-border px-3 py-1 text-xs'
-                : 'border border-border px-3 py-1 text-sm'
-            }
-          >
-            {props.children}
-          </td>
-        )
+        return <MarkdownTableCell flat={flat}>{props.children}</MarkdownTableCell>
       },
 
       hr() {

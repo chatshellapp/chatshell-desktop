@@ -110,7 +110,10 @@ export function getToolInputSummary(toolName: string, toolInput?: string): strin
       case 'skill':
         return parsed.name ?? null
       case 'mcp_schema':
+      case 'mcp_tool_use':
         return parsed.server && parsed.tool ? `${parsed.server}/${parsed.tool}` : null
+      case 'mcp_resource_read':
+        return parsed.uri ? (parsed.server ? `${parsed.server} ${parsed.uri}` : parsed.uri) : null
       case 'bash':
         return parsed.description || (parsed.command ? extractCommandNames(parsed.command) : null)
       case 'kill_shell':
@@ -169,8 +172,10 @@ export function getMcpToolInputSummary(toolInput?: string): string | null {
 
 // --- Duration formatting ---
 
-export function formatDuration(ms?: number): string | null {
-  if (ms == null) return null
+/** "350ms" / "1.2s". A missing or 0 duration means "not measured" (older
+ * iOS builds stored 0 as a placeholder): no text rather than "0ms". */
+export function formatDuration(ms?: number | null): string | null {
+  if (ms == null || ms <= 0) return null
   if (ms < 1000) return `${ms}ms`
   return `${(ms / 1000).toFixed(1)}s`
 }
@@ -271,33 +276,35 @@ export function ReadOutput({ toolInput, toolOutput }: ToolOutputProps) {
       {hasRealLineNumbers ? (
         <div className="rounded border border-muted/50 overflow-hidden font-mono text-xs">
           <div className="overflow-x-auto max-h-60 overflow-y-auto" data-testid="read-gutter">
-            {parsed.lines.map((line, i) => {
-              const prev = parsed.lines[i - 1]
-              const gapBefore = prev ? isReadGap(prev, line) : false
-              return (
-                <div key={i}>
-                  {gapBefore && (
-                    <div
-                      className="text-muted-foreground/40 select-none px-2"
-                      data-testid="read-gap"
-                    >
-                      …
+            <div className="w-max min-w-full">
+              {parsed.lines.map((line, i) => {
+                const prev = parsed.lines[i - 1]
+                const gapBefore = prev ? isReadGap(prev, line) : false
+                return (
+                  <div key={i}>
+                    {gapBefore && (
+                      <div
+                        className="text-muted-foreground/40 select-none px-2"
+                        data-testid="read-gap"
+                      >
+                        …
+                      </div>
+                    )}
+                    <div className="flex items-start hover:bg-muted/30">
+                      <span
+                        className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
+                        style={{ width: gutterWidth }}
+                      >
+                        {line.n ?? ''}
+                      </span>
+                      <span className="flex-1 whitespace-pre pr-3 text-foreground/80">
+                        {line.text || ' '}
+                      </span>
                     </div>
-                  )}
-                  <div className="flex items-start hover:bg-muted/30">
-                    <span
-                      className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
-                      style={{ width: gutterWidth }}
-                    >
-                      {line.n ?? ''}
-                    </span>
-                    <span className="flex-1 whitespace-pre pr-3 text-foreground/80">
-                      {line.text || ' '}
-                    </span>
                   </div>
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
           {parsed.footer && (
             <div className="px-2 py-1 bg-muted/30 text-muted-foreground/50 border-t border-muted/40">

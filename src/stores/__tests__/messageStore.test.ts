@@ -379,7 +379,8 @@ describe('useMessageStore', () => {
       const state = useMessageStore.getState().getConversationState('conv-1')
       expect(state.streamingToolCalls['tool-call-1']).toBeDefined()
       expect(state.streamingToolCalls['tool-call-1'].tool_name).toBe('web_search')
-      expect(state.streamingToolCalls['tool-call-1'].status).toBe('running')
+      // Queued until the backend reports it running
+      expect(state.streamingToolCalls['tool-call-1'].status).toBe('pending')
     })
 
     it('should update streaming tool call with output', () => {

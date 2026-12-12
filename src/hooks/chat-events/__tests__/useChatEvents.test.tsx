@@ -103,6 +103,8 @@ const BACKEND_EVENTS = [
   'search-decision-complete',
   'search-decision-started',
   'tool-call-completed',
+  'tool-call-finished',
+  'tool-call-running',
   'tool-call-started',
 ]
 
@@ -237,8 +239,17 @@ describe('useChatEvents', () => {
       expect(convState().streamingToolCalls['tc-1']).toMatchObject({
         tool_name: 'web_search',
         tool_input: '{"query":"chatshell"}',
-        status: 'running',
+        status: 'pending',
         contentBefore: 'Hello world',
+      })
+
+      // Progress within the batch: running, then finished with its time
+      emit('tool-call-running', { conversation_id: CONV, tool_call_id: 'tc-1' })
+      expect(convState().streamingToolCalls['tc-1'].status).toBe('running')
+      emit('tool-call-finished', { conversation_id: CONV, tool_call_id: 'tc-1', duration_ms: 1200 })
+      expect(convState().streamingToolCalls['tc-1']).toMatchObject({
+        status: 'success',
+        duration_ms: 1200,
       })
 
       emit('tool-call-completed', {

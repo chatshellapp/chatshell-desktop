@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, AlertTriangle, Download } from 'lucide-react'
+import { AlertTriangle, Code, Download, Maximize2 } from 'lucide-react'
 import mermaid from 'mermaid'
 import { save } from '@tauri-apps/plugin-dialog'
 import { writeTextFile } from '@tauri-apps/plugin-fs'
 import type { MermaidBlockProps } from './types'
+import { BlockAction, BlockDialog, BlockFrame, CopyBlockAction } from './block-chrome'
+import { SourceDialog } from './code-block'
 import { logger } from '@/lib/logger'
 import { mermaidThemeVariables, readDiagramBackground } from '@/lib/mermaid-theme'
 import { paletteKey, useSvgPalette, type SvgPalette } from '@/lib/svg-figure'
@@ -62,7 +64,8 @@ export function MermaidBlock({ code, flat = false }: MermaidBlockProps) {
   const [svg, setSvg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renderKey, setRenderKey] = useState(0)
-  const [copied, setCopied] = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const [viewerOpen, setViewerOpen] = useState(false)
   const [isWaiting, setIsWaiting] = useState(true) // Start in waiting state
   const palette = useSvgPalette()
   const themeKey = paletteKey(palette)
@@ -121,13 +124,6 @@ export function MermaidBlock({ code, flat = false }: MermaidBlockProps) {
     setRenderKey((k) => k + 1)
   }, [])
 
-  // Copy source code to clipboard
-  const handleCopy = useCallback(async () => {
-    await navigator.clipboard.writeText(code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }, [code])
-
   // Download SVG as file using Tauri dialog
   const handleDownload = useCallback(async () => {
     if (!svg) return
@@ -179,7 +175,7 @@ export function MermaidBlock({ code, flat = false }: MermaidBlockProps) {
   // Show loading state only when waiting and no previous render exists
   if (isWaiting && !svg) {
     return (
-      <div className="my-2 border border-border rounded-md p-4 flex items-center justify-center bg-muted/30">
+      <div className="my-2 rounded-md p-4 flex items-center justify-center bg-muted/30">
         <span className="text-sm text-muted-foreground">{t('attachments:renderingDiagram')}</span>
       </div>
     )
@@ -188,7 +184,7 @@ export function MermaidBlock({ code, flat = false }: MermaidBlockProps) {
   // No SVG and not in any special state - shouldn't normally happen
   if (!svg) {
     return (
-      <div className="my-2 border border-border rounded-md p-4 flex items-center justify-center bg-muted/30">
+      <div className="my-2 rounded-md p-4 flex items-center justify-center bg-muted/30">
         <span className="text-sm text-muted-foreground">
           {t('attachments:waitingForDiagramCode')}
         </span>
@@ -197,56 +193,51 @@ export function MermaidBlock({ code, flat = false }: MermaidBlockProps) {
   }
 
   return (
-    <div
-      className={
-        flat
-          ? 'border border-border rounded-md overflow-hidden mermaid-container'
-          : 'my-2 border border-border rounded-md overflow-hidden mermaid-container'
+    <BlockFrame
+      flat={flat}
+      className="mermaid-container"
+      data-mermaid-block="true"
+      actions={
+        <>
+          <BlockAction label={t('attachments:viewSource')} onClick={() => setSourceOpen(true)}>
+            <Code />
+          </BlockAction>
+          <CopyBlockAction label={t('attachments:copyCode')} getText={() => code} />
+          <BlockAction label={t('attachments:downloadSvg')} onClick={handleDownload}>
+            <Download />
+          </BlockAction>
+          <BlockAction label={t('attachments:openFullScreen')} onClick={() => setViewerOpen(true)}>
+            <Maximize2 />
+          </BlockAction>
+        </>
       }
     >
-      <div className="flex items-center justify-between px-3 py-1.5 bg-muted/50 border-b border-border">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground font-mono">mermaid</span>
-          {isWaiting && (
-            <span className="text-xs text-muted-foreground/60 italic">
-              {t('attachments:updating')}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={handleCopy}
-            className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent rounded transition-colors"
-            aria-label={copied ? t('attachments:copied') : t('attachments:copyCode')}
-            title={t('attachments:copyCode')}
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5" />
-                <span>{t('attachments:copied')}</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                <span>{t('attachments:copy')}</span>
-              </>
-            )}
-          </button>
-          <button
-            onClick={handleDownload}
-            className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent rounded transition-colors"
-            aria-label={t('attachments:downloadSvg')}
-            title={t('attachments:downloadSvg')}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{t('attachments:download')}</span>
-          </button>
-        </div>
-      </div>
       <div
-        className="p-4 bg-card flex justify-center overflow-x-auto [&>svg]:max-w-full"
+        className="rounded-md bg-card p-4 flex justify-center overflow-x-auto [&>svg]:max-w-full"
         dangerouslySetInnerHTML={{ __html: svg }}
       />
-    </div>
+      <SourceDialog
+        open={sourceOpen}
+        onOpenChange={setSourceOpen}
+        title="mermaid"
+        language="mermaid"
+        code={code}
+      />
+      <BlockDialog
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
+        title="mermaid"
+        toolbar={
+          <BlockAction label={t('attachments:downloadSvg')} onClick={handleDownload}>
+            <Download />
+          </BlockAction>
+        }
+      >
+        <div
+          className="flex min-h-full items-center justify-center rounded-md bg-card p-6 [&>svg]:h-auto [&>svg]:max-w-full [&>svg]:w-full"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      </BlockDialog>
+    </BlockFrame>
   )
 }

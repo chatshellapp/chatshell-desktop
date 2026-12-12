@@ -1,25 +1,33 @@
 import { ArrowDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { ProcessRing } from './ProcessRing'
 
 interface ScrollToBottomButtonProps {
   isVisible: boolean
-  /** Dot for "the end is changing" (streaming) or "something failed there". */
+  /** A reply is generating: the ring runs (design §4.12). */
+  isRunning: boolean
+  /** Dot for "something failed there". */
   hasBadge: boolean
   inputAreaHeight: number
   buttonLeft: string | number
   onScrollToBottom: () => void
 }
 
-/** Jump-to-latest pill, shown while the end of the transcript is out of
- * view. Jumping scrolls once; it does not start following the stream. */
+/** Jump-to-latest button, shown while the end of the transcript is out of
+ * view. Jumping scrolls once; it does not start following the stream. While
+ * a reply generates, an indeterminate ring in the morph spinner's colors
+ * says the turn is still working; it stops with the run and is static under
+ * reduced motion. */
 export function ScrollToBottomButton({
   isVisible,
+  isRunning,
   hasBadge,
   inputAreaHeight,
   buttonLeft,
   onScrollToBottom,
 }: ScrollToBottomButtonProps) {
   const { t } = useTranslation('chat')
+  const label = isRunning ? `${t('jumpToLatest')}, ${t('process.generating')}` : t('jumpToLatest')
   return (
     <div
       className={`fixed z-20 pointer-events-none transition-opacity duration-150 ease-in-out ${
@@ -33,18 +41,22 @@ export function ScrollToBottomButton({
     >
       <button
         onClick={onScrollToBottom}
-        aria-label={t('jumpToLatest')}
+        aria-label={label}
+        title={t('jumpToLatest')}
         tabIndex={isVisible ? 0 : -1}
-        className={`relative bg-muted text-muted-foreground px-2.5 py-1 rounded-full shadow-sm hover:bg-muted/90 transition-colors flex items-center gap-1.5 text-xs ${
+        className={`relative flex h-8 w-8 items-center justify-center rounded-full bg-muted text-muted-foreground shadow-sm hover:bg-muted/90 transition-colors ${
           isVisible ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
-        <ArrowDown className="h-3.5 w-3.5" />
-        <span>{t('jumpToLatest')}</span>
+        {/* Mounted for the whole run, not only while the button shows:
+            remounting on every show restarted its color cycle. The button's
+            fade hides it with the button. */}
+        {isRunning && <ProcessRing className="absolute -inset-0.5" />}
+        <ArrowDown className="h-4 w-4" />
         {hasBadge && (
           <span
             data-testid="jump-badge"
-            className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary"
+            className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-destructive"
           />
         )}
       </button>

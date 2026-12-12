@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { useMessageStore } from '@/stores/message'
 import { useMcpStore } from '@/stores/mcpStore'
+import { useProcessTimingStore } from '@/stores/processTimingStore'
 import type { McpAuthRequiredEvent, PermissionRequestedEvent } from '../types'
 import { usePermissionStore } from '@/stores/permissionStore'
 import { logger } from '@/lib/logger'
@@ -16,6 +17,7 @@ export function useToolCallHandlers() {
         toolCallId,
         toolName,
       })
+      useProcessTimingStore.getState().pauseThinking(convId)
       useMessageStore.getState().addStreamingToolCall(convId, toolCallId, toolName, toolInput)
     },
     []
@@ -32,6 +34,17 @@ export function useToolCallHandlers() {
     },
     []
   )
+  const handleToolCallRunning = useCallback((convId: string, toolCallId: string) => {
+    useMessageStore.getState().setStreamingToolCallRunning(convId, toolCallId)
+  }, [])
+
+  const handleToolCallFinished = useCallback(
+    (convId: string, toolCallId: string, durationMs: number | null) => {
+      useMessageStore.getState().setStreamingToolCallFinished(convId, toolCallId, durationMs)
+    },
+    []
+  )
+
   const handleMcpAuthRequired = useCallback((event: McpAuthRequiredEvent) => {
     logger.warn('[useToolCallHandlers] MCP auth required for server:', event.server_id)
     // Silent refresh already failed in the backend: surface the sign-in
@@ -69,6 +82,8 @@ export function useToolCallHandlers() {
   return {
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleToolCallRunning,
+    handleToolCallFinished,
     handleMcpAuthRequired,
     handlePermissionRequested,
     handlePermissionResolved,

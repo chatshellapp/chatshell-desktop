@@ -73,6 +73,28 @@ struct AgentStreamContext {
     supports_vision: Option<bool>,
     /// MCP tool name -> user-visible server name (display names).
     mcp_tool_name_to_server_name: Arc<HashMap<String, String>>,
+    /// Tool durations measured by the progress hook.
+    tool_timings: Arc<std::sync::Mutex<ToolTimings>>,
+}
+
+/// Measured tool call durations by tool call id, for `tool_calls.duration_ms`.
+/// Filled by the tool progress hook (`llm::tool_progress`), which times each
+/// call from when it actually starts running to its own result.
+#[derive(Default)]
+pub(crate) struct ToolTimings {
+    durations: HashMap<String, u64>,
+}
+
+impl ToolTimings {
+    pub(crate) fn record(&mut self, id: &str, ms: u64) {
+        self.durations.insert(id.to_string(), ms);
+    }
+
+    pub(crate) fn duration_ms(&self, id: &str) -> Option<i64> {
+        self.durations
+            .get(id)
+            .and_then(|&ms| i64::try_from(ms).ok())
+    }
 }
 
 /// Handle streaming using the agent-based approach
@@ -101,6 +123,37 @@ pub(crate) async fn handle_agent_streaming(
         "✅ [agent_streaming] Using {} provider with agent API",
         provider_type
     );
+
+    // Auto-generate the title for a new conversation first thing: it only
+    // needs the user message, so it runs in parallel with everything below
+    // (MCP connections, agent setup, the reply stream) instead of waiting
+    // for them. Fire-and-forget.
+    {
+        let state_for_title = state_clone.clone();
+        let app_for_title = app.clone();
+        let conversation_id_for_title = conversation_id_clone.clone();
+        let content_for_title = content.clone();
+        let provider_for_title = provider_type.clone();
+        let model_for_title = model_id.clone();
+        let api_key_for_title = api_key.clone();
+        let base_url_for_title = base_url.clone();
+        let api_style_for_title = api_style.clone();
+
+        tokio::spawn(async move {
+            auto_generate_title_if_needed(
+                &state_for_title,
+                &app_for_title,
+                &conversation_id_for_title,
+                &content_for_title,
+                &provider_for_title,
+                &model_for_title,
+                api_key_for_title,
+                base_url_for_title,
+                api_style_for_title,
+            )
+            .await;
+        });
+    }
 
     // Build agent config from system prompt and model parameters
     let mut config = AgentConfig::new().with_model_params(model_params);
@@ -745,6 +798,46 @@ pub(crate) async fn handle_agent_streaming(
     }
     config = config.with_permission_gate(gate);
 
+    // Per-tool progress: rig surfaces a turn's tool results only after the
+    // whole batch ran, so the UI learns which call is running (and each
+    // call's duration) from this hook instead.
+    let tool_timings = Arc::new(std::sync::Mutex::new(ToolTimings::default()));
+    {
+        let app_for_progress = app.clone();
+        let conversation_for_progress = conversation_id_clone.clone();
+        let timings_for_progress = tool_timings.clone();
+        config = config.with_tool_progress(crate::llm::tool_progress::ToolProgressHook::new(
+            Arc::new(move |event| match event {
+                crate::llm::tool_progress::ToolProgressEvent::Running { tool_call_id } => {
+                    let _ = app_for_progress.emit(
+                        "tool-call-running",
+                        serde_json::json!({
+                            "conversation_id": conversation_for_progress,
+                            "tool_call_id": tool_call_id,
+                        }),
+                    );
+                }
+                crate::llm::tool_progress::ToolProgressEvent::Finished {
+                    tool_call_id,
+                    duration_ms,
+                } => {
+                    if let (Some(ms), Ok(mut timings)) = (duration_ms, timings_for_progress.lock())
+                    {
+                        timings.record(&tool_call_id, ms);
+                    }
+                    let _ = app_for_progress.emit(
+                        "tool-call-finished",
+                        serde_json::json!({
+                            "conversation_id": conversation_for_progress,
+                            "tool_call_id": tool_call_id,
+                            "duration_ms": duration_ms,
+                        }),
+                    );
+                }
+            }),
+        ));
+    }
+
     // Collect MCP server IDs (non-builtin tools)
     let mcp_server_ids: Vec<String> = collect_mcp_server_ids(&all_enabled_tool_ids);
     // Load MCP tools from enabled servers and build McpSchemaTool + McpToolUseTool
@@ -997,35 +1090,6 @@ pub(crate) async fn handle_agent_streaming(
         }
     };
 
-    // Auto-generate title for new conversations early (only needs user message).
-    // Fire-and-forget: runs concurrently with the LLM streaming below.
-    {
-        let state_for_title = state_clone.clone();
-        let app_for_title = app.clone();
-        let conversation_id_for_title = conversation_id_clone.clone();
-        let content_for_title = content.clone();
-        let provider_for_title = provider_type.clone();
-        let model_for_title = model_id.clone();
-        let api_key_for_title = api_key.clone();
-        let base_url_for_title = base_url.clone();
-        let api_style_for_title = api_style.clone();
-
-        tokio::spawn(async move {
-            auto_generate_title_if_needed(
-                &state_for_title,
-                &app_for_title,
-                &conversation_id_for_title,
-                &content_for_title,
-                &provider_for_title,
-                &model_for_title,
-                api_key_for_title,
-                base_url_for_title,
-                api_style_for_title,
-            )
-            .await;
-        });
-    }
-
     run_agent_stream(
         &app,
         &state_clone,
@@ -1045,6 +1109,7 @@ pub(crate) async fn handle_agent_streaming(
             stored_images,
             supports_vision: capabilities.supports_vision,
             mcp_tool_name_to_server_name,
+            tool_timings,
         },
     )
     .await;
@@ -1077,6 +1142,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
         stored_images,
         supports_vision,
         mcp_tool_name_to_server_name,
+        tool_timings,
     } = ctx;
 
     // Strip images if model does not support vision. The current turn's
@@ -1765,7 +1831,10 @@ async fn run_agent_stream<R: tauri::Runtime>(
                     tool_output: tool_output.clone(),
                     status: Some(status.to_string()),
                     error: None,
-                    duration_ms: None,
+                    duration_ms: tool_timings
+                        .lock()
+                        .ok()
+                        .and_then(|timings| timings.duration_ms(tool_call_id)),
                     display_order: Some(*display_order),
                     completed_at: if tool_output.is_some() {
                         Some(chrono::Utc::now().to_rfc3339())
@@ -2394,6 +2463,16 @@ pub(crate) fn format_image_annotations(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tool_timings_keep_measured_durations() {
+        let mut timings = super::ToolTimings::default();
+        timings.record("a", 300);
+        assert_eq!(timings.duration_ms("a"), Some(300));
+        // Never measured: unknown, not 0
+        assert_eq!(timings.duration_ms("missing"), None);
+    }
+
     use super::*;
 
     // ---- Tier 0: already-pure helpers ----
@@ -3057,6 +3136,7 @@ mod tests {
             stored_images: vec![],
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
+            tool_timings: Default::default(),
         }
     }
 
@@ -3626,6 +3706,7 @@ mod tests {
             stored_images: vec![],
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
+            tool_timings: Default::default(),
         };
         run_pipeline(
             &app,

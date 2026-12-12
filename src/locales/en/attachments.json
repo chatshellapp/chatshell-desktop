@@ -45,7 +45,6 @@
   "failedToRenderDiagram": "Failed to render diagram",
   "renderingDiagram": "Rendering diagram...",
   "waitingForDiagramCode": "Waiting for diagram code...",
-  "updating": "updating...",
   "showSourceCode": "Show source code",
   "downloadSvg": "Download as SVG",
   "copyCode": "Copy code",
@@ -65,14 +64,14 @@
   "svgFigureFailed": "Could not render this figure",
   "openUiLoading": "Loading data block...",
   "openUiFailed": "Could not render this data block",
-  "openUiShowSource": "Show source",
-  "openUiShowBlock": "Show block",
   "svgDrawing": "Drawing figure...",
-  "svgShowSource": "Show source",
-  "svgShowFigure": "Show figure",
   "svgPause": "Pause animation",
   "svgPlay": "Play animation",
-  "svgOpenViewer": "Open full size",
   "svgZoomIn": "Zoom in",
-  "svgZoomOut": "Zoom out"
+  "svgZoomOut": "Zoom out",
+  "table": "Table",
+  "copyTable": "Copy table",
+  "openTableFullScreen": "Open table full screen",
+  "viewSource": "View source",
+  "openFullScreen": "Open full screen"
 }

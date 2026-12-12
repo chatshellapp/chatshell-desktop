@@ -49,44 +49,48 @@ export function DiffView({ oldText, newText, maxRows = DIFF_MAX_ROWS }: DiffView
   return (
     <div className="rounded border border-muted/50 overflow-hidden font-mono text-xs">
       <div className="overflow-x-auto">
-        {diff.rows.map((row, index) => {
-          const isChangeRow = row.type === 'add' || row.type === 'remove'
-          const segClass = row.type === 'add' ? SEGMENT_CLASSES.add : SEGMENT_CLASSES.remove
-          return (
-            <div
-              key={index}
-              className={`flex items-start ${ROW_CLASSES[row.type]}`}
-              data-diff-row={row.type}
-            >
-              <span
-                className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
-                style={{ width: gutterWidth }}
+        {/* Rows take the widest line's width, so their backgrounds reach
+            the right edge when the diff scrolls horizontally. */}
+        <div className="w-max min-w-full">
+          {diff.rows.map((row, index) => {
+            const isChangeRow = row.type === 'add' || row.type === 'remove'
+            const segClass = row.type === 'add' ? SEGMENT_CLASSES.add : SEGMENT_CLASSES.remove
+            return (
+              <div
+                key={index}
+                className={`flex items-start ${ROW_CLASSES[row.type]}`}
+                data-diff-row={row.type}
               >
-                {row.oldLine ?? ''}
-              </span>
-              <span
-                className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
-                style={{ width: gutterWidth }}
-              >
-                {row.newLine ?? ''}
-              </span>
-              <span className="flex-shrink-0 w-4 text-center select-none">
-                {row.type === 'hunk' ? '' : rowMarker(row.type)}
-              </span>
-              <span className="flex-1 whitespace-pre pr-3">
-                {isChangeRow && row.segments
-                  ? row.segments.map((segment, i) => (
-                      <span key={i} className={segment.changed ? segClass : undefined}>
-                        {segment.text}
-                      </span>
-                    ))
-                  : isChangeRow
-                    ? row.content || ' '
-                    : row.content}
-              </span>
-            </div>
-          )
-        })}
+                <span
+                  className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
+                  style={{ width: gutterWidth }}
+                >
+                  {row.oldLine ?? ''}
+                </span>
+                <span
+                  className="flex-shrink-0 text-right text-muted-foreground/40 select-none px-1"
+                  style={{ width: gutterWidth }}
+                >
+                  {row.newLine ?? ''}
+                </span>
+                <span className="flex-shrink-0 w-4 text-center select-none">
+                  {row.type === 'hunk' ? '' : rowMarker(row.type)}
+                </span>
+                <span className="flex-1 whitespace-pre pr-3">
+                  {isChangeRow && row.segments
+                    ? row.segments.map((segment, i) => (
+                        <span key={i} className={segment.changed ? segClass : undefined}>
+                          {segment.text}
+                        </span>
+                      ))
+                    : isChangeRow
+                      ? row.content || ' '
+                      : row.content}
+                </span>
+              </div>
+            )
+          })}
+        </div>
         {diff.truncated > 0 && (
           <div
             className="px-3 py-1 bg-muted/30 text-muted-foreground/50 select-none"

@@ -200,7 +200,9 @@ export const createStreamingActions = (
           id: toolCallId,
           tool_name: toolName,
           tool_input: toolInput,
-          status: 'running',
+          // Queued until the backend reports it running (tools in a batch
+          // run one after another)
+          status: 'pending',
           order: existingCount,
           contentBefore: contentBefore,
           reasoningBefore: reasoningBefore,
@@ -219,6 +221,29 @@ export const createStreamingActions = (
         convState.streamingToolCalls[toolCallId].tool_output = toolOutput
         convState.streamingToolCalls[toolCallId].status = 'success'
       }
+    })
+  },
+
+  setStreamingToolCallRunning: (conversationId: string, toolCallId: string) => {
+    get().getConversationState(conversationId) // Ensure state exists
+    set((draft) => {
+      const call = draft.conversationStates[conversationId]?.streamingToolCalls[toolCallId]
+      if (call && call.status === 'pending') call.status = 'running'
+    })
+  },
+
+  setStreamingToolCallFinished: (
+    conversationId: string,
+    toolCallId: string,
+    durationMs: number | null
+  ) => {
+    get().getConversationState(conversationId) // Ensure state exists
+    set((draft) => {
+      const call = draft.conversationStates[conversationId]?.streamingToolCalls[toolCallId]
+      if (!call) return
+      // Done; its output arrives with the rest of the batch
+      if (call.status === 'pending' || call.status === 'running') call.status = 'success'
+      if (durationMs !== null) call.duration_ms = durationMs
     })
   },
 

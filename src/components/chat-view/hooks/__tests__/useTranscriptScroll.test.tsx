@@ -83,6 +83,14 @@ function stubContainer(el: HTMLElement) {
 
 // Deterministic animation frames (the self-scroll guard clears on them)
 let rafQueue: FrameRequestCallback[]
+function runFrameCount(count: number) {
+  for (let i = 0; i < count && rafQueue.length > 0; i++) {
+    const batch = rafQueue
+    rafQueue = []
+    for (const cb of batch) cb(0)
+  }
+}
+
 function runFrames() {
   for (let i = 0; i < 4 && rafQueue.length > 0; i++) {
     const batch = rafQueue
@@ -125,8 +133,16 @@ const msg = (id: string, sender_type: 'user' | 'assistant'): Message => ({
 let hook: UseTranscriptScrollReturn
 const onNearTop = vi.fn()
 
-function Harness({ messages, mountRows = true }: { messages: Message[]; mountRows?: boolean }) {
-  hook = useTranscriptScroll({ conversationId: CONV, messages, onNearTop })
+function Harness({
+  messages,
+  mountRows = true,
+  isWindowReady,
+}: {
+  messages: Message[]
+  mountRows?: boolean
+  isWindowReady?: (messages: Message[]) => boolean
+}) {
+  hook = useTranscriptScroll({ conversationId: CONV, messages, onNearTop, isWindowReady })
   return (
     <div
       data-testid="container"
@@ -457,6 +473,41 @@ describe('useTranscriptScroll', () => {
 
     act(() => runFrames())
 
+    expect(content.style.opacity).toBe('')
+  })
+
+  it("keeps the opening hidden until the rows' resources arrived, then shows it", () => {
+    layout([
+      ['u1', 100],
+      ['a1', 900],
+      ['u2', 60],
+      ['a2', 800],
+    ])
+    let ready = false
+    render(<Harness messages={conversation} isWindowReady={() => ready} />)
+    const content = hook.contentRef.current!
+
+    // Position long settled, resources still loading: stays hidden past the
+    // usual settle limit (a reply would show raw text, then fold)
+    act(() => runFrameCount(20))
+    expect(content.style.opacity).toBe('0')
+
+    ready = true
+    act(() => runFrameCount(3))
+    expect(content.style.opacity).toBe('')
+  })
+
+  it('shows the opening anyway if resources never arrive', () => {
+    layout([
+      ['u1', 100],
+      ['a1', 900],
+      ['u2', 60],
+      ['a2', 800],
+    ])
+    render(<Harness messages={conversation} isWindowReady={() => false} />)
+    const content = hook.contentRef.current!
+
+    act(() => runFrameCount(60))
     expect(content.style.opacity).toBe('')
   })
 

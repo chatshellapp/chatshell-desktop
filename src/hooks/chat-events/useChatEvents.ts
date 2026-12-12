@@ -28,6 +28,8 @@ import type {
   SearchDecisionStartedEvent,
   ToolCallStartedEvent,
   ToolCallCompletedEvent,
+  ToolCallRunningEvent,
+  ToolCallFinishedEvent,
 } from './types'
 import { usePermissionStore } from '@/stores/permissionStore'
 import { useMcpStore } from '@/stores/mcpStore'
@@ -80,6 +82,8 @@ export function useChatEvents() {
   const {
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleToolCallRunning,
+    handleToolCallFinished,
     handleMcpAuthRequired,
     handlePermissionRequested,
     handlePermissionResolved,
@@ -106,6 +110,8 @@ export function useChatEvents() {
     handleGenerationStopped,
     handleToolCallStarted,
     handleToolCallCompleted,
+    handleToolCallRunning,
+    handleToolCallFinished,
     handleMcpAuthRequired,
     handlePermissionRequested,
     handlePermissionResolved,
@@ -262,6 +268,21 @@ export function useChatEvents() {
       )
     })
 
+    // Per-tool progress within a batch (the batch's results land together)
+    const unlistenToolCallRunning = listen<ToolCallRunningEvent>('tool-call-running', (event) => {
+      h().handleToolCallRunning(event.payload.conversation_id, event.payload.tool_call_id)
+    })
+    const unlistenToolCallFinished = listen<ToolCallFinishedEvent>(
+      'tool-call-finished',
+      (event) => {
+        h().handleToolCallFinished(
+          event.payload.conversation_id,
+          event.payload.tool_call_id,
+          event.payload.duration_ms
+        )
+      }
+    )
+
     // Listen for MCP tool call completed
     const unlistenToolCallCompleted = listen<ToolCallCompletedEvent>(
       'tool-call-completed',
@@ -407,6 +428,8 @@ export function useChatEvents() {
       unlistenReasoningStarted.then((fn) => fn())
       unlistenToolCallStarted.then((fn) => fn())
       unlistenToolCallCompleted.then((fn) => fn())
+      unlistenToolCallRunning.then((fn) => fn())
+      unlistenToolCallFinished.then((fn) => fn())
       unlistenMcpAuthRequired.then((fn) => fn())
       unlistenMcpServersConnected.then((fn) => fn())
       unlistenMcpToolProgress.then((fn) => fn())

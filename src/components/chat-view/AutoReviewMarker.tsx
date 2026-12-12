@@ -77,9 +77,16 @@ interface AutoReviewMarkerProps {
   toolCallId: string
   /** The reviewed action as shown in the header (the command for bash). */
   subject?: string | null
+  /** Span the full width with a visible frame even when collapsed, like
+   * the tool detail above it in a process step. */
+  fullWidth?: boolean
 }
 
-export function AutoReviewMarker({ toolCallId, subject }: AutoReviewMarkerProps) {
+export function AutoReviewMarker({
+  toolCallId,
+  subject,
+  fullWidth = false,
+}: AutoReviewMarkerProps) {
   const marker = useAutoReviewStore((state) => state.markers[toolCallId])
   if (!marker) return null
   // Keyed by decision: a later decision for the same call (a sandbox block
@@ -89,11 +96,20 @@ export function AutoReviewMarker({ toolCallId, subject }: AutoReviewMarkerProps)
       key={`${marker.decisionId ?? ''}:${marker.kind}`}
       marker={marker}
       subject={subject}
+      fullWidth={fullWidth}
     />
   )
 }
 
-function ReviewCard({ marker, subject }: { marker: Marker; subject?: string | null }) {
+function ReviewCard({
+  marker,
+  subject,
+  fullWidth,
+}: {
+  marker: Marker
+  subject?: string | null
+  fullWidth: boolean
+}) {
   const { t } = useTranslation('chat')
   const markOverridden = useAutoReviewStore((state) => state.markOverridden)
   const isStreaming = useMessageStore(
@@ -147,9 +163,10 @@ function ReviewCard({ marker, subject }: { marker: Marker; subject?: string | nu
     }
   }
 
-  const containerClass = isExpanded
-    ? 'w-full rounded border border-muted/50 bg-muted/20 overflow-hidden'
-    : 'w-fit max-w-full rounded border border-transparent bg-muted/20 overflow-hidden'
+  const containerClass =
+    isExpanded || fullWidth
+      ? 'w-full rounded border border-muted/50 bg-muted/20 overflow-hidden'
+      : 'w-fit max-w-full rounded border border-transparent bg-muted/20 overflow-hidden'
 
   return (
     <div className={containerClass} data-testid="auto-review-marker" data-kind={marker.kind}>

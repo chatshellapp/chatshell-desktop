@@ -31,6 +31,7 @@ pub mod perplexity;
 mod provider_smoke_eval;
 pub mod references;
 pub mod together;
+pub mod tool_progress;
 pub mod tools;
 #[cfg(test)]
 mod web_e2e_eval;

@@ -8,6 +8,7 @@ import {
   Globe,
   MessageCircleQuestionMark,
   Pencil,
+  Plug,
   FileText,
   Power,
   Search,
@@ -52,6 +53,8 @@ const TOOL_NAME_ICONS: Record<string, LucideIcon> = {
   glob: FolderSearch,
   skill: BookOpen,
   mcp_schema: Braces,
+  mcp_tool_use: Plug,
+  mcp_resource_read: Plug,
   ask_user: MessageCircleQuestionMark,
 }
 

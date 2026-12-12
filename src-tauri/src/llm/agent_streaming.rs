@@ -769,6 +769,77 @@ mod tests {
         ]
     }
 
+    /// rig releases a turn's tool results only after the whole batch ran;
+    /// the progress hook must report each call as it starts and finishes,
+    /// before that release, in execution order.
+    #[tokio::test]
+    async fn tool_progress_hook_reports_each_call_before_the_batch_results() {
+        use crate::llm::tool_progress::{ToolProgressEvent, ToolProgressHook};
+
+        let timeline: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let hook_timeline = timeline.clone();
+        let hook = ToolProgressHook::new(Arc::new(move |event| {
+            hook_timeline.lock().unwrap().push(match event {
+                ToolProgressEvent::Running { tool_call_id } => format!("running {tool_call_id}"),
+                ToolProgressEvent::Finished {
+                    tool_call_id,
+                    duration_ms,
+                } => format!("finished {tool_call_id} {}", duration_ms.is_some()),
+            });
+        }));
+        let model = ScriptedModel {
+            turns: Arc::new(Mutex::new(
+                vec![
+                    vec![
+                        tool_call_event("call-1", "echo", json!({"text": "one"})),
+                        tool_call_event("call-2", "echo", json!({"text": "two"})),
+                        final_event(),
+                    ],
+                    vec![text_event("done"), final_event()],
+                ]
+                .into(),
+            )),
+        };
+        let agent = AgentBuilder::new(model)
+            .add_hook(hook)
+            .tool(EchoTool)
+            .build();
+
+        let stream_timeline = timeline.clone();
+        let result = stream_agent(
+            agent,
+            Message::user("test prompt"),
+            Vec::new(),
+            CancellationToken::new(),
+            |payload, kind| {
+                let entry = match normalize(&payload, &kind) {
+                    Chunk::ToolCall { id, .. } => format!("call {id}"),
+                    Chunk::ToolResult { id, .. } => format!("result {id}"),
+                    _ => return true,
+                };
+                stream_timeline.lock().unwrap().push(entry);
+                true
+            },
+            "test",
+        )
+        .await;
+        result.expect("stream completes");
+
+        assert_eq!(
+            *timeline.lock().unwrap(),
+            vec![
+                "call call-1",
+                "call call-2",
+                "running call-1",
+                "finished call-1 true",
+                "running call-2",
+                "finished call-2 true",
+                "result call-1",
+                "result call-2",
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn error_after_output_returns_partial_content_marked_interrupted() {
         let (result, _chunks) = record_agent(build_agent(

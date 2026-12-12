@@ -17,13 +17,10 @@ import { MarkdownContent } from '@/components/markdown-content'
 import type { Message, ContextEnrichment, ProcessStep, UrlStatus } from '@/types'
 import { isContentBlock, isThinkingStep, isToolCall, getDisplayOrder } from '@/types/process-step'
 import type { MessageResources } from '@/types/message-resources'
-import {
-  countRunSteps,
-  groupOrderedSteps,
-  splitRunItems,
-  type GroupedItem,
-} from '@/lib/step-grouping'
-import { RunFold, savedRunStatus } from './RunFold'
+import { groupOrderedSteps, splitRunItems, type GroupedItem } from '@/lib/step-grouping'
+import { ProcessGroup, type ProcessStepItem } from './ProcessGroup'
+import { useProcessTimingStore } from '@/stores/processTimingStore'
+import { savedWallMs } from '@/lib/process-group'
 import { CHAT_CONFIG, formatTimestamp } from './utils'
 import type { DisplayInfo } from './hooks'
 import { GeneratedImageGallery } from './GeneratedImageGallery'
@@ -221,11 +218,33 @@ export const MessageItem = memo(function MessageItem({
   const groupedSteps = groupOrderedSteps(orderedSteps)
   const hasGroupedSteps = groupedSteps.length > 0
   const run = splitRunItems(groupedSteps)
-  const runCounts = countRunSteps(run.fold)
-  const runStatus = savedRunStatus(
-    runOutcome,
-    run.fold.flatMap((item) => (item.kind === 'tool' ? [item.data.toolCall.status] : []))
-  )
+  const processSteps: ProcessStepItem[] = run.fold.map((item) => {
+    switch (item.kind) {
+      case 'tool':
+        return {
+          kind: 'tool',
+          id: item.id,
+          toolCall: item.data.toolCall,
+          thinkingContent: item.data.thinkingContent,
+          streaming: false,
+        }
+      case 'thinking':
+        return { kind: 'thinking', id: item.id, content: item.content, active: false }
+      case 'content':
+        return { kind: 'content', id: item.id, content: item.content }
+    }
+  })
+  const runTiming = useProcessTimingStore((state) => state.saved[message.id])
+  // Not timed in this session: derive it from the stored rows, which only
+  // holds for the first reply to the user message (not a regenerate).
+  const isFirstReply = useMessageStore((state) => {
+    if (!message.conversation_id || isUserMessage) return false
+    const siblings =
+      state.conversationStates[message.conversation_id]?.siblingGroups[message.parent_id ?? '']
+    return !siblings || siblings[0] === message.id
+  })
+  const wallMs =
+    runTiming?.wallMs ?? savedWallMs(prevUserMessage?.created_at, message.created_at, isFirstReply)
   const hasAssistantResources = contextsToShow.length > 0 || searchDecisionSteps.length > 0
 
   // Stable per-row callbacks so memo(ChatMessage) can bail out when this
@@ -273,6 +292,17 @@ export const MessageItem = memo(function MessageItem({
     }
   }
 
+  // The answer is what stays outside the process: text after it, or the
+  // message text when there are no content blocks, or produced images/files.
+  const producedFiles = isAssistantMessage
+    ? deriveProducedFiles(resources.steps.filter(isToolCall))
+    : []
+  const hasFinalAnswer =
+    run.after.some((item) => item.kind === 'content' && item.content.trim().length > 0) ||
+    (!hasContentBlocks && message.content.trim().length > 0) ||
+    assistantImageAttachments.length > 0 ||
+    producedFiles.length > 0
+
   // Unified header content for assistant messages
   const headerContent =
     isAssistantMessage && (hasAssistantResources || hasGroupedSteps) ? (
@@ -294,16 +324,15 @@ export const MessageItem = memo(function MessageItem({
             messageId={prevUserMessageId ?? undefined}
           />
         ))}
-        {run.fold.length > 0 && (
-          <RunFold
+        {processSteps.length > 0 && (
+          <ProcessGroup
             foldKey={message.id}
             live={false}
-            status={runStatus}
-            steps={runCounts.steps}
-            failedTools={runCounts.failedTools}
-          >
-            {run.fold.map(renderStep)}
-          </RunFold>
+            outcome={runOutcome}
+            hasAnswer={hasFinalAnswer}
+            steps={processSteps}
+            wallMs={wallMs}
+          />
         )}
         {run.after.map(renderStep)}
       </div>
@@ -367,10 +396,6 @@ export const MessageItem = memo(function MessageItem({
       )}
     </>
   ) : undefined
-
-  const producedFiles = isAssistantMessage
-    ? deriveProducedFiles(resources.steps.filter(isToolCall))
-    : []
 
   const footerContent =
     assistantImageAttachments.length > 0 || runOutcome || producedFiles.length > 0 ? (

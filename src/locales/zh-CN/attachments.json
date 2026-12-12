@@ -45,7 +45,6 @@
   "failedToRenderDiagram": "渲染图表失败",
   "renderingDiagram": "正在渲染图表...",
   "waitingForDiagramCode": "等待图表代码...",
-  "updating": "更新中...",
   "showSourceCode": "显示源代码",
   "downloadSvg": "下载为SVG",
   "copyCode": "复制代码",
@@ -65,14 +64,14 @@
   "svgFigureFailed": "无法渲染此图示",
   "openUiLoading": "正在加载数据模块...",
   "openUiFailed": "无法渲染此数据模块",
-  "openUiShowSource": "显示源码",
-  "openUiShowBlock": "显示模块",
   "svgDrawing": "正在绘制图示...",
-  "svgShowSource": "显示源码",
-  "svgShowFigure": "显示图示",
   "svgPause": "暂停动画",
   "svgPlay": "播放动画",
-  "svgOpenViewer": "查看大图",
   "svgZoomIn": "放大",
-  "svgZoomOut": "缩小"
+  "svgZoomOut": "缩小",
+  "table": "表格",
+  "copyTable": "复制表格",
+  "openTableFullScreen": "全屏查看表格",
+  "viewSource": "查看源码",
+  "openFullScreen": "全屏查看"
 }
