@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { MessageListItem } from '@/components/message-list-item'
@@ -8,6 +9,8 @@ import { formatConversationTimestamp } from '@/lib/utils'
 import { buildConversationAvatars } from '@/lib/conversation-avatars'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import type { Conversation, ParticipantSummary } from '@/types'
+
+const NO_PARTICIPANTS: ParticipantSummary[] = []
 
 interface ConversationListProps {
   conversationParticipantsMap: Map<string, ParticipantSummary[]>
@@ -50,7 +53,7 @@ export function ConversationList({
         <ConversationRow
           key={conversation.id}
           conversation={conversation}
-          participants={conversationParticipantsMap.get(conversation.id) || []}
+          participants={conversationParticipantsMap.get(conversation.id) ?? NO_PARTICIPANTS}
           isActive={currentConversation?.id === conversation.id}
           onConversationClick={onConversationClick}
           onGenerateTitle={onGenerateTitle}
@@ -72,7 +75,11 @@ interface ConversationRowProps {
   onDelete?: (conversationId: string) => void
 }
 
-function ConversationRow({
+// Memoized: the list reloads after every reply (and re-fetches participants),
+// and re-rendering all rows each time blocked the main thread long enough to
+// stall the reply's fold animation. Rows whose conversation, participants and
+// flags kept their identity skip the render.
+const ConversationRow = memo(function ConversationRow({
   conversation,
   participants,
   isActive,
@@ -128,4 +135,4 @@ function ConversationRow({
       onDelete={onDelete ? () => onDelete(conversation.id) : undefined}
     />
   )
-}
+})

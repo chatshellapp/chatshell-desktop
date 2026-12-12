@@ -3,7 +3,7 @@ import { renderHook, act, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { logger } from '@/lib/logger'
-import { useConversationParticipants } from '../useConversationParticipants'
+import { mergeParticipants, useConversationParticipants } from '../useConversationParticipants'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/userStore'
 import type { Conversation, ParticipantSummary, User } from '@/types'
@@ -244,5 +244,54 @@ describe('useConversationParticipants', () => {
     })
 
     expect(unlisten).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('mergeParticipants', () => {
+  const p = (name: string): ParticipantSummary => ({
+    participant_type: 'model',
+    participant_id: name,
+    display_name: name,
+    avatar_type: 'text',
+  })
+
+  it('keeps the previous map when nothing changed', () => {
+    const prev = new Map([
+      ['a', [p('m1')]],
+      ['b', [p('m2')]],
+    ])
+    const fetched = new Map([
+      ['a', [p('m1')]],
+      ['b', [p('m2')]],
+    ])
+    expect(mergeParticipants(prev, fetched)).toBe(prev)
+  })
+
+  it('keeps unchanged arrays and takes the changed one', () => {
+    const prev = new Map([
+      ['a', [p('m1')]],
+      ['b', [p('m2')]],
+    ])
+    const changed = [p('m2'), p('m3')]
+    const next = mergeParticipants(
+      prev,
+      new Map([
+        ['a', [p('m1')]],
+        ['b', changed],
+      ])
+    )
+    expect(next).not.toBe(prev)
+    expect(next.get('a')).toBe(prev.get('a'))
+    expect(next.get('b')).toBe(changed)
+  })
+
+  it('drops conversations that are gone', () => {
+    const prev = new Map([
+      ['a', [p('m1')]],
+      ['b', [p('m2')]],
+    ])
+    const next = mergeParticipants(prev, new Map([['a', [p('m1')]]]))
+    expect([...next.keys()]).toEqual(['a'])
+    expect(next.get('a')).toBe(prev.get('a'))
   })
 })

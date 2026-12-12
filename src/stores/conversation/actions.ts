@@ -16,6 +16,31 @@ let savingDraft: Promise<void> | null = null
 
 // A conversation without its own model/assistant participant continues with
 // whatever was used last
+/** Shallow equality of two rows of flat fields. */
+function sameFields<T extends object>(a: T, b: T): boolean {
+  const keys = Object.keys(a) as (keyof T)[]
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => a[key] === b[key])
+}
+
+/**
+ * The reloaded list, keeping the previous object of every conversation whose
+ * fields did not change (and the previous array when nothing changed). The
+ * list reloads after every reply; fresh objects made every sidebar row
+ * re-render each time.
+ */
+export function reuseUnchanged(previous: Conversation[], loaded: Conversation[]): Conversation[] {
+  const byId = new Map(previous.map((conversation) => [conversation.id, conversation]))
+  let changed = previous.length !== loaded.length
+  const next = loaded.map((conversation, index) => {
+    const old = byId.get(conversation.id)
+    const kept = old && sameFields(old, conversation) ? old : conversation
+    if (kept !== previous[index]) changed = true
+    return kept
+  })
+  return changed ? next : previous
+}
+
 function selectLastUsed(set: ImmerSet, get: StoreGet) {
   const state = get()
   // Only use lastUsedModel if it's not soft-deleted
@@ -48,10 +73,11 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       draft.error = null
     })
     try {
-      const conversations = await invoke<Conversation[]>('list_conversations')
-      logger.info('[conversationStore] Loaded conversations:', conversations)
+      const loaded = await invoke<Conversation[]>('list_conversations')
+      logger.info('[conversationStore] Loaded conversations:', loaded)
+      const conversations = reuseUnchanged(get().conversations, loaded)
       set((draft) => {
-        draft.conversations = conversations
+        if (conversations !== get().conversations) draft.conversations = conversations
         draft.isLoading = false
       })
     } catch (error) {

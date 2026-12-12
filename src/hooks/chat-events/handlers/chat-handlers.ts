@@ -1,9 +1,11 @@
 import { useCallback } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import { useMessageStore } from '@/stores/message'
 import { useRunFoldStore } from '@/stores/runFoldStore'
 import { useProcessTimingStore } from '@/stores/processTimingStore'
-import type { Message } from '@/types'
+import type { Message, MessageResources } from '@/types'
+import { primeMessageResources } from '@/lib/primed-message-resources'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 
@@ -24,8 +26,24 @@ export function useChatHandlers() {
   }, [])
 
   const handleChatComplete = useCallback(
-    (convId: string, message: Message | null, error?: string | null) => {
+    async (convId: string, message: Message | null, error?: string | null) => {
       logger.info('[useChatEvents] handleChatComplete called', { conversation: convId, message })
+      if (message) {
+        // The live message stays until the saved reply can render complete:
+        // swapping first showed the reply without its process (raw text, no
+        // header) for a frame or more, then swapped again when its steps
+        // loaded, instead of the fold collapsing in place.
+        try {
+          const fetched = await invoke<Record<string, MessageResources>>(
+            'get_message_resources_batch',
+            { messageIds: [message.id] }
+          )
+          primeMessageResources(message.id, fetched?.[message.id] ?? null)
+        } catch (e) {
+          // The transcript fetches them itself once the reply shows
+          logger.error('Failed to prefetch reply resources', e)
+        }
+      }
       const store = useMessageStore.getState()
       const { stopRequested, waitingSince } = store.getConversationState(convId)
       if (message) {

@@ -79,6 +79,40 @@ describe('ConversationList', () => {
     useModelStore.setState({ models: [], providers: [], isLoading: false, error: null })
   })
 
+  it('re-renders only the rows whose conversation changed on a reload', () => {
+    const getModelById = vi.fn(() => undefined)
+    useModelStore.setState({ getModelById } as never)
+    const a = makeConversation('c1', { title: 'Alpha' })
+    const b = makeConversation('c2', { title: 'Beta' })
+    useConversationStore.setState({ conversations: [a, b] })
+    const model = (id: string): ParticipantSummary => ({
+      participant_type: 'model',
+      participant_id: id,
+      display_name: id,
+      avatar_type: 'text',
+    })
+    const map = new Map<string, ParticipantSummary[]>([
+      ['c1', [model('m1')]],
+      ['c2', [model('m2')]],
+    ])
+    renderList({}, map)
+    expect(getModelById).toHaveBeenCalledTimes(2)
+    getModelById.mockClear()
+
+    // A reload that kept c2's object and replaced c1's
+    act(() => {
+      useConversationStore.setState({
+        conversations: [makeConversation('c1', { title: 'Alpha 2' }), b],
+      })
+    })
+
+    expect(screen.getByText('Alpha 2')).toBeInTheDocument()
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    // Each rendered row looks up its model once: only c1 rendered again
+    expect(getModelById).toHaveBeenCalledTimes(1)
+    expect(getModelById).toHaveBeenCalledWith('m1')
+  })
+
   it('shows empty-state copy when there are no conversations', () => {
     renderList()
     expect(screen.getByText('noConversations')).toBeInTheDocument()

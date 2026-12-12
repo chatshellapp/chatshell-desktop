@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger'
 import { useMessageResources } from '../useMessageResources'
 import { unconfirmedMessageIds, useMessageStore } from '@/stores/message'
 import type { Message, MessageResources } from '@/types'
+import { primeMessageResources } from '@/lib/primed-message-resources'
 
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -91,6 +92,24 @@ describe('useMessageResources', () => {
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('get_message_resources_batch', { messageIds: ['m1'] })
     )
+  })
+
+  it('shows a primed reply from its first render without fetching it', async () => {
+    const primed = resourcesFor('m2')
+    primeMessageResources('m2', primed)
+    primeMessageResources('m3', null)
+    const resolvedIds = { current: new Set<string>() }
+
+    const { result } = renderResources({ messages: [m1, m2, m3], resolvedIds })
+
+    expect(result.current.m2).toBe(primed)
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
+    expect(invoke).toHaveBeenCalledWith('get_message_resources_batch', { messageIds: ['m1'] })
+    // Adopted into state: the same object, and resolved
+    expect(result.current.m2).toBe(primed)
+    expect(result.current.m3).toBeUndefined()
+    expect(resolvedIds.current.has('m2')).toBe(true)
+    expect(resolvedIds.current.has('m3')).toBe(true)
   })
 
   it('fetches nothing for an empty message window', () => {

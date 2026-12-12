@@ -1,8 +1,9 @@
-import { useState, useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { Message, MessageResources } from '@/types'
 import { logger } from '@/lib/logger'
 import { unconfirmedMessageIds, useMessageStore } from '@/stores/message'
+import { peekPrimedResources, takePrimedResources } from '@/lib/primed-message-resources'
 
 interface UseMessageResourcesOptions {
   messages: Message[]
@@ -55,6 +56,18 @@ export function useMessageResources({
     const fetchResources = async () => {
       const lastMessage = messages[messages.length - 1]
       const idsToFetch: string[] = []
+      // A just-saved reply arrives with its resources already fetched
+      const adopted: Record<string, MessageResources> = {}
+      for (const msg of messages) {
+        const primedValue = takePrimedResources(msg.id)
+        if (primedValue === undefined) continue
+        if (primedValue) adopted[msg.id] = primedValue
+        else checkedEmptyRef.current.add(msg.id)
+        resolvedIds?.current.add(msg.id)
+      }
+      if (Object.keys(adopted).length > 0) {
+        setMessageResources((prev) => ({ ...prev, ...adopted }))
+      }
       for (const msg of messages) {
         // Not stored yet: an empty answer now would be cached as final
         if (unconfirmedMessageIds.has(msg.id)) continue
@@ -67,7 +80,7 @@ export function useMessageResources({
           idsToFetch.push(msg.id)
           continue
         }
-        if (messageResources[msg.id] || checkedEmptyRef.current.has(msg.id)) {
+        if (messageResources[msg.id] || adopted[msg.id] || checkedEmptyRef.current.has(msg.id)) {
           resolvedIds?.current.add(msg.id)
           continue
         }
@@ -116,5 +129,17 @@ export function useMessageResources({
     }
   }, [messages, attachmentStatus, attachmentRefreshKey])
 
-  return messageResources
+  // Primed resources show from the reply's first render; the effect above
+  // then moves them into state (same object, so rows see no change).
+  return useMemo(() => {
+    let merged: Record<string, MessageResources> | null = null
+    for (const msg of messages) {
+      if (messageResources[msg.id]) continue
+      const primedValue = peekPrimedResources(msg.id)
+      if (!primedValue) continue
+      merged ??= { ...messageResources }
+      merged[msg.id] = primedValue
+    }
+    return merged ?? messageResources
+  }, [messages, messageResources])
 }

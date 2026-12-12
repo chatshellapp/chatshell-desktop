@@ -149,7 +149,7 @@ export function useChatEvents() {
     // Listen for chat completion
     const unlistenComplete = listen<ChatCompleteEvent>('chat-complete', (event) => {
       logger.info('[useChatEvents] Received chat-complete event', event.payload)
-      h().handleChatComplete(
+      void h().handleChatComplete(
         event.payload.conversation_id,
         event.payload.message,
         event.payload.error

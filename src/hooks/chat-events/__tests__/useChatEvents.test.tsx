@@ -10,6 +10,7 @@ import { useConversationStore } from '@/stores/conversation'
 import { useMcpStore } from '@/stores/mcpStore'
 import { cleanupThrottleState, THROTTLE_MS } from '@/stores/message/throttle'
 import type { Message } from '@/types'
+import { takePrimedResources } from '@/lib/primed-message-resources'
 
 // Capture the handler each listen() registration installs, keyed by event
 // name, plus the unlisten callback it resolves with.
@@ -45,6 +46,12 @@ function emit(name: string, payload: unknown) {
   const handler = listeners.get(name)
   if (!handler) throw new Error(`no listener registered for "${name}"`)
   handler({ payload })
+}
+
+/** Lets an async event handler (chat-complete prefetches the reply's
+ * resources) run to completion. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await Promise.resolve()
 }
 
 function convState() {
@@ -190,7 +197,7 @@ describe('useChatEvents', () => {
       }
     })
 
-    it('completes a background conversation that is not selected', () => {
+    it('completes a background conversation that is not selected', async () => {
       setupHook()
       useMessageStore.getState().setIsStreaming('conv-bg', true)
       useMessageStore.getState().setIsWaitingForAI('conv-bg', true)
@@ -199,6 +206,7 @@ describe('useChatEvents', () => {
         conversation_id: 'conv-bg',
         message: { ...makeMessage('msg-bg', 'done'), conversation_id: 'conv-bg' },
       })
+      await settle()
 
       const bg = useMessageStore.getState().getConversationState('conv-bg')
       expect(bg.isStreaming).toBe(false)
@@ -208,7 +216,7 @@ describe('useChatEvents', () => {
   })
 
   describe('streaming turn (contract with backend agent_streaming)', () => {
-    it('routes a full assistant turn through the message store', () => {
+    it('routes a full assistant turn through the message store', async () => {
       beginStreaming()
       setupHook()
 
@@ -273,6 +281,7 @@ describe('useChatEvents', () => {
 
       // Completion saves the message and resets the streaming state
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'Hello world') })
+      await settle()
       expect(convState().messages).toEqual([makeMessage('msg-1', 'Hello world')])
       expect(convState().isStreaming).toBe(false)
       expect(convState().streamingContent).toBe('')
@@ -308,12 +317,53 @@ describe('useChatEvents', () => {
   })
 
   describe('chat-complete', () => {
-    it('stops streaming without adding a message when the payload is null', () => {
+    it('keeps the live message until the reply can show with its resources', async () => {
+      beginStreaming()
+      setupHook()
+      const resources = { attachments: [], contexts: [], steps: [] }
+      let resolveFetch: (value: unknown) => void = () => {}
+      vi.mocked(invoke).mockImplementationOnce(
+        () => new Promise((resolve) => (resolveFetch = resolve))
+      )
+
+      emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'done') })
+      await settle()
+
+      // Still the live message while the saved one's process loads
+      expect(invoke).toHaveBeenCalledWith('get_message_resources_batch', {
+        messageIds: ['msg-1'],
+      })
+      expect(convState().isStreaming).toBe(true)
+      expect(convState().messages).toEqual([])
+
+      resolveFetch({ 'msg-1': resources })
+      await settle()
+
+      expect(convState().isStreaming).toBe(false)
+      expect(convState().messages).toEqual([makeMessage('msg-1', 'done')])
+      expect(takePrimedResources('msg-1')).toBe(resources)
+    })
+
+    it('swaps in the reply even when its resources cannot be fetched', async () => {
+      beginStreaming()
+      setupHook()
+      vi.mocked(invoke).mockRejectedValueOnce(new Error('ipc down'))
+
+      emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'done') })
+      await settle()
+
+      expect(convState().isStreaming).toBe(false)
+      expect(convState().messages).toEqual([makeMessage('msg-1', 'done')])
+      expect(takePrimedResources('msg-1')).toBeUndefined()
+    })
+
+    it('stops streaming without adding a message when the payload is null', async () => {
       beginStreaming()
       setupHook()
       useMessageStore.getState().setStreamingContent(CONV, 'partial')
 
       emit('chat-complete', { conversation_id: CONV, message: null })
+      await settle()
 
       expect(convState().messages).toEqual([])
       expect(convState().isStreaming).toBe(false)
@@ -326,7 +376,7 @@ describe('useChatEvents', () => {
       })
     })
 
-    it('marks a partial reply saved after a stream failure', () => {
+    it('marks a partial reply saved after a stream failure', async () => {
       beginStreaming()
       setupHook()
 
@@ -335,6 +385,7 @@ describe('useChatEvents', () => {
         message: makeMessage('msg-1', 'partial'),
         error: 'connection reset',
       })
+      await settle()
 
       expect(convState().messages).toEqual([makeMessage('msg-1', 'partial')])
       expect(convState().runOutcomes['msg-1']).toEqual({
@@ -344,7 +395,7 @@ describe('useChatEvents', () => {
       expect(convState().failedTurn).toBeNull()
     })
 
-    it('marks a partial reply saved after a stop, then resets the stop flag', () => {
+    it('marks a partial reply saved after a stop, then resets the stop flag', async () => {
       beginStreaming()
       setupHook()
       useMessageStore.setState((state) => {
@@ -353,31 +404,35 @@ describe('useChatEvents', () => {
       })
 
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'partial') })
+      await settle()
 
       expect(convState().runOutcomes['msg-1']).toEqual({ kind: 'stopped' })
       expect(convState().stopRequested).toBe(false)
     })
 
-    it('leaves a normal completion without an outcome', () => {
+    it('leaves a normal completion without an outcome', async () => {
       beginStreaming()
       setupHook()
 
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'done') })
+      await settle()
 
       expect(convState().runOutcomes).toEqual({})
     })
 
-    it('replaces an existing message with the same id instead of duplicating', () => {
+    it('replaces an existing message with the same id instead of duplicating', async () => {
       beginStreaming()
       setupHook()
 
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'draft') })
+      await settle()
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'final') })
+      await settle()
 
       expect(convState().messages).toEqual([makeMessage('msg-1', 'final')])
     })
 
-    it('dequeues the next pending message and forwards it to sendMessage', () => {
+    it('dequeues the next pending message and forwards it to sendMessage', async () => {
       beginStreaming()
       setupHook()
       const sendMessage = useMessageStore.getState().sendMessage as Mock
@@ -416,6 +471,7 @@ describe('useChatEvents', () => {
       })
 
       emit('chat-complete', { conversation_id: CONV, message: makeMessage('msg-1', 'done') })
+      await settle()
 
       expect(sendMessage).toHaveBeenCalledTimes(1)
       expect(sendMessage).toHaveBeenCalledWith(

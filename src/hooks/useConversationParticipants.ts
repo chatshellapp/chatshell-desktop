@@ -6,6 +6,42 @@ import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/userStore'
 import { logger } from '@/lib/logger'
 
+function sameParticipants(a: ParticipantSummary[] | undefined, b: ParticipantSummary[]): boolean {
+  if (!a || a.length !== b.length) return false
+  return a.every((participant, index) => {
+    const other = b[index] as unknown as Record<string, unknown>
+    const entries = Object.entries(participant)
+    return (
+      entries.length === Object.keys(other).length &&
+      entries.every(([key, value]) => other[key] === value)
+    )
+  })
+}
+
+/**
+ * The fetched map, keeping the previous array of every conversation whose
+ * participants did not change (and the previous map when none did). It is
+ * re-fetched after every reply; fresh arrays made every sidebar row
+ * re-render each time.
+ */
+export function mergeParticipants(
+  prev: Map<string, ParticipantSummary[]>,
+  fetched: Map<string, ParticipantSummary[]>
+): Map<string, ParticipantSummary[]> {
+  let changed = prev.size !== fetched.size
+  const next = new Map<string, ParticipantSummary[]>()
+  for (const [id, participants] of fetched) {
+    const old = prev.get(id)
+    if (old && sameParticipants(old, participants)) {
+      next.set(id, old)
+    } else {
+      next.set(id, participants)
+      changed = true
+    }
+  }
+  return changed ? next : prev
+}
+
 export function useConversationParticipants() {
   const conversations = useConversationStore((state) => state.conversations)
   const selfUser = useUserStore((state) => state.selfUser)
@@ -42,7 +78,7 @@ export function useConversationParticipants() {
         })
       )
 
-      setConversationParticipantsMap(participantsMap)
+      setConversationParticipantsMap((prev) => mergeParticipants(prev, participantsMap))
     }
 
     loadAllParticipants()
@@ -63,6 +99,7 @@ export function useConversationParticipants() {
         )
 
         setConversationParticipantsMap((prev) => {
+          if (sameParticipants(prev.get(conversationId), participants)) return prev
           const newMap = new Map(prev)
           newMap.set(conversationId, participants)
           return newMap
