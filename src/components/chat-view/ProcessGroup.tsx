@@ -264,6 +264,23 @@ export function ProcessGroup({
   // "Thinking for 0 seconds" read like a timer that had not started
   const timeShown = useElapsed(live && !waiting ? startedAt : undefined, 1000)
 
+  const ended: 'canceled' | 'failed' | null = live
+    ? null
+    : summary.status === 'canceled'
+      ? 'canceled'
+      : outcome?.kind === 'failed'
+        ? 'failed'
+        : null
+  const statusText =
+    ended === 'canceled'
+      ? t('process.status.canceled')
+      : ended === 'failed'
+        ? t('process.status.failed')
+        : null
+  // Without a duration, how the run ended is the whole header (not
+  // "Completed · Stopped")
+  let statusInHeader = false
+
   let headerText: ReactNode
   if (live) {
     // Before the first event the spinner stands alone. Then the time,
@@ -297,10 +314,11 @@ export function ProcessGroup({
     // turn "Thought for X" (both the turn's wall time). Without a usable
     // duration (not timed, or under a second) just "Completed".
     const duration = wallMs !== undefined && wallMs >= 1000 ? formatTurnDuration(wallMs, t) : null
+    statusInHeader = duration === null && statusText !== null
     headerText = (
       <span className="tabular-nums text-muted-foreground">
         {duration === null
-          ? t('process.completed')
+          ? (statusText ?? t('process.completed'))
           : summary.toolCount > 0
             ? t('process.workedFor', { duration })
             : t('process.thoughtFor', { duration })}
@@ -312,19 +330,6 @@ export function ProcessGroup({
   if (summary.failedCount > 0) issues.push(t('process.failedCount', { count: summary.failedCount }))
   if (summary.blockedCount > 0)
     issues.push(t('process.blockedCount', { count: summary.blockedCount }))
-  const ended: 'canceled' | 'failed' | null = live
-    ? null
-    : summary.status === 'canceled'
-      ? 'canceled'
-      : outcome?.kind === 'failed'
-        ? 'failed'
-        : null
-  const statusText =
-    ended === 'canceled'
-      ? t('process.status.canceled')
-      : ended === 'failed'
-        ? t('process.status.failed')
-        : null
 
   return (
     <div data-run-fold={summary.status} data-process-group={foldKey} className="not-prose">
@@ -337,7 +342,9 @@ export function ProcessGroup({
       >
         {live ? <LiveMark foldKey={foldKey} waiting={waiting} /> : <EndMark ended={ended} />}
         {headerText}
-        {statusText && <span className="text-muted-foreground">· {statusText}</span>}
+        {statusText && !statusInHeader && (
+          <span className="text-muted-foreground">· {statusText}</span>
+        )}
         {issues.length > 0 && <span className="text-destructive">· {issues.join(' · ')}</span>}
         {hasSteps && (
           <span className="text-muted-foreground/60">
@@ -381,13 +388,11 @@ export function ProcessGroup({
 }
 
 /**
- * The running turn's mark: the morph spinner (a static ring under reduced
- * motion). Reports whether it is inside the transcript viewport, so the
+ * The running turn's mark: the morph spinner (still under reduced motion). Reports whether it is inside the transcript viewport, so the
  * jump-to-latest button can drop its own progress ring meanwhile.
  */
 function LiveMark({ foldKey, waiting }: { foldKey: string; waiting: boolean }) {
   const { t } = useTranslation('chat')
-  const reducedMotion = usePrefersReducedMotion()
   const ref = useRef<HTMLSpanElement>(null)
   const setVisible = useProcessMarkStore((state) => state.setVisible)
   const clear = useProcessMarkStore((state) => state.clear)
@@ -412,11 +417,8 @@ function LiveMark({ foldKey, waiting }: { foldKey: string; waiting: boolean }) {
       data-process-mark="running"
       className="flex h-4 w-4 shrink-0 items-center justify-center"
     >
-      {reducedMotion ? (
-        <span aria-hidden="true" className="h-4 w-4 rounded-full border-2 border-primary/60" />
-      ) : (
-        <MorphSpinner size={16} aria-hidden="true" />
-      )}
+      {/* Still under reduced motion (MorphSpinner handles it) */}
+      <MorphSpinner size={16} aria-hidden="true" />
     </span>
   )
 }

@@ -238,6 +238,47 @@ describe('ProcessGroup', () => {
     expect(document.querySelector('[data-preparing-step]')).toBeNull()
   })
 
+  it('names how a run ended on its own when there is no duration', () => {
+    const { rerender } = render(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        outcome={{ kind: 'stopped' }}
+        hasAnswer
+        steps={runSteps}
+      />
+    )
+    expect(screen.getByText('Stopped')).toBeInTheDocument()
+    expect(screen.queryByText(/Completed/)).toBeNull()
+    expect(screen.queryByText(/· Stopped/)).toBeNull()
+
+    rerender(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        outcome={{ kind: 'failed', error: 'boom' }}
+        hasAnswer
+        steps={runSteps}
+      />
+    )
+    expect(screen.getByText('Run failed')).toBeInTheDocument()
+    expect(screen.queryByText(/Completed/)).toBeNull()
+
+    // With a duration the status follows it
+    rerender(
+      <ProcessGroup
+        foldKey="m1"
+        live={false}
+        outcome={{ kind: 'stopped' }}
+        hasAnswer
+        steps={runSteps}
+        wallMs={12_000}
+      />
+    )
+    expect(screen.getByText('Worked for 12 seconds')).toBeInTheDocument()
+    expect(screen.getByText('· Stopped')).toBeInTheDocument()
+  })
+
   it('shows the running time from its first full second', () => {
     vi.useFakeTimers()
     const thinking: ProcessStepItem = { kind: 'thinking', id: 'k1', content: 'Hm', active: true }

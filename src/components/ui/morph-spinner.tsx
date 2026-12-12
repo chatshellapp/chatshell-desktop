@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion'
 
 interface MorphSpinnerProps extends React.SVGProps<SVGSVGElement> {
   size?: number
@@ -7,6 +8,8 @@ interface MorphSpinnerProps extends React.SVGProps<SVGSVGElement> {
 
 function MorphSpinner({ className, size = 24, ...props }: MorphSpinnerProps) {
   const { t } = useTranslation('common')
+  // Reduced motion: the same mark, still (the circle in the first color)
+  const reducedMotion = usePrefersReducedMotion()
   // All shapes use exactly 4 cubic bezier curves for smooth morphing
   // Format: M startPoint C cp1 cp2 endPoint (x4) then Z
   // Centered at 50,50
@@ -97,49 +100,62 @@ function MorphSpinner({ className, size = 24, ...props }: MorphSpinnerProps) {
         </filter>
       </defs>
 
-      <g>
-        {/* Main morphing shape */}
+      {reducedMotion ? (
         <path
+          data-reduced-motion="true"
+          d={circle}
           fill="none"
+          stroke={cyan}
           strokeWidth="5"
           strokeLinecap="round"
           strokeLinejoin="round"
           filter="url(#morphSpinnerGlow)"
-        >
-          {/* Shape morphing animation: triangle -> square -> circle -> triangle */}
-          <animate
-            attributeName="d"
-            values={`${triangle};${square};${circle};${triangle}`}
-            dur={shapeDuration}
-            repeatCount="indefinite"
-            calcMode="spline"
-            keySplines="0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95"
-            keyTimes="0; 0.33; 0.66; 1"
-          />
-
-          {/* Color animation: cyan -> pink -> purple -> cyan (different duration) */}
-          <animate
-            attributeName="stroke"
-            values={`${cyan};${pink};${purple};${cyan}`}
-            dur={colorDuration}
-            repeatCount="indefinite"
-            calcMode="spline"
-            keySplines="0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95"
-            keyTimes="0; 0.33; 0.66; 1"
-          />
-        </path>
-
-        {/* Continuous rotation */}
-        <animateTransform
-          attributeName="transform"
-          attributeType="XML"
-          type="rotate"
-          from="0 50 50"
-          to="360 50 50"
-          dur={rotateDuration}
-          repeatCount="indefinite"
         />
-      </g>
+      ) : (
+        <g>
+          {/* Main morphing shape */}
+          <path
+            fill="none"
+            strokeWidth="5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            filter="url(#morphSpinnerGlow)"
+          >
+            {/* Shape morphing animation: triangle -> square -> circle -> triangle */}
+            <animate
+              attributeName="d"
+              values={`${triangle};${square};${circle};${triangle}`}
+              dur={shapeDuration}
+              repeatCount="indefinite"
+              calcMode="spline"
+              keySplines="0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95"
+              keyTimes="0; 0.33; 0.66; 1"
+            />
+
+            {/* Color animation: cyan -> pink -> purple -> cyan (different duration) */}
+            <animate
+              attributeName="stroke"
+              values={`${cyan};${pink};${purple};${cyan}`}
+              dur={colorDuration}
+              repeatCount="indefinite"
+              calcMode="spline"
+              keySplines="0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95; 0.45 0.05 0.55 0.95"
+              keyTimes="0; 0.33; 0.66; 1"
+            />
+          </path>
+
+          {/* Continuous rotation */}
+          <animateTransform
+            attributeName="transform"
+            attributeType="XML"
+            type="rotate"
+            from="0 50 50"
+            to="360 50 50"
+            dur={rotateDuration}
+            repeatCount="indefinite"
+          />
+        </g>
+      )}
     </svg>
   )
 }
