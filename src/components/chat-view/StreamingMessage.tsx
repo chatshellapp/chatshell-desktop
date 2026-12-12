@@ -236,6 +236,17 @@ export function StreamingMessage({
     }
   }
 
+  // The bottom spinner marks where text arrives: shown only while the model
+  // writes text, hidden while it thinks or a tool call is pending or
+  // running (the step line shows that activity, and the header spinner
+  // shows the turn runs).
+  const isWritingText =
+    !isWaitingForAI &&
+    !processSteps.some(
+      (step) =>
+        (step.kind === 'thinking' && step.active) || (step.kind === 'tool' && step.streaming)
+    )
+
   // The turn header is the first line from submit on: the pre-token
   // spinner alone, then "Thinking/Working for X seconds" on the same
   // line, so nothing above the reply disappears.
@@ -340,6 +351,7 @@ export function StreamingMessage({
       // The waiting state lives in the turn header above
       loadingContent={isWaitingForAI ? <></> : undefined}
       isStreaming={isStreaming}
+      showStreamingIndicator={isWritingText}
       headerContent={streamingHeaderContent}
       footerContent={streamingImagesContent}
       onCopy={onCopy}

@@ -74,6 +74,12 @@ interface ChatMessageProps {
    */
   isStreaming?: boolean
   /**
+   * While streaming, whether the bottom spinner shows. Hidden, it keeps its
+   * space, so switching between text and other activity does not move what
+   * follows the message.
+   */
+  showStreamingIndicator?: boolean
+  /**
    * Content to render after the header (avatar/name) but before the message content.
    * Used for assistant attachments like search_decision and search_result.
    */
@@ -129,6 +135,7 @@ export const ChatMessage = memo(function ChatMessage({
   isLoading = false,
   loadingContent,
   isStreaming = false,
+  showStreamingIndicator = true,
   headerContent,
   headerExtras,
   footerContent,
@@ -319,7 +326,11 @@ export const ChatMessage = memo(function ChatMessage({
           <>
             <MarkdownContent content={content} />
             {isStreaming && (
-              <div className="flex items-center gap-2 py-2">
+              <div
+                data-streaming-indicator={showStreamingIndicator ? 'visible' : 'hidden'}
+                aria-hidden={!showStreamingIndicator}
+                className={`flex items-center gap-2 py-2 ${showStreamingIndicator ? '' : 'invisible'}`}
+              >
                 <MorphSpinner size={16} />
               </div>
             )}
