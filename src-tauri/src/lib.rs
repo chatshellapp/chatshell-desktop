@@ -10,7 +10,6 @@ mod logger;
 pub mod mcp;
 pub mod models;
 mod prompts;
-mod search;
 pub mod skills;
 pub mod storage;
 pub mod sync;

@@ -39,7 +39,7 @@ impl Database {
                     sqlx::query("UPDATE users SET id = ?1 WHERE id = ?2")
                         .bind(&deterministic_id)
                         .bind(&user.id)
-                        .execute(self.pool.as_ref())
+                        .execute(self.pool())
                         .await?;
                     user.id = deterministic_id;
                 }
@@ -82,7 +82,7 @@ impl Database {
                 sqlx::query("UPDATE providers SET id = ?1 WHERE id = ?2")
                     .bind(&deterministic_id)
                     .bind(&provider.id)
-                    .execute(self.pool.as_ref())
+                    .execute(self.pool())
                     .await?;
                 provider.id = deterministic_id;
             }
@@ -295,7 +295,7 @@ impl Database {
                     sqlx::query("UPDATE prompts SET id = ?1 WHERE id = ?2")
                         .bind(&deterministic_id)
                         .bind(&prompt.id)
-                        .execute(self.pool.as_ref())
+                        .execute(self.pool())
                         .await?;
                 }
                 tracing::info!(
@@ -310,7 +310,7 @@ impl Database {
         // the auto-review capability gate at first use). Existing installs
         // keep their setting; unset, unknown, or unreadable values still
         // fall back to `ask`.
-        let mode_key = super::conversation_settings::DEFAULT_PERMISSION_MODE_KEY;
+        let mode_key = chatshell_agent_core::store::DEFAULT_PERMISSION_MODE_KEY;
         if fresh_install && self.get_setting(mode_key).await?.is_none() {
             tracing::info!("🌱 [db] Seeding default permission mode: auto");
             self.set_setting(mode_key, "auto").await?;

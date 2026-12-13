@@ -1232,6 +1232,10 @@ pub fn sync_tool_definitions(
 
 #[cfg(test)]
 mod tests {
+    // Tests holding the key guard (`install_test_keys`) across awaits are
+    // safe: #[tokio::test] runs a single-threaded current-thread runtime.
+    #![allow(clippy::await_holding_lock)]
+
     use super::*;
     use serde_json::json;
 
@@ -1269,7 +1273,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    fn install_test_keys() -> parking_lot::MutexGuard<'static, ()> {
+    fn install_test_keys() -> std::sync::MutexGuard<'static, ()> {
         let guard = crate::crypto::keys_test_guard();
         crate::crypto::set_keys_for_tests([0x5a; 32], None);
         guard

@@ -188,16 +188,14 @@ impl From<McpServerConfig> for McpConfig {
     }
 }
 
-impl McpConfig {
-    /// Copy the transport-independent client settings (call deadlines,
-    /// annotation trust) from a frontend config.
-    fn apply_client_settings(&mut self, cfg: &McpServerConfig) {
-        self.tool_call_timeout_secs = cfg.tool_call_timeout_secs;
-        self.reset_timeout_on_progress = cfg.reset_timeout_on_progress;
-        self.max_tool_call_duration_secs = cfg.max_tool_call_duration_secs;
-        self.trust_annotations = cfg.trust_annotations;
-        self.prefer_2026_protocol = cfg.prefer_2026_protocol;
-    }
+/// Copy the transport-independent client settings (call deadlines,
+/// annotation trust) from a frontend config.
+fn apply_client_settings(config: &mut McpConfig, cfg: &McpServerConfig) {
+    config.tool_call_timeout_secs = cfg.tool_call_timeout_secs;
+    config.reset_timeout_on_progress = cfg.reset_timeout_on_progress;
+    config.max_tool_call_duration_secs = cfg.max_tool_call_duration_secs;
+    config.trust_annotations = cfg.trust_annotations;
+    config.prefer_2026_protocol = cfg.prefer_2026_protocol;
 }
 
 /// Create a new MCP server configuration
@@ -237,7 +235,7 @@ pub async fn create_mcp_server(
                 let ep = endpoint.ok_or("HTTP transport requires an endpoint URL")?;
                 tracing::info!("🔌 Creating HTTP MCP server: {} at {}", name, ep);
                 let mut mcp_config = McpConfig::http();
-                mcp_config.apply_client_settings(&cfg);
+                apply_client_settings(&mut mcp_config, &cfg);
                 mcp_config.headers = cfg.headers;
                 (
                     Some(ep),
@@ -369,7 +367,7 @@ pub async fn update_mcp_server(
                 let ep = endpoint.ok_or("HTTP transport requires an endpoint URL")?;
                 tracing::info!("📝 Updating HTTP MCP server: {} at {}", name, ep);
                 let mut mcp_config = McpConfig::http();
-                mcp_config.apply_client_settings(&cfg);
+                apply_client_settings(&mut mcp_config, &cfg);
                 mcp_config.headers = cfg.headers;
                 // Preserve existing OAuth state
                 if let Some(ref ec) = existing_config {

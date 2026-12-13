@@ -2,7 +2,7 @@
 // other platforms through `chatshell-agent-core` so `messages_fts` content
 // and `MATCH` queries segment identically everywhere.
 
-pub use chatshell_agent_core::tokenizer::{tokenize_for_search, tokenize_query};
+use chatshell_agent_core::tokenizer::tokenize_for_search;
 
 /// Load the segmentation dictionary now, off the async runtime. It loads on
 /// first use otherwise: the first message saved after launch waited 1.08 s

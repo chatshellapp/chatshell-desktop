@@ -14,9 +14,7 @@
 //! point anywhere on the authoring device.
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
-use ts_rs::TS;
 
 /// Upper bound on files per skill; anything larger is not a skill.
 pub const MAX_SKILL_FILES: usize = 500;
@@ -26,20 +24,7 @@ pub const MAX_SKILL_BYTES: u64 = 50 * 1024 * 1024;
 /// Directory names skipped while walking a skill (besides dot-entries).
 const SKIPPED_DIRS: &[&str] = &["node_modules", "__pycache__", "target", "venv"];
 
-/// One file of a skill directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct SkillFile {
-    /// Path relative to the skill directory, `/`-separated.
-    pub path: String,
-    /// BLAKE3 hex digest of the file bytes (also its blob name).
-    pub hash: String,
-    #[ts(type = "number")]
-    pub size: u64,
-    /// Whether the owner-execute bit was set (scripts).
-    #[serde(default)]
-    pub executable: bool,
-}
+pub use chatshell_agent_core::store::skill_file::SkillFile;
 
 /// Walk `dir` and describe every file that belongs to the skill, sorted by
 /// path so the manifest (and its hash) is deterministic.
