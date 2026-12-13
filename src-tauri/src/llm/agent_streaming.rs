@@ -85,7 +85,7 @@ pub async fn stream_agent_with(
     log_prefix: &str,
     errors: StreamErrors,
 ) -> Result<ChatResponse> {
-    let options = TurnOptions::new(conversation::DESKTOP_MAX_TURNS, log_prefix).with_errors(errors);
+    let options = TurnOptions::new(conversation::MAX_TURNS, log_prefix).with_errors(errors);
     let mut sink = |event: TurnEvent| {
         let (payload, kind) = to_chunk(event);
         callback(payload, kind)
