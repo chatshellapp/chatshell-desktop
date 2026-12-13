@@ -5,8 +5,8 @@
 
 use anyhow::Result;
 use futures::StreamExt;
-use rig::agent::{Agent, MultiTurnStreamItem};
-use rig::completion::{FinishReason, Message};
+use rig::agent::{Agent, MultiTurnStreamItem, StreamingError};
+use rig::completion::{FinishReason, Message, PromptError};
 use rig::message::{AssistantContent, DocumentSourceKind, Image, Reasoning};
 use rig::prelude::StreamingChat;
 use rig::streaming::{StreamedAssistantContent, StreamedUserContent};
@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
 use crate::llm::common::{StreamChunkType, ToolCallInfo, ToolResultInfo};
+use crate::llm::turn_limit::{self, FinalCallHook};
 use crate::thinking_parser;
 
 /// Reported as the turn's interruption when the model stopped because it
@@ -21,6 +22,23 @@ use crate::thinking_parser;
 /// looks like a complete answer that simply ends mid-sentence.
 pub const OUTPUT_LIMIT_REACHED: &str = "The response was cut off because it reached the output \
      token limit (max_tokens). Raise Max Tokens in the model parameters to allow longer replies.";
+
+/// Model-call cap for a chat turn, the same on every platform. The last
+/// call runs without tools and asks the model to summarize.
+pub const MAX_TURNS: usize = 1000;
+
+/// The run stopped because the model-call budget ran out: rig refused a
+/// further call, or the final-call hook refused tools on the last one.
+fn is_turn_limit_end(error: &StreamingError) -> bool {
+    match error {
+        StreamingError::Prompt(error) => match error.as_ref() {
+            PromptError::MaxTurnsError { .. } => true,
+            PromptError::PromptCancelled { reason, .. } => reason == turn_limit::TURN_LIMIT_STOP,
+            _ => false,
+        },
+        StreamingError::Completion(_) => false,
+    }
+}
 
 /// Strip internal error prefixes (e.g. "CompletionError: ProviderError: ") to
 /// produce a cleaner user-facing message.
@@ -115,16 +133,42 @@ pub async fn stream_agent_with(
     prompt: Message,
     chat_history: Vec<Message>,
     cancel_token: CancellationToken,
-    mut callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    callback: impl FnMut(String, StreamChunkType) -> bool + Send,
     log_prefix: &str,
     errors: StreamErrors,
 ) -> Result<ChatResponse> {
+    stream_agent_capped(
+        agent,
+        prompt,
+        chat_history,
+        cancel_token,
+        callback,
+        log_prefix,
+        errors,
+        MAX_TURNS,
+    )
+    .await
+}
+
+/// [`stream_agent_with`] under a caller-chosen model-call cap.
+#[allow(clippy::too_many_arguments)]
+async fn stream_agent_capped(
+    agent: Agent,
+    prompt: Message,
+    chat_history: Vec<Message>,
+    cancel_token: CancellationToken,
+    mut callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    log_prefix: &str,
+    errors: StreamErrors,
+    max_turns: usize,
+) -> Result<ChatResponse> {
     tracing::info!("🤖 [{}] Agent created, starting stream chat", log_prefix);
 
-    let mut stream = agent
-        .stream_chat(prompt, chat_history)
-        .max_turns(1000)
-        .await;
+    let mut request = agent.stream_chat(prompt, chat_history).max_turns(max_turns);
+    if let Some(hook) = FinalCallHook::for_budget(max_turns) {
+        request = request.add_hook(hook);
+    }
+    let mut stream = request.await;
 
     let mut full_content = String::new();
     // Aggregated reasoning, kept per correlator id so a complete block can
@@ -354,6 +398,16 @@ pub async fn stream_agent_with(
                 consecutive_errors = 0;
                 trailing_error = None;
             }
+            Err(e) if is_turn_limit_end(&e) && !full_content.is_empty() => {
+                // The budget is spent: the turn ends on the text so far.
+                // With no text at all it falls through and fails below.
+                tracing::warn!(
+                    "⏱️ [{}] Turn ended at the model-call limit ({})",
+                    log_prefix,
+                    max_turns
+                );
+                break;
+            }
             Err(e) => {
                 consecutive_errors += 1;
                 let error_str = e.to_string();
@@ -492,7 +546,7 @@ mod tests {
     use rig::completion::{
         CompletionError, CompletionModel, CompletionRequest, CompletionResponse, Usage,
     };
-    use rig::message::{ImageMediaType, ReasoningContent};
+    use rig::message::{ImageMediaType, ReasoningContent, ToolChoice};
     use rig::streaming::{
         RawStreamingChoice, RawStreamingToolCall, StreamFinal, StreamPartId,
         StreamingCompletionResponse, WireId,
@@ -576,6 +630,8 @@ mod tests {
     /// scripted fails the test.
     struct ScriptedModel {
         turns: Arc<Mutex<VecDeque<Vec<MockEvent>>>>,
+        /// Every streamed request, in call order.
+        requests: Arc<Mutex<Vec<CompletionRequest>>>,
     }
 
     impl CompletionModel for ScriptedModel {
@@ -590,8 +646,9 @@ mod tests {
 
         async fn stream(
             &self,
-            _request: CompletionRequest,
+            request: CompletionRequest,
         ) -> Result<StreamingCompletionResponse, CompletionError> {
+            self.requests.lock().unwrap().push(request);
             let events = self
                 .turns
                 .lock()
@@ -644,6 +701,7 @@ mod tests {
     fn build_agent(turns: Vec<Vec<MockEvent>>, with_echo_tool: bool) -> Agent {
         let model = ScriptedModel {
             turns: Arc::new(Mutex::new(turns.into())),
+            requests: Arc::default(),
         };
         if with_echo_tool {
             AgentBuilder::new(model).tool(EchoTool).build()
@@ -720,6 +778,7 @@ mod tests {
     ) -> Agent {
         let model = ScriptedModel {
             turns: Arc::new(Mutex::new(turns.into())),
+            requests: Arc::default(),
         };
         let registry = ApprovalRegistry::new();
         let grants: GrantStore = Arc::new(std::sync::Mutex::new(HashMap::new()));
@@ -799,6 +858,7 @@ mod tests {
                 ]
                 .into(),
             )),
+            requests: Arc::default(),
         };
         let agent = AgentBuilder::new(model)
             .add_hook(hook)
@@ -1386,5 +1446,108 @@ mod tests {
         assert_eq!(response.content, "");
         assert_eq!(response.thinking_content, None);
         assert!(chunks.is_empty());
+    }
+
+    /// Run a tool-enabled turn under a `max_turns` budget, returning the
+    /// result, the callback chunks, and every request the model received.
+    async fn record_capped(
+        turns: Vec<Vec<MockEvent>>,
+        max_turns: usize,
+    ) -> (
+        anyhow::Result<ChatResponse>,
+        Vec<Chunk>,
+        Vec<CompletionRequest>,
+    ) {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let model = ScriptedModel {
+            turns: Arc::new(Mutex::new(turns.into())),
+            requests: requests.clone(),
+        };
+        let mut chunks: Vec<Chunk> = Vec::new();
+        let result = stream_agent_capped(
+            AgentBuilder::new(model).tool(EchoTool).build(),
+            Message::user("test prompt"),
+            Vec::new(),
+            CancellationToken::new(),
+            |payload, kind| {
+                chunks.push(normalize(&payload, &kind));
+                true
+            },
+            "test",
+            StreamErrors::Log,
+            max_turns,
+        )
+        .await;
+        let requests = requests.lock().unwrap().clone();
+        (result, chunks, requests)
+    }
+
+    fn has_limit_notice(request: &CompletionRequest) -> bool {
+        request.chat_history.iter().any(|message| {
+            matches!(message, Message::System { content } if content == turn_limit::TURN_LIMIT_NOTICE)
+        })
+    }
+
+    #[tokio::test]
+    async fn final_call_at_the_limit_runs_without_tools_and_summarizes() {
+        let (result, chunks, requests) = record_capped(
+            vec![
+                vec![
+                    tool_call_event("call-1", "echo", json!({"text": "one"})),
+                    final_event(),
+                ],
+                vec![text_event("Summary of the work"), final_event()],
+            ],
+            2,
+        )
+        .await;
+
+        let response = result.expect("turn succeeds");
+        assert_eq!(response.content, "Summary of the work");
+        assert_eq!(response.interrupted, None);
+        assert_eq!(
+            chunks.last(),
+            Some(&Chunk::Text("Summary of the work".into()))
+        );
+
+        assert_eq!(requests.len(), 2);
+        assert_ne!(requests[0].tool_choice, Some(ToolChoice::None));
+        assert!(!has_limit_notice(&requests[0]));
+        assert_eq!(requests[1].tool_choice, Some(ToolChoice::None));
+        assert!(has_limit_notice(&requests[1]));
+        // Tool definitions stay advertised for the tool history.
+        assert!(!requests[1].tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tools_requested_on_the_final_call_are_not_run() {
+        let (result, chunks, _) = record_capped(
+            vec![
+                vec![
+                    tool_call_event("call-1", "echo", json!({"text": "one"})),
+                    final_event(),
+                ],
+                vec![
+                    text_event("Partial summary"),
+                    tool_call_event("call-2", "echo", json!({"text": "two"})),
+                    final_event(),
+                ],
+            ],
+            2,
+        )
+        .await;
+
+        let response = result.expect("turn ends without an error");
+        assert_eq!(response.content, "Partial summary");
+        assert_eq!(response.interrupted, None);
+        assert!(!chunks.iter().any(|chunk| matches!(
+            chunk,
+            Chunk::ToolResult { id, .. } if id == "call-2"
+        )));
+    }
+
+    #[test]
+    fn chat_turns_use_the_shared_cap() {
+        assert_eq!(MAX_TURNS, 1000);
     }
 }
