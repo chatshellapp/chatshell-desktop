@@ -390,9 +390,56 @@ pub fn copy_image_to_clipboard(
     Ok(())
 }
 
+/// Read an image from the system clipboard as standard base64 PNG.
+///
+/// Fallback for webviews whose paste event carries no image files: WebKitGTK
+/// on Linux does not expose clipboard images through `clipboardData.files`.
+/// Returns `None` when the clipboard holds no image.
+#[tauri::command]
+pub async fn read_clipboard_image() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(read_clipboard_image_blocking)
+        .await
+        .map_err(|e| format!("Clipboard task failed: {}", e))?
+}
+
+fn read_clipboard_image_blocking() -> Result<Option<String>, String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
+    let data = match clipboard.get_image() {
+        Ok(data) => data,
+        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+        Err(e) => return Err(format!("Failed to read clipboard image: {}", e)),
+    };
+    encode_rgba_png(data.width, data.height, data.bytes.into_owned())
+        .map(|png| Some(STANDARD.encode(png)))
+}
+
+fn encode_rgba_png(width: usize, height: usize, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
+    let buffer = image::RgbaImage::from_raw(width as u32, height as u32, rgba)
+        .ok_or_else(|| "Clipboard image has an unexpected size".to_string())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    buffer
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| format!("Failed to encode clipboard image: {}", e))?;
+    Ok(png.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_rgba_encodes_to_png_and_rejects_bad_sizes() {
+        let rgba = vec![255u8, 0, 0, 255, 0, 255, 0, 128];
+        let png = encode_rgba_png(2, 1, rgba).unwrap();
+        let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(1, 0).0, [0, 255, 0, 128]);
+
+        assert!(encode_rgba_png(3, 1, vec![0u8; 8]).is_err());
+    }
 
     #[test]
     fn mention_candidates_are_relative_sorted_and_gitignore_aware() {
