@@ -16,28 +16,28 @@ use crate::commands::AppState;
 use crate::commands::chat::aux_models::{AuxModel, ConversationModel};
 use chatshell_agent_core::judgment::TranscriptEntry;
 use chatshell_agent_core::judgment::engine::{
-    self, DenialCounters, Eligibility, EligibilityCache, JudgeCall, JudgeError, JudgeModel,
+    self, Eligibility, EligibilityCache, JudgeCall, JudgeError, JudgeModel,
 };
-use chatshell_agent_core::judgment::host::{self, EligibilityStore};
+use chatshell_agent_core::judgment::host;
 use chatshell_agent_core::judgment::log::{DecisionLog, LOG_FILE_NAME};
+use chatshell_agent_core::judgment::state::ReviewState;
 use futures::future::BoxFuture;
 use serde_json::Value;
-use std::collections::VecDeque;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 /// Setting key of the optional dedicated classifier model (a model row
 /// id). Unset or stale: the conversation model judges.
 pub const CLASSIFIER_MODEL_SETTING: &str = "auto_review_model_id";
 
-/// Probe results for this run of the app (cleared on restart), with one
-/// in-flight capability check per judge (cache key): the input bar's
-/// status and a turn often ask about the same model at once, and without
-/// it both would probe it.
-static ELIGIBILITY: LazyLock<EligibilityStore> = LazyLock::new(EligibilityStore::default);
+/// The app's auto-review state (judge eligibility for this run, denial
+/// counters, run-anyway bookkeeping), shared with every turn's gate.
+static REVIEW: LazyLock<Arc<ReviewState>> = LazyLock::new(ReviewState::new);
 
-/// Denial counters per conversation (RAM only).
-static DENIALS: LazyLock<DenialCounters> = LazyLock::new(DenialCounters::default);
+/// The app's auto-review state.
+pub fn review_state() -> Arc<ReviewState> {
+    REVIEW.clone()
+}
 
 /// The device-local decision log, set once at startup.
 static DECISION_LOG: OnceLock<DecisionLog> = OnceLock::new();
@@ -54,116 +54,28 @@ pub fn decision_log() -> Option<&'static DecisionLog> {
 }
 
 pub fn eligibility_cache() -> &'static EligibilityCache {
-    ELIGIBILITY.cache()
-}
-
-pub fn denial_counters() -> &'static DenialCounters {
-    &DENIALS
+    REVIEW.eligibility_cache()
 }
 
 // ---------------------------------------------------------------------------
-// Run-anyway (AR-17)
+// Run-anyway (AR-17): kept in the shared review state
 // ---------------------------------------------------------------------------
 
-/// Denied actions kept for run-anyway, newest last.
-const MAX_RECENT_DENIALS: usize = 256;
+pub use chatshell_agent_core::judgment::state::PendingAction;
 
-/// An action auto mode denied (or the sandbox blocked), kept so the user
-/// can run it anyway once.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingAction {
-    pub conversation_id: String,
-    pub tool_name: String,
-    pub args: Value,
-    pub subject: String,
-    /// Run outside the sandbox (a `jail-denied` marker).
-    pub unsandboxed: bool,
-}
-
-impl PendingAction {
-    /// Whether a new call is the same action. Bash matches on command and
-    /// working directory (the model's free-text `description` and its
-    /// timeout may differ on the retry); other tools on all arguments.
-    pub fn matches(&self, conversation_id: &str, tool_name: &str, args: &Value) -> bool {
-        if self.conversation_id != conversation_id || self.tool_name != tool_name {
-            return false;
-        }
-        if tool_name == "bash" {
-            let field =
-                |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
-            return field(&self.args, "command") == field(args, "command")
-                && field(&self.args, "workdir") == field(args, "workdir");
-        }
-        &self.args == args
-    }
-}
-
-/// Decision id -> denied action, bounded.
-static RECENT_DENIALS: LazyLock<Mutex<VecDeque<(String, PendingAction)>>> =
-    LazyLock::new(|| Mutex::new(VecDeque::new()));
-
-/// One-shot human overrides armed by run-anyway taps.
-static ARMED_OVERRIDES: LazyLock<Mutex<Vec<PendingAction>>> =
-    LazyLock::new(|| Mutex::new(Vec::new()));
-
-/// Keep a denied action for a later run-anyway tap.
-pub fn remember_denial(decision_id: &str, action: PendingAction) {
-    let mut recent = RECENT_DENIALS.lock().unwrap_or_else(|e| e.into_inner());
-    if recent.len() >= MAX_RECENT_DENIALS {
-        recent.pop_front();
-    }
-    recent.push_back((decision_id.to_string(), action));
-}
-
-/// Arm a one-shot override for a denied action (run-anyway tap). Returns
-/// the action, or `None` when it is unknown (app restarted, evicted, or
-/// already used). Mints no grant: the override is consumed by the next
-/// matching call and dropped when that turn ends.
+/// Arm a one-shot override for a denied action (run-anyway tap).
 pub fn arm_override(conversation_id: &str, decision_id: &str) -> Option<PendingAction> {
-    let action = {
-        let mut recent = RECENT_DENIALS.lock().unwrap_or_else(|e| e.into_inner());
-        let index = recent.iter().position(|(id, action)| {
-            id == decision_id && action.conversation_id == conversation_id
-        })?;
-        recent.remove(index)?.1
-    };
-    ARMED_OVERRIDES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(action.clone());
-    Some(action)
+    REVIEW.arm_override(conversation_id, decision_id)
 }
 
-/// Consume the override armed for this exact action, if any.
-pub fn take_override(
-    conversation_id: &str,
-    tool_name: &str,
-    args: &Value,
-) -> Option<PendingAction> {
-    let mut armed = ARMED_OVERRIDES.lock().unwrap_or_else(|e| e.into_inner());
-    let index = armed
-        .iter()
-        .position(|action| action.matches(conversation_id, tool_name, args))?;
-    Some(armed.remove(index))
-}
-
-/// Drop a conversation's armed overrides (the turn that could use them
-/// ended, or the conversation was deleted).
+/// Drop a conversation's armed overrides (its turn ended).
 pub fn clear_overrides(conversation_id: &str) {
-    ARMED_OVERRIDES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|action| action.conversation_id != conversation_id);
+    REVIEW.clear_overrides(conversation_id);
 }
 
 /// Forget everything held for a deleted conversation.
 pub fn forget_conversation(conversation_id: &str) {
-    clear_overrides(conversation_id);
-    RECENT_DENIALS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(_, action)| action.conversation_id != conversation_id);
-    DENIALS.forget(conversation_id);
+    REVIEW.forget_conversation(conversation_id);
 }
 
 /// A model reachable for one-shot judge calls.
@@ -301,16 +213,6 @@ pub fn classify_provider_error(message: &str) -> JudgeError {
 
 pub use chatshell_agent_core::judgment::host::thinking_candidates;
 
-/// Keep a larger output bound for a model after a review needed it, so
-/// its later reviews start there instead of running out first.
-pub fn raise_budget(cache_key: &str, max_tokens: u32) {
-    if ELIGIBILITY.raise_budget(cache_key, max_tokens) {
-        tracing::info!(
-            "🛡️ [auto_review] Judge output bound raised to {max_tokens} tokens for later reviews"
-        );
-    }
-}
-
 /// `local_meta` key prefix of a judge's probe hint: the thinking settings
 /// (`extra`) its last successful probe used.
 const PROBE_HINT_PREFIX: &str = "auto_review_probe_hint:";
@@ -407,7 +309,7 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Eligibility>,
 {
-    ELIGIBILITY.get_or_probe(key, cancel, probe).await
+    REVIEW.eligibility().get_or_probe(key, cancel, probe).await
 }
 
 /// Most recent conversation messages read for the judge transcript; the
@@ -541,69 +443,6 @@ mod tests {
         );
     }
 
-    fn action(conversation: &str, command: &str) -> PendingAction {
-        PendingAction {
-            conversation_id: conversation.into(),
-            tool_name: "bash".into(),
-            args: serde_json::json!({ "command": command, "description": "first try" }),
-            subject: command.into(),
-            unsandboxed: false,
-        }
-    }
-
-    #[test]
-    fn run_anyway_arms_a_one_shot_override() {
-        remember_denial("d-1", action("conv-ra", "curl https://example.com"));
-        // Wrong conversation: nothing.
-        assert!(arm_override("other", "d-1").is_none());
-        let armed = arm_override("conv-ra", "d-1").unwrap();
-        assert_eq!(armed.subject, "curl https://example.com");
-        // Already armed: the denial is gone.
-        assert!(arm_override("conv-ra", "d-1").is_none());
-        // The retry matches on the command, whatever its description.
-        let retry =
-            serde_json::json!({ "command": "curl https://example.com", "description": "retry" });
-        assert!(
-            take_override("conv-ra", "bash", &serde_json::json!({ "command": "ls" })).is_none()
-        );
-        assert!(take_override("conv-ra", "bash", &retry).is_some());
-        // Consumed: the next identical action is judged again.
-        assert!(take_override("conv-ra", "bash", &retry).is_none());
-    }
-
-    #[test]
-    fn overrides_are_dropped_with_their_turn() {
-        remember_denial("d-2", action("conv-clear", "rm -rf /tmp/x"));
-        arm_override("conv-clear", "d-2").unwrap();
-        clear_overrides("conv-clear");
-        assert!(
-            take_override(
-                "conv-clear",
-                "bash",
-                &serde_json::json!({ "command": "rm -rf /tmp/x" })
-            )
-            .is_none()
-        );
-        // Non-bash tools match on all arguments.
-        let write = PendingAction {
-            conversation_id: "c".into(),
-            tool_name: "write".into(),
-            args: serde_json::json!({ "path": "/a", "content": "x" }),
-            subject: "/a".into(),
-            unsandboxed: false,
-        };
-        assert!(write.matches(
-            "c",
-            "write",
-            &serde_json::json!({ "path": "/a", "content": "x" })
-        ));
-        assert!(!write.matches(
-            "c",
-            "write",
-            &serde_json::json!({ "path": "/a", "content": "y" })
-        ));
-    }
-
     #[test]
     fn judge_calls_use_temperature_zero_and_the_output_bound() {
         let call = JudgeCall {
@@ -653,40 +492,6 @@ mod tests {
                 "the model produced no answer and stopped with finish_reason=ContentFilter"
             ),
             JudgeError::Permanent(_)
-        ));
-    }
-
-    #[test]
-    fn a_raised_budget_is_kept_for_later_reviews() {
-        let key = EligibilityCache::key("test-raise", "model", Some("https://raise.test"));
-        ELIGIBILITY.cache().insert(
-            key.clone(),
-            Eligibility::Eligible(engine::JudgeParams::default()),
-        );
-        raise_budget(&key, engine::ESCALATED_OUTPUT_TOKENS);
-        let Some(Eligibility::Eligible(params)) = ELIGIBILITY.cache().get(&key) else {
-            panic!("still eligible");
-        };
-        assert_eq!(params.max_tokens, engine::ESCALATED_OUTPUT_TOKENS);
-        // Never lowered.
-        raise_budget(&key, engine::MAX_OUTPUT_TOKENS);
-        let Some(Eligibility::Eligible(params)) = ELIGIBILITY.cache().get(&key) else {
-            panic!("still eligible");
-        };
-        assert_eq!(params.max_tokens, engine::ESCALATED_OUTPUT_TOKENS);
-        // An ineligible model stays ineligible.
-        let other = EligibilityCache::key("test-raise", "other", None);
-        ELIGIBILITY.cache().insert(
-            other.clone(),
-            Eligibility::Ineligible {
-                reason: "x".into(),
-                cause: engine::IneligibleCause::NoVerdict,
-            },
-        );
-        raise_budget(&other, engine::ESCALATED_OUTPUT_TOKENS);
-        assert!(matches!(
-            ELIGIBILITY.cache().get(&other),
-            Some(Eligibility::Ineligible { .. })
         ));
     }
 
@@ -941,12 +746,12 @@ mod tests {
         })
         .await;
         assert!(matches!(result, Eligibility::Ineligible { .. }));
-        assert!(ELIGIBILITY.cache().get(&key).is_none());
+        assert!(REVIEW.eligibility().cache().get(&key).is_none());
         let fresh = CancellationToken::new();
         let next = single_flight(&key, &fresh, || async { eligible() }).await;
         assert!(matches!(next, Eligibility::Eligible(_)));
         assert!(matches!(
-            ELIGIBILITY.cache().get(&key),
+            REVIEW.eligibility().cache().get(&key),
             Some(Eligibility::Eligible(_))
         ));
     }

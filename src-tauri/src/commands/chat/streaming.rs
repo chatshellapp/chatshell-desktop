@@ -754,6 +754,8 @@ pub(crate) async fn handle_agent_streaming(
             cwd_drifted: sandboxed.then(|| cwd_drift_flag.clone()),
             mcp_tool_hints: mcp_tool_hints.clone(),
             dialect,
+            persistent: crate::llm::permission::persistent_grants().cloned(),
+            review: crate::llm::auto_review::review_state(),
         },
     );
     if let Some(shell) = &shell_profile {
