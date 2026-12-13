@@ -8,10 +8,23 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
-## [0.13.1] - 2026-12-10
+## [0.14.0] - 2026-12-13
+
+### Changed
+
+- A redesigned view of the assistant's work. Each reply has one header line that reads "Thinking for X seconds" or "Working for X seconds" while it runs, and "Thought for X seconds" or "Worked for X seconds" with a check, stopped, or failed mark once it ends. Consecutive tool calls and thinking fold into one line that names the current step, and expand in place to each step's details.
+- While the model thinks, its reasoning types out on the thinking line. Click the line to read the full thought.
+- A failed or blocked tool call no longer marks the reply as failed. The assistant says in its answer what it could not do, and the call shows its own status in the details. A blocked call's review card still offers to run it anyway.
+- Tables, code, Mermaid diagrams, SVG figures, and generated UI no longer have a title bar or frame. Their actions appear as icons on hover, and the source and full-size views open in dialogs.
+- Jump to latest is a round button with a progress ring.
+- A new conversation's generated title types into the page header, as it already did in the sidebar.
+- Replies start sooner. Recently checked MCP servers are used right away and rechecked in the background, opening a conversation connects its servers ahead of time, the Auto mode check tries the setting that worked last time first, and the conversation title is generated alongside the reply. If preparing a reply still takes over a second, the header names the slow step, such as connecting MCP servers or reading attachments.
 
 ### Fixed
 
+- The conversation column no longer shifts a few pixels sideways when a short conversation changes height.
+- A finished reply no longer flashes as plain text before its steps appear, and avatars no longer flash their fallback letter. Opening a conversation no longer shows plain text that then folds into steps.
+- With reduced motion on, spinners show a still mark.
 - Windows builds no longer include the diagnostic data component of Microsoft's sandbox (MXC), so the Windows sandbox sends no diagnostic data to Microsoft.
 
 ## [0.13.0] - 2026-12-10
@@ -506,8 +519,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.1...HEAD
-[0.13.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.13.1
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.10.2...v0.11.0
