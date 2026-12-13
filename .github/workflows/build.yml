@@ -145,12 +145,17 @@ jobs:
         # telemetry component in the generated provider_def.rs. ChatShell
         # promises no telemetry, so a routed build must not ship
         # (src-tauri/.cargo/config.toml sets MXC_TELEMETRY_COMPONENT_PATH).
+        # The match is on any mxc-sdk path segment because Cargo's build-dir
+        # layout varies: build/mxc-sdk-<hash>/out (old) versus
+        # build/mxc-sdk/<hash>/out (new layout, default on newer toolchains).
         shell: pwsh
         run: |
-          $defs = Get-ChildItem -Path src-tauri/target/x86_64-pc-windows-msvc/release/build -Filter provider_def.rs -Recurse |
-            Where-Object { $_.Directory.Parent.Name -like 'mxc-sdk-*' }
+          $root = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $defs = Get-ChildItem -Path $root -Filter provider_def.rs -Recurse -File |
+            Where-Object { $_.FullName -match '[\\/]mxc-sdk([\\/]|-[0-9a-f]+[\\/])' }
           if (-not $defs) {
-            throw "No mxc-sdk provider_def.rs found; cannot verify that MXC telemetry is unrouted."
+            Get-ChildItem -Path $root -Filter provider_def.rs -Recurse -File | ForEach-Object { Write-Host "Found: $($_.FullName)" }
+            throw "No mxc-sdk provider_def.rs found under $root; cannot verify that MXC telemetry is unrouted."
           }
           foreach ($def in $defs) {
             if (-not (Select-String -Path $def.FullName -SimpleMatch -Quiet 'pub const IS_UTC_ROUTED: bool = false;')) {
