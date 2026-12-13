@@ -22,6 +22,7 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ### Fixed
 
+- On Linux, pasting a copied image such as a screenshot into the message box attaches it. Before, nothing happened.
 - The conversation column no longer shifts a few pixels sideways when a short conversation changes height.
 - A finished reply no longer flashes as plain text before its steps appear, and avatars no longer flash their fallback letter. Opening a conversation no longer shows plain text that then folds into steps.
 - With reduced motion on, spinners show a still mark.
