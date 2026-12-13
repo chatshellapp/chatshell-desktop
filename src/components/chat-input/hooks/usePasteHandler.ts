@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { logger } from '@/lib/logger'
@@ -29,6 +30,40 @@ export function usePasteHandler(
   visionDisabled: boolean
 ): UsePasteHandlerReturn {
   const { t } = useTranslation('messages')
+  const pasteNativeClipboardImage = useCallback(async () => {
+    let base64: string | null
+    try {
+      base64 = await invoke<string | null>('read_clipboard_image')
+    } catch (error) {
+      logger.error('Failed to read clipboard image', error)
+      toast.error(t('failedToReadImage', { file: t('clipboardImage') }))
+      return
+    }
+    if (!base64) return
+
+    if (visionDisabled) {
+      toast.warning(t('imageNotSupportedByModel'), {
+        description: t('imagesSkipped', { count: 1 }),
+      })
+      return
+    }
+
+    const fileName = `clipboard-${Date.now()}.png`
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const tooLarge = checkSize(fileName, bytes.length, 'image')
+    if (tooLarge) {
+      reportRejected(t, [tooLarge])
+      return
+    }
+    try {
+      const newAttachment = await imageAttachment(fileName, bytes, 'image/png')
+      setAttachments((prev) => [...prev, newAttachment])
+    } catch (error) {
+      logger.error('Failed to read pasted clipboard image', error)
+      toast.error(t('failedToReadImage', { file: t('clipboardImage') }))
+    }
+  }, [setAttachments, visionDisabled, t])
+
   const handlePaste = useCallback(
     async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const clipboardData = e.clipboardData
@@ -134,8 +169,15 @@ export function usePasteHandler(
 
         return // Don't process as text if we handled files
       }
+
+      // WebKitGTK (Linux) delivers no files for clipboard images, so a
+      // paste without files and without text may still hold an image:
+      // read it through the native clipboard instead.
+      if (clipboardData.getData('text/plain') !== '') return
+      e.preventDefault()
+      await pasteNativeClipboardImage()
     },
-    [attachments, setAttachments, visionDisabled, t]
+    [attachments, setAttachments, visionDisabled, t, pasteNativeClipboardImage]
   )
 
   return { handlePaste }

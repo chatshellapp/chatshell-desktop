@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react'
 import type { ClipboardEvent } from 'react'
 import { toast } from 'sonner'
 import i18n from '@/lib/i18n'
+import { invoke } from '@tauri-apps/api/core'
 import { usePasteHandler } from '../usePasteHandler'
 import { extractPdfTextFromFile, isPdfFile } from '../../pdf-text'
 import type { Attachment } from '../../types'
@@ -10,6 +11,8 @@ import type { Attachment } from '../../types'
 vi.mock('sonner', () => ({
   toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -55,19 +58,20 @@ describe('usePasteHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(isPdfFile).mockReturnValue(false)
+    vi.mocked(invoke).mockResolvedValue(null)
     attachments = []
     setAttachments = (update) => {
       attachments = typeof update === 'function' ? update(attachments) : update
     }
   })
 
-  async function paste(files: File[], visionDisabled = false) {
+  async function paste(files: File[], visionDisabled = false, text = '') {
     const { result } = renderHook(() =>
       usePasteHandler(attachments, setAttachments, visionDisabled)
     )
     const event = {
       preventDefault: vi.fn(),
-      clipboardData: { files },
+      clipboardData: { files, getData: (type: string) => (type === 'text/plain' ? text : '') },
     } as unknown as ClipboardEvent<HTMLTextAreaElement>
     preventDefault = event.preventDefault as ReturnType<typeof vi.fn>
     await act(async () => {
@@ -76,10 +80,55 @@ describe('usePasteHandler', () => {
   }
 
   it('ignores a text-only paste', async () => {
-    await paste([])
+    await paste([], false, 'hello')
 
     expect(preventDefault).not.toHaveBeenCalled()
+    expect(invoke).not.toHaveBeenCalled()
     expect(attachments).toEqual([])
+  })
+
+  describe('native clipboard fallback (no files, no text)', () => {
+    it('attaches the image read from the system clipboard', async () => {
+      vi.mocked(invoke).mockResolvedValue(BYTES_B64)
+
+      await paste([])
+
+      expect(invoke).toHaveBeenCalledWith('read_clipboard_image')
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+      expect(attachments).toHaveLength(1)
+      expect(attachments[0]).toMatchObject({
+        type: 'image',
+        mimeType: 'image/png',
+        base64: `data:image/png;base64,${BYTES_B64}`,
+      })
+      expect(attachments[0].name).toMatch(/^clipboard-\d+\.png$/)
+    })
+
+    it('adds nothing when the clipboard holds no image', async () => {
+      await paste([])
+
+      expect(invoke).toHaveBeenCalledWith('read_clipboard_image')
+      expect(attachments).toEqual([])
+      expect(toast.error).not.toHaveBeenCalled()
+    })
+
+    it('skips the image when the selected model has no vision', async () => {
+      vi.mocked(invoke).mockResolvedValue(BYTES_B64)
+
+      await paste([], true)
+
+      expect(attachments).toEqual([])
+      expect(toast.warning).toHaveBeenCalledTimes(1)
+    })
+
+    it('toasts when the clipboard cannot be read', async () => {
+      vi.mocked(invoke).mockRejectedValue(new Error('no display'))
+
+      await paste([])
+
+      expect(attachments).toEqual([])
+      expect(toast.error).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('keeps a clipboard screenshot as an image attachment with a generated name', async () => {
