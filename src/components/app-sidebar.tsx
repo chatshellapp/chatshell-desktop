@@ -23,6 +23,11 @@ import { ContactsContent } from '@/components/sidebar/contacts-content'
 import { LibraryContent } from '@/components/sidebar/library-content'
 import { ArtifactsContent } from '@/components/sidebar/artifacts-content'
 import {
+  TranslationHistoryControls,
+  TranslationHistoryList,
+} from '@/components/sidebar/translation-history'
+import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
+import {
   IS_APPLE_PLATFORM,
   NEW_CONVERSATION_SHORTCUT,
   SidebarNavigation,
@@ -121,23 +126,38 @@ export function AppSidebar({
     if (activeSection === 'library') ensureSkillsLoaded()
   }, [activeSection, ensureSkillsLoaded])
 
+  // Loaded up front so opening Translation can tell whether there is history
+  // to show in the panel.
+  const ensureTranslationHistoryLoaded = useTranslationHistoryStore((state) => state.ensureLoaded)
+  React.useEffect(() => {
+    ensureTranslationHistoryLoaded()
+  }, [ensureTranslationHistoryLoaded])
+  const hasTranslationHistory = () => {
+    const { isLoaded, entries } = useTranslationHistoryStore.getState()
+    return !isLoaded || entries.length > 0
+  }
+
   const promptGroups = usePromptGroups()
 
-  // Header filter for the Library and Contacts lists. Short lists (presets,
-  // people) have none; every other section keeps chat-history search.
+  // Header filter for the Library, Contacts and translation history lists.
+  // Short lists (presets, people) have none; every other section keeps
+  // chat-history search.
   const [filterOpen, setFilterOpen] = React.useState(false)
   const [filterQuery, setFilterQuery] = React.useState('')
-  const usesListFilter = activeSection === 'library' || activeSection === 'contacts'
-  const filterTarget: 'prompts' | 'skills' | 'models' | 'assistants' | null =
-    activeSection === 'library'
-      ? activeLibraryTab === 'presets'
-        ? null
-        : activeLibraryTab
-      : activeSection === 'contacts'
-        ? activeContactsTab === 'people'
+  const usesListFilter =
+    activeSection === 'library' || activeSection === 'contacts' || activeSection === 'translation'
+  const filterTarget: 'prompts' | 'skills' | 'models' | 'assistants' | 'translationHistory' | null =
+    activeSection === 'translation'
+      ? 'translationHistory'
+      : activeSection === 'library'
+        ? activeLibraryTab === 'presets'
           ? null
-          : activeContactsTab
-        : null
+          : activeLibraryTab
+        : activeSection === 'contacts'
+          ? activeContactsTab === 'people'
+            ? null
+            : activeContactsTab
+          : null
   // A filter belongs to one list: switching section or tab clears it.
   React.useEffect(() => {
     setFilterOpen(false)
@@ -301,6 +321,8 @@ export function AppSidebar({
         )
       case 'artifacts':
         return <ArtifactsContent />
+      case 'translation':
+        return <TranslationHistoryList query={filterActive ? filterQuery : ''} />
       case 'settings':
         return (
           <div className="p-4">
@@ -400,6 +422,8 @@ export function AppSidebar({
             </Button>
           </div>
         )
+      case 'translation':
+        return <TranslationHistoryControls className="px-1" />
       case 'settings':
         return null
       default:
@@ -430,11 +454,6 @@ export function AppSidebar({
     <Sidebar
       collapsible="icon"
       className="overflow-hidden *:data-[sidebar=sidebar]:flex-row"
-      style={
-        activeSection === 'translation'
-          ? ({ '--sidebar-width': 'var(--sidebar-width-icon)' } as React.CSSProperties)
-          : undefined
-      }
       {...props}
     >
       <SidebarNavigation
@@ -442,82 +461,86 @@ export function AppSidebar({
         activeItem={activeItem}
         onItemClick={(item) => {
           onSectionChange(item.id)
-          setOpen(item.id !== 'translation')
+          // Translation needs the width for its two panes, so its history
+          // panel only opens by itself when there is history to show.
+          setOpen(item.id !== 'translation' || hasTranslationHistory())
           setOpenMobile(false)
         }}
         onSettingsClick={() => setSettingsDialogOpen(true)}
         user={SIDEBAR_DATA.user}
       />
 
-      {activeSection !== 'translation' && (
-        <Sidebar collapsible="none" className="hidden flex-1 md:flex">
-          <SidebarHeader className="gap-3.5 border-b p-4">
-            <div className="flex w-full items-center justify-between h-7">
-              <div className="text-foreground text-base font-medium">{activeItem?.title}</div>
-              {!usesListFilter ? (
+      <Sidebar collapsible="none" className="hidden flex-1 md:flex">
+        <SidebarHeader className="gap-3.5 border-b p-4">
+          <div className="flex w-full items-center justify-between h-7">
+            <div className="text-foreground text-base font-medium">
+              {activeSection === 'translation'
+                ? t('sidebar:translationHistory')
+                : activeItem?.title}
+            </div>
+            {!usesListFilter ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0"
+                onClick={() => useSearchStore.getState().setOpen(true)}
+                aria-label={t('sidebar:searchChatHistory')}
+                title={t('sidebar:searchChatHistory')}
+              >
+                <Search className="h-4 w-4" />
+              </Button>
+            ) : (
+              filterTarget && (
                 <Button
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 shrink-0"
-                  onClick={() => useSearchStore.getState().setOpen(true)}
-                  aria-label={t('sidebar:searchChatHistory')}
-                  title={t('sidebar:searchChatHistory')}
+                  onClick={() => (filterOpen ? closeFilter() : setFilterOpen(true))}
+                  aria-label={t('sidebar:filterList')}
+                  aria-pressed={filterOpen}
+                  title={t('sidebar:filterList')}
                 >
                   <Search className="h-4 w-4" />
                 </Button>
-              ) : (
-                filterTarget && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 shrink-0"
-                    onClick={() => (filterOpen ? closeFilter() : setFilterOpen(true))}
-                    aria-label={t('sidebar:filterList')}
-                    aria-pressed={filterOpen}
-                    title={t('sidebar:filterList')}
-                  >
-                    <Search className="h-4 w-4" />
-                  </Button>
-                )
-              )}
-            </div>
-            {filterOpen && filterTarget && (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  autoFocus
-                  value={filterQuery}
-                  onChange={(e) => setFilterQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault()
-                      closeFilter()
-                    }
-                  }}
-                  placeholder={t(`sidebar:filterPlaceholders.${filterTarget}`)}
-                  aria-label={t('sidebar:filterList')}
-                  className="h-8 pl-8 pr-8 text-sm"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="absolute right-0.5 top-1/2 size-7 -translate-y-1/2"
-                  onClick={closeFilter}
-                  aria-label={t('sidebar:closeFilter')}
-                >
-                  <X className="size-3.5" />
-                </Button>
-              </div>
+              )
             )}
-          </SidebarHeader>
-          <SidebarContent>
-            <SidebarGroup className="px-0">
-              <SidebarGroupContent>{renderContent()}</SidebarGroupContent>
-            </SidebarGroup>
-          </SidebarContent>
-          {footer && <SidebarFooter className="border-t">{footer}</SidebarFooter>}
-        </Sidebar>
-      )}
+          </div>
+          {filterOpen && filterTarget && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                autoFocus
+                value={filterQuery}
+                onChange={(e) => setFilterQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeFilter()
+                  }
+                }}
+                placeholder={t(`sidebar:filterPlaceholders.${filterTarget}`)}
+                aria-label={t('sidebar:filterList')}
+                className="h-8 pl-8 pr-8 text-sm"
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="absolute right-0.5 top-1/2 size-7 -translate-y-1/2"
+                onClick={closeFilter}
+                aria-label={t('sidebar:closeFilter')}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup className="px-0">
+            <SidebarGroupContent>{renderContent()}</SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+        {footer && <SidebarFooter className="border-t">{footer}</SidebarFooter>}
+      </Sidebar>
 
       <ProviderSettingsDialog
         open={providerDialogOpen}

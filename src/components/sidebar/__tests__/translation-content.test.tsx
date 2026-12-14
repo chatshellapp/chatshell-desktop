@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { DETECTION_DEBOUNCE_MS, LONG_INPUT_CHARS, TranslationContent } from '../translation-content'
+import { TranslationHistoryControls, TranslationHistoryList } from '../translation-history'
 import { useTranslationStore } from '@/stores/translationStore'
 import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
 import type { Model, TranslationHistoryEntry } from '@/types'
@@ -20,6 +21,8 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
 }))
 vi.mock('@/components/model-avatar', () => ({ ModelAvatar: () => null }))
+const sidebar = vi.hoisted(() => ({ isMobile: false, open: false, toggleSidebar: () => {} }))
+vi.mock('@/components/ui/sidebar', () => ({ useSidebar: () => sidebar }))
 
 // cmdk measures its list with ResizeObserver, which jsdom lacks.
 globalThis.ResizeObserver ??= class {
@@ -69,6 +72,7 @@ const secondaryButton = () =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  Object.assign(sidebar, { isMobile: false, open: false, toggleSidebar: vi.fn() })
   localStorage.clear()
   useTranslationStore.setState({
     sourceLanguage: 'auto',
@@ -431,66 +435,143 @@ describe('TranslationContent', () => {
   })
 
   describe('history', () => {
-    const openHistory = () =>
-      fireEvent.click(screen.getByRole('button', { name: 'translationHistory' }))
+    const historyButton = () => screen.getByRole('button', { name: 'translationHistory' })
 
-    it('explains the empty and turned-off states', () => {
-      render(<TranslationContent />)
-      openHistory()
-      expect(screen.getByText('translationHistoryEmpty')).toBeInTheDocument()
+    it('shows and hides the sidebar history panel on wide windows', () => {
+      const { rerender } = render(<TranslationContent />)
+      expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(historyButton())
+      expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(1)
 
-      act(() => useTranslationHistoryStore.setState({ enabled: false }))
-      expect(screen.getByText('translationHistoryOff')).toBeInTheDocument()
+      sidebar.open = true
+      rerender(<TranslationContent />)
+      expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
     })
 
-    it('restores an entry and closes the popover', () => {
-      useTranslationHistoryStore.setState({
-        entries: [historyEntry('a', { source_text: 'Good morning', translated_text: 'Bonjour' })],
+    describe('popover on narrow windows', () => {
+      beforeEach(() => {
+        sidebar.isMobile = true
       })
-      render(<TranslationContent />)
-      openHistory()
 
-      fireEvent.click(screen.getByText('Good morning'))
+      it('explains the empty and turned-off states', () => {
+        render(<TranslationContent />)
+        fireEvent.click(historyButton())
+        expect(screen.getByText('translationHistoryEmpty')).toBeInTheDocument()
 
-      expect(restoreFromHistory).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'a', translated_text: 'Bonjour' })
-      )
-      expect(screen.queryByText('Good morning')).not.toBeInTheDocument()
-    })
-
-    it('filters entries by source or translation and removes one', () => {
-      useTranslationHistoryStore.setState({
-        entries: [
-          historyEntry('a', { source_text: 'Good morning', translated_text: 'Bonjour' }),
-          historyEntry('b', { source_text: 'Thank you', translated_text: 'Merci' }),
-        ],
+        act(() => useTranslationHistoryStore.setState({ enabled: false }))
+        expect(screen.getByText('translationHistoryOff')).toBeInTheDocument()
       })
-      render(<TranslationContent />)
-      openHistory()
 
-      fireEvent.change(screen.getByRole('textbox', { name: 'translationHistorySearch' }), {
-        target: { value: 'MERCI' },
+      it('restores an entry and closes the popover', () => {
+        useTranslationHistoryStore.setState({
+          entries: [historyEntry('a', { source_text: 'Good morning', translated_text: 'Bonjour' })],
+        })
+        render(<TranslationContent />)
+        fireEvent.click(historyButton())
+
+        fireEvent.click(screen.getByText('Good morning'))
+
+        expect(restoreFromHistory).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'a', translated_text: 'Bonjour' })
+        )
+        expect(screen.queryByText('Good morning')).not.toBeInTheDocument()
       })
-      expect(screen.queryByText('Good morning')).not.toBeInTheDocument()
-      const list = screen.getByRole('list', { name: 'translationHistory' })
-      expect(within(list).getByText('Thank you')).toBeInTheDocument()
 
-      fireEvent.click(within(list).getByRole('button', { name: 'translationHistoryDelete' }))
-      expect(removeHistoryEntry).toHaveBeenCalledWith('b')
+      it('filters entries by source or translation', () => {
+        useTranslationHistoryStore.setState({
+          entries: [
+            historyEntry('a', { source_text: 'Good morning', translated_text: 'Bonjour' }),
+            historyEntry('b', { source_text: 'Thank you', translated_text: 'Merci' }),
+          ],
+        })
+        render(<TranslationContent />)
+        fireEvent.click(historyButton())
+
+        fireEvent.change(screen.getByRole('textbox', { name: 'translationHistorySearch' }), {
+          target: { value: 'MERCI' },
+        })
+        expect(screen.queryByText('Good morning')).not.toBeInTheDocument()
+        expect(screen.getByText('Thank you')).toBeInTheDocument()
+      })
+
+      it('is unavailable while translating', () => {
+        useTranslationStore.setState({ isTranslating: true, activeTargetLanguage: 'en' })
+        render(<TranslationContent />)
+        expect(historyButton()).toBeDisabled()
+      })
     })
 
-    it('toggles saving history', () => {
-      render(<TranslationContent />)
-      openHistory()
+    describe('list', () => {
+      beforeEach(() => {
+        useTranslationHistoryStore.setState({
+          entries: [
+            historyEntry('a', { source_text: 'Good morning', translated_text: 'Bonjour' }),
+            historyEntry('b', { source_text: 'Hello', translated_text: 'Bonjour' }),
+          ],
+        })
+      })
 
-      fireEvent.click(screen.getByRole('switch', { name: 'translationHistorySave' }))
-      expect(setHistoryEnabled).toHaveBeenCalledWith(false)
+      it('marks the entry shown in the editor as current', () => {
+        render(<TranslationHistoryList />)
+        const current = screen.getByRole('button', { current: true })
+        expect(current).toHaveTextContent('Hello')
+
+        act(() => useTranslationStore.setState({ inputText: 'Hello there' }))
+        expect(screen.queryByRole('button', { current: true })).not.toBeInTheDocument()
+      })
+
+      it('restores an entry on click and filters by query', () => {
+        const onSelect = vi.fn()
+        const { rerender } = render(<TranslationHistoryList onSelect={onSelect} />)
+        fireEvent.click(screen.getByText('Good morning'))
+        expect(restoreFromHistory).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
+        expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
+
+        rerender(<TranslationHistoryList query="  MORNING " />)
+        expect(screen.getByText('Good morning')).toBeInTheDocument()
+        expect(screen.queryByText('Hello')).not.toBeInTheDocument()
+
+        rerender(<TranslationHistoryList query="nothing" />)
+        expect(screen.getByText('common:noResults')).toBeInTheDocument()
+      })
+
+      it('removes an entry', () => {
+        render(<TranslationHistoryList query="hello" />)
+        const list = screen.getByRole('list', { name: 'translationHistory' })
+        fireEvent.click(within(list).getByRole('button', { name: 'translationHistoryDelete' }))
+        expect(removeHistoryEntry).toHaveBeenCalledWith('b')
+      })
+
+      it('cannot restore while translating', () => {
+        useTranslationStore.setState({ isTranslating: true, activeTargetLanguage: 'en' })
+        render(<TranslationHistoryList />)
+        expect(screen.getByText('Good morning').closest('button')).toBeDisabled()
+      })
     })
 
-    it('is unavailable while translating', () => {
-      useTranslationStore.setState({ isTranslating: true, activeTargetLanguage: 'en' })
-      render(<TranslationContent />)
-      expect(screen.getByRole('button', { name: 'translationHistory' })).toBeDisabled()
+    describe('controls', () => {
+      it('toggles saving history', () => {
+        render(<TranslationHistoryControls />)
+        fireEvent.click(screen.getByRole('switch', { name: 'translationHistorySave' }))
+        expect(setHistoryEnabled).toHaveBeenCalledWith(false)
+      })
+
+      it('offers clearing only when there is history, after confirmation', async () => {
+        const clearAll = vi.fn().mockResolvedValue(undefined)
+        useTranslationHistoryStore.setState({ clearAll })
+        const { rerender } = render(<TranslationHistoryControls />)
+        expect(
+          screen.queryByRole('button', { name: 'translationHistoryClear' })
+        ).not.toBeInTheDocument()
+
+        act(() => useTranslationHistoryStore.setState({ entries: [historyEntry('a')] }))
+        rerender(<TranslationHistoryControls />)
+        fireEvent.click(screen.getByRole('button', { name: 'translationHistoryClear' }))
+        const dialog = await screen.findByRole('alertdialog')
+        expect(clearAll).not.toHaveBeenCalled()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'translationHistoryClear' }))
+        expect(clearAll).toHaveBeenCalledTimes(1)
+      })
     })
   })
 })
