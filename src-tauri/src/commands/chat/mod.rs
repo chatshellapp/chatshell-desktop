@@ -998,6 +998,7 @@ mod tests {
         let state = crate::AppState {
             db,
             generation_tasks: Arc::new(RwLock::new(HashMap::new())),
+            streaming_replies: Default::default(),
             mcp_manager: Arc::new(McpConnectionManager::new()),
             pending_oauth: Arc::new(RwLock::new(HashMap::new())),
             bash_session_manager: Arc::new(BashSessionManager::new()),

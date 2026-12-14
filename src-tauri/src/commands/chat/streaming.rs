@@ -12,13 +12,14 @@ use crate::llm::tools::{
     HttpUrlByteFetcher, McpClientEntry, McpResourceReadTool, McpSchemaTool, McpServerCatalog,
     McpToolUseTool, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
 };
-use crate::llm::{ChatMessage, ChatResponse, StreamChunkType};
+use crate::llm::{ChatMessage, StreamChunkType};
 use crate::mcp::sync_tool_definitions;
-use crate::models::{
-    CreateContentBlockRequest, CreateFileAttachmentRequest, CreateMessageRequest,
-    CreateThinkingStepRequest, CreateToolCallRequest, ModelParameters,
-};
+use crate::models::{CreateFileAttachmentRequest, ModelParameters};
 use crate::prompts;
+use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
+use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
+use chatshell_agent_core::conversation::request::RequestEvent;
+use chatshell_agent_core::conversation::{TurnResult, TurnUsage};
 use rig::agent::Agent;
 use rig::completion::Message as RigMessage;
 use rmcp::model::Tool as RmcpTool;
@@ -59,7 +60,7 @@ struct AgentStreamContext {
     /// Raw user text for this turn (prompt fallback and title generation).
     content: String,
     /// The user message row this turn answers — the tree parent of the
-    /// assistant message persisted at the end of the stream.
+    /// reply the core records as the turn runs.
     user_message_id: String,
     /// Whether an explicit system prompt was provided (history system
     /// messages are folded into it and skipped).
@@ -73,8 +74,11 @@ struct AgentStreamContext {
     supports_vision: Option<bool>,
     /// MCP tool name -> user-visible server name (display names).
     mcp_tool_name_to_server_name: Arc<HashMap<String, String>>,
-    /// Tool durations measured by the progress hook.
+    /// Tool durations measured by the progress hook, by row id.
     tool_timings: Arc<std::sync::Mutex<ToolTimings>>,
+    /// The turn's tool call row ids, shared by the gate, the progress
+    /// events, the stream events and the recorder.
+    row_ids: RowIds,
 }
 
 /// Measured tool call durations by tool call id, for `tool_calls.duration_ms`.
@@ -650,6 +654,8 @@ pub(crate) async fn handle_agent_streaming(
         requested_mode
     };
     tracing::info!("🛡️ [agent_streaming] Permission mode: {:?}", core_mode);
+    // A tool call is gated, reported and saved under one row id.
+    let row_ids = RowIds::default();
     let app_for_permissions = app.clone();
     let permission_emitter: crate::llm::permission::PermissionEmitter =
         Arc::new(move |event, payload| {
@@ -756,6 +762,7 @@ pub(crate) async fn handle_agent_streaming(
             dialect,
             persistent: crate::llm::permission::persistent_grants().cloned(),
             review: crate::llm::auto_review::review_state(),
+            call_ids: Some(row_ids.clone()),
         },
     );
     if let Some(shell) = &shell_profile {
@@ -809,9 +816,11 @@ pub(crate) async fn handle_agent_streaming(
         let app_for_progress = app.clone();
         let conversation_for_progress = conversation_id_clone.clone();
         let timings_for_progress = tool_timings.clone();
+        let ids_for_progress = row_ids.clone();
         config = config.with_tool_progress(crate::llm::tool_progress::ToolProgressHook::new(
             Arc::new(move |event| match event {
                 crate::llm::tool_progress::ToolProgressEvent::Running { tool_call_id } => {
+                    let tool_call_id = ids_for_progress.assign(&tool_call_id);
                     let _ = app_for_progress.emit(
                         "tool-call-running",
                         serde_json::json!({
@@ -824,6 +833,7 @@ pub(crate) async fn handle_agent_streaming(
                     tool_call_id,
                     duration_ms,
                 } => {
+                    let tool_call_id = ids_for_progress.assign(&tool_call_id);
                     if let (Some(ms), Ok(mut timings)) = (duration_ms, timings_for_progress.lock())
                     {
                         timings.record(&tool_call_id, ms);
@@ -1115,6 +1125,7 @@ pub(crate) async fn handle_agent_streaming(
             supports_vision: capabilities.supports_vision,
             mcp_tool_name_to_server_name,
             tool_timings,
+            row_ids,
         },
     )
     .await;
@@ -1148,6 +1159,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
         supports_vision,
         mcp_tool_name_to_server_name,
         tool_timings,
+        row_ids,
     } = ctx;
 
     // Strip images if model does not support vision. The current turn's
@@ -1243,54 +1255,68 @@ async fn run_agent_stream<R: tauri::Runtime>(
     // Use the last user message as prompt, or create one from content
     let prompt = current_prompt.unwrap_or_else(|| build_user_message(&content, &[], &[]));
 
-    // Track accumulated content for events
-    let accumulated_content = Arc::new(RwLock::new(String::new()));
-    let accumulated_reasoning = Arc::new(RwLock::new(String::new()));
-    let accumulated_images: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
+    // The core saves the reply as the turn runs (ADR 12 decision 4): its
+    // row under the user's message is written on the first output, so a
+    // turn stopped before any output saves nothing. Message lists leave
+    // it out until `chat-complete` delivers it saved.
+    let (sender_type, sender_id) = if let Some(model_id) = model_db_id.clone() {
+        ("model".to_string(), Some(model_id))
+    } else if let Some(assistant_id) = assistant_db_id.clone() {
+        ("assistant".to_string(), Some(assistant_id))
+    } else {
+        ("assistant".to_string(), None)
+    };
+    let reply_id = uuid::Uuid::now_v7().to_string();
+    state_clone
+        .streaming_replies
+        .write()
+        .await
+        .insert(reply_id.clone());
+    // The recorder writes on its own task, in stream order.
+    let (record_tx, mut record_rx) = tokio::sync::mpsc::unbounded_channel::<Option<RequestEvent>>();
+    let recording = {
+        let mut recorder = TurnRecorder::new_reply(
+            (*state_clone.db).clone(),
+            NewReply {
+                id: reply_id.clone(),
+                conversation_id: conversation_id_clone.clone(),
+                parent_id: user_message_id.clone(),
+                sender_type,
+                sender_id,
+            },
+        )
+        .with_row_ids(row_ids.clone());
+        tokio::spawn(async move {
+            while let Some(Some(event)) = record_rx.recv().await {
+                recorder.record(&event).await;
+            }
+            recorder
+        })
+    };
+
+    // What the stream produced, for a stream error's partial reply.
+    let accumulated_content = Arc::new(std::sync::Mutex::new(String::new()));
+    let accumulated_reasoning = Arc::new(std::sync::Mutex::new(String::new()));
+    let accumulated_images: Arc<std::sync::Mutex<Vec<String>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
     let reasoning_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-    // Track display order for proper interleaving of thinking, tool calls, and content
-    // display_order_counter increments whenever we transition between content/thinking/tool calls
-    let display_order_counter = Arc::new(std::sync::atomic::AtomicI32::new(0));
-
-    // Track current content block being accumulated (will be flushed before tool calls)
-    let current_content_block = Arc::new(RwLock::new(String::new()));
-
-    // Track content blocks with their display order: Vec<(display_order, content)>
-    let content_blocks: Arc<RwLock<Vec<(i32, String)>>> = Arc::new(RwLock::new(Vec::new()));
-
-    // Track reasoning/thinking blocks with display order: Vec<(display_order, content)>
-    let reasoning_blocks: Arc<RwLock<Vec<(i32, String)>>> = Arc::new(RwLock::new(Vec::new()));
-
-    // Track current reasoning block being accumulated
-    let current_reasoning_block = Arc::new(RwLock::new(String::new()));
-    let current_reasoning_order = Arc::new(std::sync::atomic::AtomicI32::new(-1));
-
-    // Track tool calls: HashMap<tool_call_id, (display_order, tool_name, tool_input, tool_output, call_id)>
-    let tool_calls_map: Arc<
-        RwLock<
-            std::collections::HashMap<
-                String,
-                (i32, String, String, Option<String>, Option<String>),
-            >,
-        >,
-    > = Arc::new(RwLock::new(std::collections::HashMap::new()));
+    // Tool calls by row id: (actual tool name, display input), for the
+    // completion event.
+    let tool_calls_map: Arc<std::sync::Mutex<HashMap<String, (String, String)>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
 
     let accumulated_content_for_callback = accumulated_content.clone();
     let accumulated_reasoning_for_callback = accumulated_reasoning.clone();
     let accumulated_images_for_callback = accumulated_images.clone();
     let reasoning_started_for_callback = reasoning_started.clone();
-    let display_order_for_callback = display_order_counter.clone();
-    let current_content_for_callback = current_content_block.clone();
-    let content_blocks_for_callback = content_blocks.clone();
-    let reasoning_blocks_for_callback = reasoning_blocks.clone();
-    let current_reasoning_for_callback = current_reasoning_block.clone();
-    let current_reasoning_order_for_callback = current_reasoning_order.clone();
     let tool_calls_for_callback = tool_calls_map.clone();
     let conversation_id_for_stream = conversation_id_clone.clone();
     let app_for_stream = app.clone();
     let cancel_token_for_callback = cancel_token.clone();
     let mcp_server_name_map_for_callback = mcp_tool_name_to_server_name.clone();
+    let record_for_callback = record_tx.clone();
+    let row_ids_for_callback = row_ids.clone();
+    let timings_for_callback = tool_timings.clone();
 
     // Stream using the agent
     let response = stream_chat_with_agent(
@@ -1304,19 +1330,18 @@ async fn run_agent_stream<R: tauri::Runtime>(
                 tracing::info!("🛑 [agent_streaming] Generation cancelled, stopping stream");
                 return false;
             }
+            let record = |event: RequestEvent| {
+                let _ = record_for_callback.send(Some(event));
+            };
 
             match chunk_type {
                 StreamChunkType::Text => {
-                    // Accumulate text content (for final message)
-                    if let Ok(mut content) = accumulated_content_for_callback.try_write() {
+                    if let Ok(mut content) = accumulated_content_for_callback.lock() {
                         content.push_str(&chunk);
                     }
-
-                    // Also accumulate into current content block for proper ordering
-                    if let Ok(mut current_block) = current_content_for_callback.try_write() {
-                        current_block.push_str(&chunk);
-                    }
-
+                    record(RequestEvent::Turn(CoreTurnEvent::TextDelta {
+                        text: chunk.clone(),
+                    }));
                     let payload = serde_json::json!({
                         "conversation_id": conversation_id_for_stream,
                         "content": chunk,
@@ -1324,44 +1349,20 @@ async fn run_agent_stream<R: tauri::Runtime>(
                     let _ = app_for_stream.emit("chat-stream", payload);
                 }
                 StreamChunkType::Reasoning => {
-                    // Emit reasoning-started event on first reasoning chunk
-                    if !reasoning_started_for_callback
-                        .swap(true, std::sync::atomic::Ordering::SeqCst)
+                    // Emit reasoning-started on a round's first reasoning chunk
+                    if !reasoning_started_for_callback.swap(true, std::sync::atomic::Ordering::SeqCst)
                     {
-                        // First reasoning chunk - flush any pending content block
-                        if let Ok(mut current_block) = current_content_for_callback.try_write()
-                            && !current_block.trim().is_empty()
-                        {
-                            let order = display_order_for_callback
-                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            if let Ok(mut blocks) = content_blocks_for_callback.try_write() {
-                                blocks.push((order, current_block.clone()));
-                            }
-                            current_block.clear();
-                        }
-
-                        // Set current reasoning order
-                        let order = display_order_for_callback
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        current_reasoning_order_for_callback
-                            .store(order, std::sync::atomic::Ordering::SeqCst);
-
                         let started_payload = serde_json::json!({
                             "conversation_id": conversation_id_for_stream,
                         });
                         let _ = app_for_stream.emit("reasoning-started", started_payload);
                     }
-
-                    // Accumulate reasoning content
-                    if let Ok(mut reasoning) = accumulated_reasoning_for_callback.try_write() {
+                    if let Ok(mut reasoning) = accumulated_reasoning_for_callback.lock() {
                         reasoning.push_str(&chunk);
                     }
-
-                    // Also accumulate into current reasoning block
-                    if let Ok(mut current_reasoning) = current_reasoning_for_callback.try_write() {
-                        current_reasoning.push_str(&chunk);
-                    }
-
+                    record(RequestEvent::Turn(CoreTurnEvent::ReasoningDelta {
+                        text: chunk.clone(),
+                    }));
                     let payload = serde_json::json!({
                         "conversation_id": conversation_id_for_stream,
                         "content": chunk,
@@ -1369,38 +1370,8 @@ async fn run_agent_stream<R: tauri::Runtime>(
                     let _ = app_for_stream.emit("chat-stream-reasoning", payload);
                 }
                 StreamChunkType::ToolCall(tool_info) => {
-                    // Flush any pending reasoning block before tool call
-                    if let Ok(mut current_reasoning) = current_reasoning_for_callback.try_write()
-                        && !current_reasoning.trim().is_empty()
-                    {
-                        let order = current_reasoning_order_for_callback
-                            .load(std::sync::atomic::Ordering::SeqCst);
-                        if order >= 0
-                            && let Ok(mut blocks) = reasoning_blocks_for_callback.try_write()
-                        {
-                            blocks.push((order, current_reasoning.clone()));
-                        }
-                        current_reasoning.clear();
-                    }
-                    // Reset reasoning started for next round
-                    reasoning_started_for_callback
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
-
-                    // Flush any pending content block before tool call
-                    if let Ok(mut current_block) = current_content_for_callback.try_write()
-                        && !current_block.trim().is_empty()
-                    {
-                        let order = display_order_for_callback
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        if let Ok(mut blocks) = content_blocks_for_callback.try_write() {
-                            blocks.push((order, current_block.clone()));
-                        }
-                        current_block.clear();
-                    }
-
-                    // Get display order for this tool call
-                    let tool_order = display_order_for_callback
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    // The next reasoning starts a new round
+                    reasoning_started_for_callback.store(false, std::sync::atomic::Ordering::SeqCst);
 
                     // For mcp meta-tool, extract server, real MCP tool name, and inner arguments
                     let (actual_tool_name, display_name, display_input) = resolve_tool_display(
@@ -1408,75 +1379,88 @@ async fn run_agent_stream<R: tauri::Runtime>(
                         &tool_info.tool_input,
                         &mcp_server_name_map_for_callback,
                     );
-
-                    // Store tool call in tracking map (actual MCP tool name for auth lookup)
-                    if let Ok(mut tool_calls) = tool_calls_for_callback.try_write() {
-                        tool_calls.insert(
-                            tool_info.id.clone(),
-                            (
-                                tool_order,
-                                actual_tool_name,
-                                display_input.clone(),
-                                None,
-                                tool_info.call_id.clone(),
-                            ),
-                        );
+                    // The call is reported and saved under its row id.
+                    let row_id = row_ids_for_callback.assign(&tool_info.id);
+                    record(RequestEvent::Turn(CoreTurnEvent::ToolCallQueued {
+                        id: row_id.clone(),
+                        call_id: tool_info.call_id.clone(),
+                        name: mcp_display_name_from_stored(
+                            &actual_tool_name,
+                            &mcp_server_name_map_for_callback,
+                        ),
+                        arguments_json: display_input.clone(),
+                    }));
+                    if let Ok(mut tool_calls) = tool_calls_for_callback.lock() {
+                        tool_calls.insert(row_id.clone(), (actual_tool_name, display_input.clone()));
                     }
 
                     // Emit tool call event to frontend with display name
                     let payload = serde_json::json!({
                         "conversation_id": conversation_id_for_stream,
-                        "tool_call_id": tool_info.id,
+                        "tool_call_id": row_id,
                         "tool_name": display_name,
                         "tool_input": display_input,
                     });
                     let _ = app_for_stream.emit("tool-call-started", payload);
                 }
                 StreamChunkType::ToolResult(result_info) => {
-                    // Update tool call with result
-                    if let Ok(mut tool_calls) = tool_calls_for_callback.try_write()
-                        && let Some((_, name, input, output, _)) =
-                            tool_calls.get_mut(&result_info.id)
-                    {
-                        *output = Some(result_info.tool_output.clone());
-
+                    let row_id = row_ids_for_callback.assign(&result_info.id);
+                    let duration_ms = timings_for_callback
+                        .lock()
+                        .ok()
+                        .and_then(|timings| timings.duration_ms(&row_id))
+                        .and_then(|ms| u64::try_from(ms).ok());
+                    record(RequestEvent::ToolCallFinished {
+                        id: row_id.clone(),
+                        duration_ms,
+                    });
+                    record(RequestEvent::Turn(CoreTurnEvent::ToolCallCompleted {
+                        id: row_id.clone(),
+                        output: result_info.tool_output.clone(),
+                    }));
+                    let known = tool_calls_for_callback
+                        .lock()
+                        .ok()
+                        .and_then(|tool_calls| tool_calls.get(&row_id).cloned());
+                    if let Some((name, input)) = known {
                         // Auth failures are reported by `mcp_tool_use` itself
                         // (transport-level 401 only, via its notifier); tool
                         // output text is never classified here.
 
                         // Build display name for frontend (name may be composite "server/tool" in lazy-load)
                         let display_name =
-                            mcp_display_name_from_stored(name, &mcp_server_name_map_for_callback);
-
-                        // Emit tool result event to frontend
+                            mcp_display_name_from_stored(&name, &mcp_server_name_map_for_callback);
                         let payload = serde_json::json!({
                             "conversation_id": conversation_id_for_stream,
-                            "tool_call_id": result_info.id,
+                            "tool_call_id": row_id,
                             "tool_name": display_name,
-                            "tool_input": input.clone(),
+                            "tool_input": input,
                             "tool_output": result_info.tool_output,
                         });
                         let _ = app_for_stream.emit("tool-call-completed", payload);
                     }
                 }
                 StreamChunkType::Image(data_url) => {
-                    let is_duplicate = if let Ok(mut images) =
-                        accumulated_images_for_callback.try_write()
-                    {
-                        if is_duplicate_image(&images, &data_url) {
-                            tracing::info!(
-                                "🖼️ [streaming] Skipping duplicate image ({} bytes, similar to existing)",
-                                data_url.len()
-                            );
-                            true
-                        } else {
-                            images.push(data_url.clone());
-                            false
+                    let is_duplicate = match accumulated_images_for_callback.lock() {
+                        Ok(mut images) => {
+                            if chatshell_agent_core::conversation::recorder::is_duplicate_image(
+                                &images, &data_url,
+                            ) {
+                                tracing::info!(
+                                    "🖼️ [streaming] Skipping duplicate image ({} bytes, similar to existing)",
+                                    data_url.len()
+                                );
+                                true
+                            } else {
+                                images.push(data_url.clone());
+                                false
+                            }
                         }
-                    } else {
-                        false
+                        Err(_) => false,
                     };
-
+                    record(RequestEvent::Turn(CoreTurnEvent::Image {
+                        data_url: data_url.clone(),
+                    }));
                     if !is_duplicate {
                         let payload = serde_json::json!({
                             "conversation_id": conversation_id_for_stream,
@@ -1509,24 +1493,44 @@ async fn run_agent_stream<R: tauri::Runtime>(
         );
     }
 
-    // Handle the response. Cancellation and stream errors both build a
-    // synthetic response from the accumulated stream so partial output is
-    // saved; a non-cancel error is carried to the frontend as the failure.
-    let (response, was_stream_error, stream_failure) = match response {
+    // How the turn ended. Cancellation and stream errors both settle the
+    // reply from the accumulated stream so partial output is saved; a
+    // non-cancel error is carried to the frontend as the failure.
+    let was_cancelled = cancel_token.is_cancelled();
+    let (result, stream_failure) = match response {
         Ok(r) => {
             let failure = r.interrupted.clone();
-            (r, false, failure)
+            (
+                TurnResult {
+                    content: r.content,
+                    reasoning: r.thinking_content,
+                    usage: TurnUsage {
+                        input_tokens: 0,
+                        output_tokens: r.tokens.and_then(|t| u64::try_from(t).ok()).unwrap_or(0),
+                    },
+                    cancelled: was_cancelled,
+                    output_limited: false,
+                    interrupted: failure.clone(),
+                },
+                failure,
+            )
         }
         Err(e) => {
-            let failure = if cancel_token.is_cancelled() {
+            let failure = if was_cancelled {
                 tracing::info!("🛑 [agent_streaming] Generation cancelled (stream returned error)");
                 None
             } else {
                 tracing::error!("❌ [agent_streaming] Stream error: {}", e);
                 Some(e.to_string())
             };
-            let accumulated = accumulated_content.read().await.clone();
-            let accumulated_reason = accumulated_reasoning.read().await.clone();
+            let accumulated = accumulated_content
+                .lock()
+                .map(|c| c.clone())
+                .unwrap_or_default();
+            let accumulated_reason = accumulated_reasoning
+                .lock()
+                .map(|r| r.clone())
+                .unwrap_or_default();
             let parsed = crate::thinking_parser::parse_thinking_content(&accumulated);
             let thinking = if !accumulated_reason.is_empty() {
                 Some(accumulated_reason)
@@ -1534,61 +1538,65 @@ async fn run_agent_stream<R: tauri::Runtime>(
                 parsed.thinking_content
             };
             (
-                ChatResponse {
+                TurnResult {
                     content: parsed.content,
-                    thinking_content: thinking,
-                    tokens: None,
-                    interrupted: None,
+                    reasoning: thinking,
+                    usage: TurnUsage::default(),
+                    cancelled: was_cancelled,
+                    output_limited: false,
+                    interrupted: failure.clone(),
                 },
-                true,
                 failure,
             )
         }
     };
 
-    let was_cancelled = cancel_token.is_cancelled();
-    let final_content = response.content.clone();
-
     if was_cancelled {
         tracing::info!(
-            "🛑 [agent_streaming] Cancelled. Content: {} chars, stream_error: {}",
-            final_content.len(),
-            was_stream_error
+            "🛑 [agent_streaming] Cancelled. Content: {} chars",
+            result.content.len()
         );
     } else if let Some(failure) = &stream_failure {
         tracing::info!(
             "⚠️ [agent_streaming] Stream failed after {} chars: {}",
-            final_content.len(),
+            result.content.len(),
             failure
         );
     } else {
         tracing::info!(
             "✅ [agent_streaming] Response complete: {} chars",
-            final_content.len()
+            result.content.len()
         );
     }
 
-    // Check if we have any data worth saving
-    let has_tool_calls = !tool_calls_map.read().await.is_empty();
-    let has_reasoning_blocks = !reasoning_blocks.read().await.is_empty()
-        || !current_reasoning_block.read().await.trim().is_empty();
-    let has_content_blocks = !content_blocks.read().await.is_empty()
-        || !current_content_block.read().await.trim().is_empty();
-    let has_thinking = response
-        .thinking_content
-        .as_ref()
-        .is_some_and(|t| !t.is_empty());
-    let has_images = !accumulated_images.read().await.is_empty();
-    let has_any = has_any_data(
-        &final_content,
-        has_tool_calls,
-        has_reasoning_blocks,
-        has_content_blocks,
-        has_thinking,
-        has_images,
-    );
+    // The reply's last write: content, tokens, steps, the end time — or the
+    // placeholder's removal when the turn produced nothing.
+    let _ = record_tx.send(None);
+    let recorded = match recording.await {
+        Ok(recorder) => Some(recorder.finish(Some(&result)).await),
+        Err(e) => {
+            tracing::error!("❌ [agent_streaming] Turn recorder stopped: {}", e);
+            None
+        }
+    };
+    state_clone
+        .streaming_replies
+        .write()
+        .await
+        .remove(&reply_id);
 
-    if !has_any {
+    let Some(recorded) = recorded else {
+        let error_payload = serde_json::json!({
+            "conversation_id": conversation_id_clone,
+            "error": "Failed to save message",
+        });
+        let _ = app.emit("chat-error", error_payload);
+        let mut tasks = state_clone.generation_tasks.write().await;
+        tasks.remove(&conversation_id_clone);
+        return;
+    };
+
+    if recorded.discarded {
         if was_cancelled {
             tracing::info!("⚠️ [agent_streaming] Cancelled with no data to save");
             let payload = serde_json::json!({
@@ -1610,49 +1618,6 @@ async fn run_agent_stream<R: tauri::Runtime>(
         return;
     }
 
-    let images_snapshot = accumulated_images.read().await.clone();
-    let save_content = if final_content.trim().is_empty() && images_snapshot.is_empty() {
-        " ".to_string()
-    } else {
-        final_content.clone()
-    };
-
-    // Determine sender type and ID
-    let (sender_type, sender_id) = if let Some(model_id) = model_db_id.clone() {
-        ("model".to_string(), Some(model_id))
-    } else if let Some(assistant_id) = assistant_db_id.clone() {
-        ("assistant".to_string(), Some(assistant_id))
-    } else {
-        ("assistant".to_string(), None)
-    };
-
-    // Save assistant message
-    let assistant_message = match state_clone
-        .db
-        .create_message(CreateMessageRequest {
-            conversation_id: Some(conversation_id_clone.clone()),
-            parent_id: Some(user_message_id.clone()),
-            sender_type,
-            sender_id,
-            content: save_content,
-            tokens: response.tokens,
-        })
-        .await
-    {
-        Ok(msg) => msg,
-        Err(e) => {
-            tracing::error!("Failed to save assistant message: {}", e);
-            let error_payload = serde_json::json!({
-                "conversation_id": conversation_id_clone,
-                "error": format!("Failed to save message: {}", e),
-            });
-            let _ = app.emit("chat-error", error_payload);
-            let mut tasks = state_clone.generation_tasks.write().await;
-            tasks.remove(&conversation_id_clone);
-            return;
-        }
-    };
-
     // Post-turn compaction check (fire-and-forget): estimates context usage
     // against the model's window and records a compaction row when the
     // threshold is crossed. Only the LLM projection shrinks; the persisted
@@ -1669,308 +1634,28 @@ async fn run_agent_stream<R: tauri::Runtime>(
         });
     }
 
-    // Save generated images as file attachments linked to the assistant message
-    if !images_snapshot.is_empty() {
-        for (i, data_url) in images_snapshot.iter().enumerate() {
-            // Parse data URL: "data:image/png;base64,<base64data>"
-            let (mime_type, bytes) = match parse_image_data_url(data_url) {
-                Ok(parsed) => parsed,
-                Err(ImageDataUrlError::MissingPrefix) => {
-                    tracing::error!("Generated image {} is not a data URL, skipping", i + 1);
-                    continue;
-                }
-                Err(ImageDataUrlError::MissingComma) => {
-                    tracing::error!("Invalid data URL format for generated image {}", i + 1);
-                    continue;
-                }
-                Err(ImageDataUrlError::Decode(e)) => {
-                    tracing::error!("Failed to decode generated image {}: {}", i + 1, e);
-                    continue;
-                }
+    // Save generated images as file attachments linked to the reply (the
+    // bytes live in this device's file storage).
+    save_generated_images(app, state_clone, &reply_id, &recorded.images).await;
+
+    let assistant_message = match state_clone.db.get_message(&reply_id).await {
+        Ok(Some(message)) => message,
+        other => {
+            let error = match other {
+                Err(e) => e.to_string(),
+                _ => "the reply is gone".to_string(),
             };
-
-            let content_hash = crate::storage::hash_bytes(&bytes);
-            let ext = crate::storage::get_extension_for_content_type(&mime_type);
-            let file_name = format!("generated-image-{}.{}", i + 1, ext);
-
-            // Check for deduplication
-            let storage_path =
-                if let Ok(Some(existing)) = state_clone.db.find_file_by_hash(&content_hash).await {
-                    existing.storage_path.clone()
-                } else {
-                    let path = crate::storage::generate_file_storage_path(&content_hash, ext);
-                    if let Err(e) = crate::storage::write_binary(app, &path, &bytes) {
-                        tracing::error!("Failed to save generated image {}: {}", i + 1, e);
-                        continue;
-                    }
-                    path
-                };
-
-            match state_clone
-                .db
-                .create_file_attachment(CreateFileAttachmentRequest {
-                    file_name: file_name.clone(),
-                    file_size: bytes.len() as i64,
-                    mime_type: mime_type.clone(),
-                    storage_path: storage_path.clone(),
-                    content_hash,
-                })
-                .await
-            {
-                Ok(file_attachment) => {
-                    if let Err(e) = state_clone
-                        .db
-                        .link_message_attachment(
-                            &assistant_message.id,
-                            &file_attachment.id,
-                            Some(i as i32),
-                        )
-                        .await
-                    {
-                        tracing::error!("Failed to link generated image to message: {}", e);
-                    } else {
-                        tracing::info!(
-                            "🖼️ [streaming] Saved generated image attachment: {} -> {}",
-                            file_name,
-                            file_attachment.id
-                        );
-                    }
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Failed to create file record for generated image {}: {}",
-                        i + 1,
-                        e
-                    );
-                }
-            }
+            tracing::error!("Failed to read the saved reply: {}", error);
+            let error_payload = serde_json::json!({
+                "conversation_id": conversation_id_clone,
+                "error": format!("Failed to save message: {}", error),
+            });
+            let _ = app.emit("chat-error", error_payload);
+            let mut tasks = state_clone.generation_tasks.write().await;
+            tasks.remove(&conversation_id_clone);
+            return;
         }
-    }
-
-    // Flush any remaining reasoning block
-    {
-        let current_reasoning = current_reasoning_block.read().await;
-        if !current_reasoning.trim().is_empty() {
-            let order = current_reasoning_order.load(std::sync::atomic::Ordering::SeqCst);
-            if order >= 0 {
-                let mut blocks = reasoning_blocks.write().await;
-                blocks.push((order, current_reasoning.clone()));
-            }
-        }
-    }
-
-    // Flush any remaining content block
-    {
-        let current_block = current_content_block.read().await;
-        if !current_block.trim().is_empty() {
-            let order = display_order_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let mut blocks = content_blocks.write().await;
-            blocks.push((order, current_block.clone()));
-        }
-    }
-
-    // Save reasoning/thinking blocks with proper display order
-    let reasoning_data = reasoning_blocks.read().await;
-    if !reasoning_data.is_empty() {
-        tracing::info!(
-            "💾 [agent_streaming] Saving {} reasoning block(s) to database",
-            reasoning_data.len()
-        );
-
-        for (order, content) in reasoning_data.iter() {
-            if content.trim().is_empty() {
-                continue;
-            }
-            match state_clone
-                .db
-                .create_thinking_step(CreateThinkingStepRequest {
-                    message_id: assistant_message.id.clone(),
-                    content: content.clone(),
-                    source: Some("llm".to_string()),
-                    display_order: Some(*order),
-                })
-                .await
-            {
-                Ok(_thinking_step) => {
-                    tracing::info!(
-                        "✅ [agent_streaming] Thinking step saved with display_order: {}",
-                        order
-                    );
-                }
-                Err(e) => {
-                    tracing::error!("Failed to save thinking step: {}", e);
-                }
-            }
-        }
-    }
-    drop(reasoning_data);
-
-    // Save tool calls to database with proper display order
-    let tool_calls_data = tool_calls_map.read().await;
-    if !tool_calls_data.is_empty() {
-        tracing::info!(
-            "💾 [agent_streaming] Saving {} tool call(s) to database",
-            tool_calls_data.len()
-        );
-
-        for (tool_call_id, (display_order, tool_name, tool_input, tool_output, call_id)) in
-            tool_calls_data.iter()
-        {
-            let status = tool_call_status(
-                tool_output.as_ref(),
-                was_cancelled,
-                stream_failure.is_some(),
-            );
-
-            let display_name =
-                mcp_display_name_from_stored(tool_name, &mcp_tool_name_to_server_name);
-
-            match state_clone
-                .db
-                .create_tool_call(CreateToolCallRequest {
-                    id: Some(tool_call_id.clone()),
-                    call_id: call_id.clone(),
-                    message_id: assistant_message.id.clone(),
-                    tool_name: display_name,
-                    tool_input: Some(tool_input.clone()),
-                    tool_output: tool_output.clone(),
-                    status: Some(status.to_string()),
-                    error: None,
-                    duration_ms: tool_timings
-                        .lock()
-                        .ok()
-                        .and_then(|timings| timings.duration_ms(tool_call_id)),
-                    display_order: Some(*display_order),
-                    completed_at: if tool_output.is_some() {
-                        Some(chrono::Utc::now().to_rfc3339())
-                    } else {
-                        None
-                    },
-                })
-                .await
-            {
-                Ok(tc) => {
-                    tracing::info!(
-                        "✅ [agent_streaming] Tool call saved: {} ({}) with display_order: {}",
-                        tc.tool_name,
-                        tc.id,
-                        display_order
-                    );
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "❌ [agent_streaming] Failed to save tool call {}: {}",
-                        tool_call_id,
-                        e
-                    );
-                }
-            }
-        }
-    }
-    drop(tool_calls_data);
-
-    // Save content blocks to database with proper display order
-    // Also extract <think> tag thinking from content blocks and save as separate thinking_steps
-    // Only save if we have tool calls (otherwise content is just the message content)
-    let content_data = content_blocks.read().await;
-    let has_tool_calls = !tool_calls_map.read().await.is_empty();
-    let mut xml_thinking_saved = false;
-    if has_tool_calls && !content_data.is_empty() {
-        tracing::info!(
-            "💾 [agent_streaming] Saving {} content block(s) to database",
-            content_data.len()
-        );
-
-        for (order, content) in content_data.iter() {
-            if content.trim().is_empty() {
-                continue;
-            }
-
-            // Parse content block for <think> tags
-            let parsed = crate::thinking_parser::parse_thinking_content(content);
-
-            // Save extracted thinking as a separate thinking_step
-            if let Some(ref thinking) = parsed.thinking_content
-                && !thinking.trim().is_empty()
-            {
-                match state_clone
-                    .db
-                    .create_thinking_step(CreateThinkingStepRequest {
-                        message_id: assistant_message.id.clone(),
-                        content: thinking.clone(),
-                        source: Some("llm".to_string()),
-                        display_order: Some(*order),
-                    })
-                    .await
-                {
-                    Ok(_) => {
-                        tracing::info!(
-                            "✅ [agent_streaming] XML thinking extracted from content block, saved with display_order: {}",
-                            order
-                        );
-                        xml_thinking_saved = true;
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            "❌ [agent_streaming] Failed to save XML thinking step: {}",
-                            e
-                        );
-                    }
-                }
-            }
-
-            // Save cleaned content (with <think> tags stripped)
-            if !parsed.content.trim().is_empty() {
-                match state_clone
-                    .db
-                    .create_content_block(CreateContentBlockRequest {
-                        message_id: assistant_message.id.clone(),
-                        content: parsed.content,
-                        display_order: *order,
-                    })
-                    .await
-                {
-                    Ok(block) => {
-                        tracing::info!(
-                            "✅ [agent_streaming] Content block saved ({}) with display_order: {}",
-                            block.id,
-                            order
-                        );
-                    }
-                    Err(e) => {
-                        tracing::error!("❌ [agent_streaming] Failed to save content block: {}", e);
-                    }
-                }
-            }
-        }
-    }
-    drop(content_data);
-
-    // Fallback: if no API reasoning blocks and no XML thinking was extracted
-    // from content blocks, save the combined thinking content (no-tool-call case)
-    if reasoning_blocks.read().await.is_empty()
-        && !xml_thinking_saved
-        && let Some(thinking_content) = response.thinking_content
-        && !thinking_content.is_empty()
-    {
-        match state_clone
-            .db
-            .create_thinking_step(CreateThinkingStepRequest {
-                message_id: assistant_message.id.clone(),
-                content: thinking_content,
-                source: Some("llm".to_string()),
-                display_order: Some(0),
-            })
-            .await
-        {
-            Ok(_thinking_step) => {
-                // ThinkingStep is now directly linked via message_id FK
-            }
-            Err(e) => {
-                tracing::error!("Failed to save thinking step: {}", e);
-            }
-        }
-    }
+    };
 
     tracing::info!(
         "✅ [agent_streaming] Assistant message saved with id: {}",
@@ -1989,6 +1674,86 @@ async fn run_agent_stream<R: tauri::Runtime>(
     {
         let mut tasks = state_clone.generation_tasks.write().await;
         tasks.remove(&conversation_id_clone);
+    }
+}
+
+/// Store generated images (data URLs) as file attachments of `message_id`,
+/// deduplicated by content hash.
+async fn save_generated_images<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &AppState,
+    message_id: &str,
+    images: &[String],
+) {
+    for (i, data_url) in images.iter().enumerate() {
+        // Parse data URL: "data:image/png;base64,<base64data>"
+        let (mime_type, bytes) = match parse_image_data_url(data_url) {
+            Ok(parsed) => parsed,
+            Err(ImageDataUrlError::MissingPrefix) => {
+                tracing::error!("Generated image {} is not a data URL, skipping", i + 1);
+                continue;
+            }
+            Err(ImageDataUrlError::MissingComma) => {
+                tracing::error!("Invalid data URL format for generated image {}", i + 1);
+                continue;
+            }
+            Err(ImageDataUrlError::Decode(e)) => {
+                tracing::error!("Failed to decode generated image {}: {}", i + 1, e);
+                continue;
+            }
+        };
+
+        let content_hash = crate::storage::hash_bytes(&bytes);
+        let ext = crate::storage::get_extension_for_content_type(&mime_type);
+        let file_name = format!("generated-image-{}.{}", i + 1, ext);
+
+        // Check for deduplication
+        let storage_path =
+            if let Ok(Some(existing)) = state.db.find_file_by_hash(&content_hash).await {
+                existing.storage_path.clone()
+            } else {
+                let path = crate::storage::generate_file_storage_path(&content_hash, ext);
+                if let Err(e) = crate::storage::write_binary(app, &path, &bytes) {
+                    tracing::error!("Failed to save generated image {}: {}", i + 1, e);
+                    continue;
+                }
+                path
+            };
+
+        match state
+            .db
+            .create_file_attachment(CreateFileAttachmentRequest {
+                file_name: file_name.clone(),
+                file_size: bytes.len() as i64,
+                mime_type: mime_type.clone(),
+                storage_path: storage_path.clone(),
+                content_hash,
+            })
+            .await
+        {
+            Ok(file_attachment) => {
+                if let Err(e) = state
+                    .db
+                    .link_message_attachment(message_id, &file_attachment.id, Some(i as i32))
+                    .await
+                {
+                    tracing::error!("Failed to link generated image to message: {}", e);
+                } else {
+                    tracing::info!(
+                        "🖼️ [streaming] Saved generated image attachment: {} -> {}",
+                        file_name,
+                        file_attachment.id
+                    );
+                }
+            }
+            Err(e) => {
+                tracing::error!(
+                    "Failed to create file record for generated image {}: {}",
+                    i + 1,
+                    e
+                );
+            }
+        }
     }
 }
 
@@ -2402,23 +2167,6 @@ fn resolve_tool_display(
     }
 }
 
-/// Heuristic duplicate detection for streamed images. The API may re-send
-/// the same image with slightly different encoding (e.g. OpenRouter Gemini
-/// streams the image once, then echoes a re-encoded copy with the finish
-/// chunk). Exact string match catches identical re-sends; size-based
-/// comparison catches re-encoded duplicates (typically <1% size diff).
-fn is_duplicate_image(images: &[String], data_url: &str) -> bool {
-    let new_len = data_url.len();
-    images.iter().any(|existing| {
-        if existing == data_url {
-            return true;
-        }
-        let existing_len = existing.len();
-        let diff = new_len.abs_diff(existing_len);
-        diff * 100 < existing_len.max(1) * 2
-    })
-}
-
 /// Why parsing a generated-image data URL failed.
 #[derive(Debug)]
 enum ImageDataUrlError {
@@ -2440,42 +2188,6 @@ fn parse_image_data_url(data_url: &str) -> Result<(String, Vec<u8>), ImageDataUr
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, base64_data)
         .map_err(ImageDataUrlError::Decode)?;
     Ok((mime_type, bytes))
-}
-
-/// Whether the streamed turn produced any data worth persisting.
-fn has_any_data(
-    final_content: &str,
-    has_tool_calls: bool,
-    has_reasoning_blocks: bool,
-    has_content_blocks: bool,
-    has_thinking: bool,
-    has_images: bool,
-) -> bool {
-    !final_content.trim().is_empty()
-        || has_tool_calls
-        || has_reasoning_blocks
-        || has_content_blocks
-        || has_thinking
-        || has_images
-}
-
-/// Derive the persisted status for a tool call from its output and how the
-/// stream ended: a call left without output is `cancelled` after a stop and
-/// `error` after a stream failure.
-fn tool_call_status(
-    tool_output: Option<&String>,
-    was_cancelled: bool,
-    stream_failed: bool,
-) -> &'static str {
-    if tool_output.is_some() {
-        "success"
-    } else if was_cancelled {
-        "cancelled"
-    } else if stream_failed {
-        "error"
-    } else {
-        "pending"
-    }
 }
 
 /// Format the `<image_attachments>` block appended to the final user
@@ -2521,6 +2233,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::models::CreateMessageRequest;
 
     // ---- Tier 0: already-pure helpers ----
 
@@ -2753,36 +2466,6 @@ mod tests {
     }
 
     #[test]
-    fn is_duplicate_image_matches_exact_and_near_size_copies() {
-        let existing = vec!["data:image/png;base64,AAAA".to_string()];
-        // Exact re-send
-        assert!(is_duplicate_image(&existing, "data:image/png;base64,AAAA"));
-
-        // No history at all
-        assert!(!is_duplicate_image(&[], "data:image/png;base64,AAAA"));
-
-        // Re-encoded copy within 2% of the existing length (995 vs 1000 bytes)
-        let a: String = "x".repeat(1000);
-        let b: String = "x".repeat(995);
-        assert!(is_duplicate_image(&[a.clone()], &b));
-
-        // Strictly past the 2% threshold (979 vs 1000 bytes) is NOT a duplicate
-        let c: String = "x".repeat(979);
-        assert!(!is_duplicate_image(&[a.clone()], &c));
-
-        // Exactly 2% (diff*100 == len*2) fails the strict < and is not a duplicate
-        let d: String = "x".repeat(980);
-        assert!(!is_duplicate_image(&[a], &d));
-
-        // Distinct images of clearly different sizes pass
-        let big: String = "y".repeat(5000);
-        assert!(!is_duplicate_image(&[big], &"z".repeat(100)));
-
-        // An empty stored entry never swallows non-empty images
-        assert!(!is_duplicate_image(&[String::new()], "img"));
-    }
-
-    #[test]
     fn parse_image_data_url_decodes_valid_urls() {
         let (mime, bytes) = parse_image_data_url("data:image/png;base64,aGVsbG8=").unwrap();
         assert_eq!(mime, "image/png");
@@ -2815,36 +2498,6 @@ mod tests {
             parse_image_data_url("data:image/png;base64,!!!not-base64!!!"),
             Err(ImageDataUrlError::Decode(_))
         ));
-    }
-
-    #[test]
-    fn has_any_data_requires_non_whitespace_content_or_any_stream_artifact() {
-        let nothing = |content: &str| has_any_data(content, false, false, false, false, false);
-        // Empty and whitespace-only content with no artifacts
-        assert!(!nothing(""));
-        assert!(!nothing("   \n\t  "));
-
-        // Non-whitespace content alone is enough
-        assert!(nothing("hello"));
-        assert!(nothing(" x "));
-
-        // Whitespace content plus any single artifact
-        assert!(has_any_data("  ", true, false, false, false, false));
-        assert!(has_any_data("  ", false, true, false, false, false));
-        assert!(has_any_data("  ", false, false, true, false, false));
-        assert!(has_any_data("  ", false, false, false, true, false));
-        assert!(has_any_data("  ", false, false, false, false, true));
-    }
-
-    #[test]
-    fn tool_call_status_prefers_output_then_cancellation() {
-        let output = Some("done".to_string());
-        assert_eq!(tool_call_status(output.as_ref(), true, false), "success");
-        assert_eq!(tool_call_status(output.as_ref(), false, true), "success");
-        assert_eq!(tool_call_status(None, true, false), "cancelled");
-        assert_eq!(tool_call_status(None, true, true), "cancelled");
-        assert_eq!(tool_call_status(None, false, true), "error");
-        assert_eq!(tool_call_status(None, false, false), "pending");
     }
 
     #[test]
@@ -3105,6 +2758,7 @@ mod tests {
         let state = AppState {
             db,
             generation_tasks: Arc::new(RwLock::new(HashMap::new())),
+            streaming_replies: Default::default(),
             mcp_manager: Arc::new(McpConnectionManager::new()),
             pending_oauth: Arc::new(RwLock::new(HashMap::new())),
             bash_session_manager: Arc::new(BashSessionManager::new()),
@@ -3184,6 +2838,7 @@ mod tests {
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             tool_timings: Default::default(),
+            row_ids: Default::default(),
         }
     }
 
@@ -3205,6 +2860,46 @@ mod tests {
 
     fn names(log: &[RecordedEvent]) -> Vec<String> {
         log.iter().map(|e| e.name.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_streaming_reply_stays_out_of_message_lists_until_saved() {
+        let (state, conv_id, _dir) = pipeline_state().await;
+        let ctx = base_ctx(&state, &conv_id).await;
+        let reply = state
+            .db
+            .create_message(CreateMessageRequest {
+                conversation_id: Some(conv_id.clone()),
+                parent_id: Some(ctx.user_message_id.clone()),
+                sender_type: "model".to_string(),
+                sender_id: None,
+                content: "partial".to_string(),
+                tokens: None,
+            })
+            .await
+            .unwrap();
+        let listed = || async {
+            let rows = state
+                .db
+                .list_messages_by_conversation(&conv_id, None, None)
+                .await
+                .unwrap();
+            crate::commands::messages::without_streaming_replies(&state, rows)
+                .await
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+
+        state
+            .streaming_replies
+            .write()
+            .await
+            .insert(reply.id.clone());
+        assert_eq!(listed().await, vec![ctx.user_message_id.clone()]);
+
+        state.streaming_replies.write().await.remove(&reply.id);
+        assert_eq!(listed().await, vec![ctx.user_message_id.clone(), reply.id]);
     }
 
     #[tokio::test]
@@ -3673,7 +3368,7 @@ mod tests {
             vec![
                 vec![
                     text_event("before "),
-                    tool_call_event("c1", "cancel_echo", json!({ "text": "x" })),
+                    tool_call_event("call_8f2a9c1d7b", "cancel_echo", json!({ "text": "x" })),
                     final_event(),
                 ],
                 // Scripted but never consumed: cancellation breaks the loop
@@ -3731,11 +3426,15 @@ mod tests {
             .iter()
             .flat_map(|m| m.tool_calls.iter().map(|tc| tc.id.as_str()))
             .collect();
-        assert_eq!(call_ids, vec!["c1"], "cancelled call is replayed once");
+        assert_eq!(
+            call_ids,
+            vec!["call_8f2a9c1d7b"],
+            "cancelled call is replayed once"
+        );
         assert!(
             chat_messages
                 .iter()
-                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some("c1")),
+                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some("call_8f2a9c1d7b")),
             "cancelled call must be answered by a tool message, got: {chat_messages:?}"
         );
 
@@ -3754,6 +3453,7 @@ mod tests {
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             tool_timings: Default::default(),
+            row_ids: Default::default(),
         };
         run_pipeline(
             &app,

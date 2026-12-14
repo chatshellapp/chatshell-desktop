@@ -27,11 +27,25 @@ pub async fn list_messages_by_conversation(
         _ => return Err("before_created_at and before_id must be passed together".into()),
     };
     let before = before.as_ref().map(|(ca, id)| (ca.as_str(), id.as_str()));
-    state
+    let messages = state
         .db
         .list_messages_by_conversation(&conversation_id, limit, before)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(without_streaming_replies(&state, messages).await)
+}
+
+/// `messages` without the replies still streaming: the frontend shows
+/// those from the stream until `chat-complete` delivers them saved.
+pub(crate) async fn without_streaming_replies(
+    state: &AppState,
+    mut messages: Vec<Message>,
+) -> Vec<Message> {
+    let streaming = state.streaming_replies.read().await;
+    if !streaming.is_empty() {
+        messages.retain(|message| !streaming.contains(&message.id));
+    }
+    messages
 }
 
 #[tauri::command]
@@ -85,9 +99,18 @@ pub async fn get_sibling_groups(
     state: State<'_, AppState>,
     conversation_id: String,
 ) -> Result<Vec<SiblingGroup>, String> {
-    state
+    let mut groups = state
         .db
         .get_sibling_groups(&conversation_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // A streaming reply joins its siblings once it is saved.
+    let streaming = state.streaming_replies.read().await;
+    if !streaming.is_empty() {
+        for group in &mut groups {
+            group.message_ids.retain(|id| !streaming.contains(id));
+        }
+        groups.retain(|group| group.message_ids.len() > 1);
+    }
+    Ok(groups)
 }

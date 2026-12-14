@@ -45,6 +45,9 @@ pub use crate::llm::models::ModelInfo;
 // Global state to track active generation tasks with cancellation tokens
 pub(crate) type GenerationTasks = Arc<RwLock<HashMap<String, CancellationToken>>>;
 
+/// Message ids of replies still streaming.
+pub type StreamingReplies = Arc<RwLock<std::collections::HashSet<String>>>;
+
 /// Pending OAuth flow state (keyed by server_id in mcp commands)
 pub type PendingOAuthMap = Arc<RwLock<HashMap<String, mcp::PendingOAuthState>>>;
 
@@ -52,6 +55,11 @@ pub type PendingOAuthMap = Arc<RwLock<HashMap<String, mcp::PendingOAuthState>>>;
 pub struct AppState {
     pub db: Database,
     pub generation_tasks: GenerationTasks,
+    /// Replies the core is still writing (ADR 12 decision 4): their rows
+    /// exist from the turn's start, but the frontend shows them from the
+    /// stream until `chat-complete` delivers the saved reply, so message
+    /// lists leave them out until then.
+    pub streaming_replies: StreamingReplies,
     pub mcp_manager: Arc<McpConnectionManager>,
     pub pending_oauth: PendingOAuthMap,
     pub bash_session_manager: Arc<BashSessionManager>,

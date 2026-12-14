@@ -520,6 +520,7 @@ mod tests {
         let state = AppState {
             db,
             generation_tasks: Arc::new(RwLock::new(HashMap::new())),
+            streaming_replies: Default::default(),
             mcp_manager: Arc::new(crate::mcp::McpConnectionManager::new()),
             pending_oauth: Arc::new(RwLock::new(HashMap::new())),
             bash_session_manager: Arc::new(crate::llm::tools::BashSessionManager::new()),
