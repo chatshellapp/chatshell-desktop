@@ -144,8 +144,10 @@ pub async fn get_sandbox_status() -> Result<SandboxStatus, String> {
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoReviewStatus {
-    /// `judged` (classifier, zero prompts) or `ask` (no eligible judge:
-    /// the conversation runs in `ask`, jailed wherever a backend exists).
+    /// `judged` (classifier, zero prompts), `ask` (no eligible judge: the
+    /// conversation runs in `ask`, jailed wherever a backend exists), or
+    /// `unchecked` (the judge has not been probed this run; the first
+    /// `auto` tool call that needs it does).
     pub resolution: &'static str,
     /// Why the classifier is not used, when it is not: the technical
     /// detail, for hover text and logs.
@@ -202,9 +204,11 @@ async fn status_conversation_model(
     })
 }
 
-/// How `auto` resolves for a model (AR-9, AR-19). Probes the judge on
-/// first use; `recheck` (a model or classifier-model change) drops the
-/// cached result first. Never probed per tool call.
+/// How `auto` resolves for a model (AR-9, AR-19), from this run's cache.
+/// Never probes: the judge is probed by an `auto` turn's first tool call
+/// that needs it, so opening the app or switching models sends nothing to
+/// the model. `recheck` (a model or classifier-model change) drops the
+/// cached result, so the next `auto` turn probes again.
 #[tauri::command]
 pub async fn get_auto_review_status(
     state: State<'_, AppState>,
@@ -215,19 +219,23 @@ pub async fn get_auto_review_status(
     use chatshell_agent_core::judgment::engine::{
         AutoResolution, Eligibility, JudgeModel, resolve_auto,
     };
+    let cache = crate::llm::auto_review::eligibility_cache();
     let conversation =
         status_conversation_model(&state, model_db_id.as_deref(), conversation_id.as_deref())
             .await?;
     let judge = crate::llm::auto_review::resolve_classifier_model(&state, &conversation).await;
+    let key = judge.cache_key();
     if recheck == Some(true) {
-        crate::llm::auto_review::eligibility_cache().invalidate(&judge.cache_key());
+        cache.invalidate(&key);
     }
-    let eligibility = crate::llm::auto_review::eligibility_for(
-        &state.db,
-        &judge,
-        &tokio_util::sync::CancellationToken::new(),
-    )
-    .await;
+    let Some(eligibility) = cache.get(&key) else {
+        return Ok(AutoReviewStatus {
+            resolution: "unchecked",
+            reason: None,
+            cause: None,
+            judge: Some(judge.label()),
+        });
+    };
     let resolution = resolve_auto(Some(&eligibility));
     Ok(AutoReviewStatus {
         resolution: match resolution {

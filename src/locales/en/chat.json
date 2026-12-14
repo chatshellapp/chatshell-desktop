@@ -192,6 +192,26 @@
       "yoloHint": "Run everything without asking or a sandbox",
       "autoDefaultHint": "An AI reviewer approves safe actions; falls back to asking when the model cannot review. The reviewer is the conversation model unless a review model is set in Auxiliary Models.",
       "autoUnavailable": "Unavailable: this model cannot review actions. Conversations use Ask.",
+      "autoFellBack": "Switched to Ask: the review model can’t be used",
+      "autoFellBackDescription": "{{reviewer}} {{reason}} Actions it would have approved now ask for your confirmation. {{next}}",
+      "autoFellBackReviewer": {
+        "dedicated": "Auto mode reviews actions with the review model {{model}}.",
+        "conversation": "No review model is set, so Auto mode reviews actions with the conversation model {{model}}."
+      },
+      "autoFellBackReason": "It cannot review actions.",
+      "autoFellBackCause": {
+        "unauthorized": "Its provider rejected the API key or denied access to the model.",
+        "notFound": "Its provider could not find the model. Check the model ID.",
+        "rateLimited": "Its provider is rate limiting requests, or the quota is used up.",
+        "unreachable": "Its provider could not be reached.",
+        "rejected": "Its provider rejected the review request.",
+        "outputBudget": "It ran out of output tokens before giving a verdict.",
+        "noVerdict": "It did not answer the review check in the required format."
+      },
+      "autoFellBackNext": {
+        "dedicated": "To use a different one, open Settings → Auxiliary Models → Review Model.",
+        "conversation": "To review with another model, set one in Settings → Auxiliary Models → Review Model."
+      },
       "autoUnavailableCause": {
         "unauthorized": "Unavailable: the provider rejected the API key or denied access to this model. Check the provider settings. Conversations use Ask.",
         "notFound": "Unavailable: the provider could not find this model. Check the model ID. Conversations use Ask.",
