@@ -13,6 +13,9 @@
 
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { toast } from 'sonner'
+import i18n from '@/lib/i18n'
 import type { PermissionMode } from '@/types'
 import { logger } from '@/lib/logger'
 
@@ -60,9 +63,11 @@ export function autoUnavailableMessageKey(cause: string | null | undefined): str
     : 'permission.mode.autoUnavailable'
 }
 
-/** How `auto` resolves for a model (backend `get_auto_review_status`). */
+/** How `auto` resolves for a model (backend `get_auto_review_status`).
+ * `unchecked`: the reviewer has not been probed this run; the first `auto`
+ * tool call that needs it does, and `auto` stays offered until then. */
 export interface AutoReviewStatus {
-  resolution: 'judged' | 'ask'
+  resolution: 'judged' | 'ask' | 'unchecked'
   /** Why the auto reviewer is not used, when it is not: the technical
    * detail (provider error text), for hover text only. */
   reason: string | null
@@ -91,8 +96,9 @@ export function permissionModeHintKey(mode: PermissionMode, sandboxAvailable: bo
   return `permission.mode.${mode}Hint`
 }
 
-/** Ask the backend how `auto` resolves for a model. `recheck` drops the
- * cached capability result first (a model change). */
+/** Ask the backend how `auto` resolves for a model, from its cache (never
+ * a request to the model). `recheck` drops the cached capability result
+ * first (a model change), so the next `auto` turn probes again. */
 export function loadAutoReviewStatus(
   modelDbId: string,
   recheck: boolean
@@ -120,10 +126,75 @@ export function invalidateAutoReviewStatus(): void {
   reviewerListeners.forEach((notify) => notify())
 }
 
+/** Backend event: an `auto` turn resolved its reviewer. */
+export const AUTO_REVIEW_STATUS_EVENT = 'auto-review-status-changed'
+
+/** Payload of `AUTO_REVIEW_STATUS_EVENT` (backend `AutoReviewResolved`). */
+export interface AutoReviewResolved {
+  /** This turn ran the reviewer check; a cached result changes nothing. */
+  probed: boolean
+  resolution: 'judged' | 'ask'
+  cause: AutoUnavailableCause | null
+  /** The judging model (`provider/model`). */
+  judge: string
+  /** The judging model's id alone, as the user knows it. */
+  model: string
+  /** The reviewer is the review model setting; `false` when it is the
+   * conversation model (no review model set). */
+  dedicated: boolean
+}
+
+/** The i18n key (namespace `chat`) of the toast's reason sentence about
+ * the reviewer. Causes without their own sentence (and a cancelled check,
+ * which never warns) use the generic one. */
+export function autoFellBackReasonKey(cause: string | null | undefined): string {
+  return cause &&
+    cause !== 'cancelled' &&
+    (AUTO_UNAVAILABLE_CAUSES as readonly string[]).includes(cause)
+    ? `permission.mode.autoFellBackCause.${cause}`
+    : 'permission.mode.autoFellBackReason'
+}
+
+/** Warn when a turn's reviewer check just turned `auto` into `ask`, the
+ * way the composer warns about images a model cannot read. Only a fresh
+ * check warns (later turns read the cached result, and the mode selector
+ * already shows Ask); a cancelled check is the user stopping the turn. */
+export function notifyAutoReviewResolved(payload: AutoReviewResolved | null | undefined): void {
+  if (!payload?.probed || payload.resolution !== 'ask' || payload.cause === 'cancelled') return
+  // Name the reviewer and which model that is: without a review model
+  // set, it is the conversation model, which users may not know reviews.
+  const role = payload.dedicated ? 'dedicated' : 'conversation'
+  const description = i18n.t('chat:permission.mode.autoFellBackDescription', {
+    reviewer: i18n.t(`chat:permission.mode.autoFellBackReviewer.${role}`, { model: payload.model }),
+    reason: i18n.t(`chat:${autoFellBackReasonKey(payload.cause)}`),
+    next: i18n.t(`chat:permission.mode.autoFellBackNext.${role}`),
+  })
+  toast.warning(i18n.t('chat:permission.mode.autoFellBack'), { description })
+}
+
+let statusEventListening = false
+
+/** Re-read the status whenever a turn resolves its reviewer, and warn
+ * when that turned `auto` into `ask`. */
+function listenForProbes(): void {
+  if (statusEventListening) return
+  statusEventListening = true
+  listen<AutoReviewResolved>(AUTO_REVIEW_STATUS_EVENT, (event) => {
+    invalidateAutoReviewStatus()
+    notifyAutoReviewResolved(event.payload)
+  }).catch((error) => {
+    statusEventListening = false
+    logger.error('[permission-mode] auto-review status listener failed:', error)
+  })
+}
+
 /** React hook: auto-review status of the selected model (`null` until
- * known). A change of model re-checks its capability; the first look at
- * a model uses the backend's cache. A change of the review model setting
- * asks again (`invalidateAutoReviewStatus`). */
+ * known). Only reads the backend's cache, so it never sends anything to
+ * the model; the reviewer is probed by the first `auto` tool call that
+ * needs it, which re-reads the status here. Selecting a model looked at
+ * before drops its cached result (re-probed on its next `auto` turn). A
+ * change of the review model setting asks again
+ * (`invalidateAutoReviewStatus`). */
 export function useAutoReviewStatus(modelDbId: string | null | undefined): AutoReviewStatus | null {
   const [status, setStatus] = useState<AutoReviewStatus | null>(null)
   const [previous, setPrevious] = useState<string | null | undefined>(modelDbId)
@@ -133,6 +204,7 @@ export function useAutoReviewStatus(modelDbId: string | null | undefined): AutoR
     setStatus(null)
   }
   useEffect(() => {
+    listenForProbes()
     const notify = () => setVersion(reviewerVersion)
     reviewerListeners.add(notify)
     return () => {
@@ -142,7 +214,10 @@ export function useAutoReviewStatus(modelDbId: string | null | undefined): AutoR
   useEffect(() => {
     if (!modelDbId) return
     let active = true
-    const recheck = changedModels.has(modelDbId)
+    // Only a switch to another model rechecks; a status refresh or a
+    // remount with the same model reads the cache as it is.
+    const recheck = modelDbId !== lastSelectedModel && changedModels.has(modelDbId)
+    lastSelectedModel = modelDbId
     changedModels.add(modelDbId)
     void loadAutoReviewStatus(modelDbId, recheck).then((value) => {
       if (active) setStatus(value)
@@ -155,8 +230,11 @@ export function useAutoReviewStatus(modelDbId: string | null | undefined): AutoR
 }
 
 /** Models already looked at this run: a later selection is a model change
- * and re-probes. */
+ * and drops the cached result. */
 const changedModels = new Set<string>()
+
+/** The model the status was last read for. */
+let lastSelectedModel: string | null = null
 
 /** OS sandbox backend of this machine, as reported by the backend. */
 export interface SandboxStatus {

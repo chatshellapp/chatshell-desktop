@@ -397,6 +397,87 @@ pub async fn eligibility_for(
     .await
 }
 
+/// Frontend event: an `auto` turn resolved its judge, so a cached
+/// auto-review status may have changed (the composer reads it again).
+/// Payload: [`AutoReviewResolved`].
+pub const AUTO_REVIEW_STATUS_EVENT: &str = "auto-review-status-changed";
+
+/// Payload of [`AUTO_REVIEW_STATUS_EVENT`].
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoReviewResolved {
+    /// This turn ran the capability probe (no cached result). Only then
+    /// has `auto` just changed; a cached result changes nothing.
+    pub probed: bool,
+    /// `judged` or `ask`.
+    pub resolution: &'static str,
+    /// Why the judge is not eligible (`IneligibleCause`), when it is not.
+    pub cause: Option<&'static str>,
+    /// The judging model (`provider/model`).
+    pub judge: String,
+    /// The judging model's id alone, as the user knows it.
+    pub model: String,
+    /// The judge is the review model setting; `false` when it is the
+    /// conversation model (no review model set), which the user may not
+    /// know reviews actions.
+    pub dedicated: bool,
+}
+
+impl AutoReviewResolved {
+    fn new(
+        probed: bool,
+        dedicated: bool,
+        judge: &ProviderJudge,
+        eligibility: &Eligibility,
+    ) -> Self {
+        Self {
+            probed,
+            resolution: match engine::resolve_auto(Some(eligibility)) {
+                engine::AutoResolution::Judged => "judged",
+                engine::AutoResolution::Ask => "ask",
+            },
+            cause: match eligibility {
+                Eligibility::Eligible(_) => None,
+                Eligibility::Ineligible { cause, .. } => Some(cause.as_str()),
+            },
+            judge: judge.label(),
+            model: judge.model_id.clone(),
+            dedicated,
+        }
+    }
+}
+
+/// A turn's deferred capability probe (see
+/// [`crate::llm::permission::JudgeSession::deferred`]): the judge's
+/// eligibility through the run's cache, probing on a miss, then a status
+/// event for the composer (which warns when a probe turned `auto` into
+/// `ask`). `dedicated`: the judge is the review model setting, not the
+/// conversation model.
+pub fn deferred_probe(
+    db: crate::db::Database,
+    judge: ProviderJudge,
+    dedicated: bool,
+    app: tauri::AppHandle,
+) -> crate::llm::permission::JudgeProbe {
+    Box::new(move |cancel| {
+        Box::pin(async move {
+            let probed = eligibility_cache().get(&judge.cache_key()).is_none();
+            let eligibility = eligibility_for(&db, &judge, &cancel).await;
+            tracing::info!(
+                "🛡️ [auto_review] auto resolved to {:?} (judge {})",
+                engine::resolve_auto(Some(&eligibility)),
+                judge.label()
+            );
+            use tauri::Emitter;
+            let _ = app.emit(
+                AUTO_REVIEW_STATUS_EVENT,
+                AutoReviewResolved::new(probed, dedicated, &judge, &eligibility),
+            );
+            eligibility
+        })
+    })
+}
+
 /// The cached eligibility for `key`, else the result of `probe`, run by at
 /// most one caller at a time per key: a caller that finds a probe in
 /// flight waits for it and reads its cached result instead of probing
@@ -977,5 +1058,44 @@ mod tests {
         let (owned, waited) = tokio::join!(owning, waiting);
         assert!(matches!(owned, Eligibility::Eligible(_)));
         assert!(matches!(waited, Eligibility::Ineligible { .. }));
+    }
+
+    #[test]
+    fn resolved_event_carries_the_outcome_and_whether_this_turn_probed() {
+        use chatshell_agent_core::judgment::engine::{IneligibleCause, JudgeParams};
+        let judge = ProviderJudge {
+            provider_type: "ollama".into(),
+            model_id: "gemma4:e4b-mlx".into(),
+            api_key: None,
+            base_url: None,
+            api_style: None,
+        };
+        let failed = Eligibility::Ineligible {
+            reason: "unreachable".into(),
+            cause: IneligibleCause::Unreachable,
+        };
+        assert_eq!(
+            serde_json::to_value(AutoReviewResolved::new(true, false, &judge, &failed)).unwrap(),
+            serde_json::json!({
+                "probed": true,
+                "resolution": "ask",
+                "cause": "unreachable",
+                "judge": "ollama/gemma4:e4b-mlx",
+                "model": "gemma4:e4b-mlx",
+                "dedicated": false,
+            })
+        );
+        let eligible = Eligibility::Eligible(JudgeParams::default());
+        assert_eq!(
+            serde_json::to_value(AutoReviewResolved::new(false, true, &judge, &eligible)).unwrap(),
+            serde_json::json!({
+                "probed": false,
+                "resolution": "judged",
+                "cause": null,
+                "judge": "ollama/gemma4:e4b-mlx",
+                "model": "gemma4:e4b-mlx",
+                "dedicated": true,
+            })
+        );
     }
 }

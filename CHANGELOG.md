@@ -8,6 +8,10 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening the app or switching models no longer sends a request to the model. The check of whether a model can review actions in Auto mode now runs only when an Auto conversation first makes a tool call that needs it, so with a local server such as LM Studio or Ollama it no longer loads the selected model at startup or each model you switch to. Conversations in Ask or Yolo mode, and replies without tool calls, never run the check. If the check fails, a notice says the conversation switched from Auto to Ask and why. ([#4](https://github.com/chatshellapp/chatshell-desktop/issues/4))
+
 ## [0.14.0] - 2026-12-13
 
 ### Changed
