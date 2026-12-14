@@ -85,7 +85,7 @@ pub(super) async fn sign_in() -> (oauth::OAuthDiscoveryResult, String, oauth::OA
         .registration_endpoint
         .clone()
         .expect("registration endpoint");
-    let (client_id, secret) = oauth::register_client(&http, &registration, REDIRECT_URI)
+    let (client_id, secret) = oauth::register_client(&http, &registration, REDIRECT_URI, "ChatShell Desktop")
         .await
         .expect("registration");
     let auth = oauth::start_authorization(&discovery, REDIRECT_URI, &client_id, secret.as_deref())
@@ -145,13 +145,13 @@ pub(super) async fn sign_in() -> (oauth::OAuthDiscoveryResult, String, oauth::OA
     assert_eq!(state, auth.state, "state round-trips");
 
     let tokens = oauth::exchange_code(
+        &http,
         &discovery,
         REDIRECT_URI,
         &client_id,
         secret.as_deref(),
         &code,
-        &state,
-        auth.pkce_verifier,
+        &auth.pkce_verifier,
     )
     .await
     .expect("code exchange");

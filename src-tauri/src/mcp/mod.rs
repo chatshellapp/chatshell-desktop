@@ -10,7 +10,7 @@ mod live_feature_tests;
 #[cfg(test)]
 mod live_tests;
 mod manager;
-pub(crate) mod oauth;
+pub(crate) use chatshell_agent_core::mcp::oauth;
 mod shell_path;
 
 pub use manager::{

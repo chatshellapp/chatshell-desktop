@@ -15,6 +15,8 @@ use ts_rs::TS;
 
 /// Default OAuth client ID for ChatShell (public client, no secret)
 const MCP_OAUTH_CLIENT_ID: &str = oauth::FALLBACK_CLIENT_ID;
+/// The name this app registers under (RFC 7591 `client_name`).
+const MCP_OAUTH_CLIENT_NAME: &str = "ChatShell Desktop";
 
 /// `McpTokenStore` backed by the `tools` table: refreshed grants are written
 /// with the same columns and config JSON shape `complete_mcp_oauth` uses, so
@@ -596,7 +598,7 @@ pub async fn start_mcp_oauth(
     let redirect_uri = format!("http://127.0.0.1:{}/callback", port);
 
     let (client_id, client_secret) = if let Some(ref reg_url) = discovery.registration_endpoint {
-        oauth::register_client(&http_client, reg_url, &redirect_uri)
+        oauth::register_client(&http_client, reg_url, &redirect_uri, MCP_OAUTH_CLIENT_NAME)
             .await
             .map_err(|e| e.to_string())?
     } else {
@@ -647,14 +649,19 @@ pub async fn complete_mcp_oauth(
         .map_err(|_| "OAuth callback timeout")?
         .map_err(|_| "OAuth callback channel closed")?;
 
+    // The redirect must answer this sign-in (CSRF protection).
+    if state_param != pending.auth_state.state {
+        return Err("The sign-in response does not match this sign-in".to_string());
+    }
+    let http_client = reqwest::Client::new();
     let tokens = oauth::exchange_code(
+        &http_client,
         &pending.discovery,
         &pending.auth_state.redirect_uri,
         &pending.client_id,
         pending.client_secret.as_deref(),
         &code,
-        &state_param,
-        pending.auth_state.pkce_verifier,
+        &pending.auth_state.pkce_verifier,
     )
     .await
     .map_err(|e| e.to_string())?;
