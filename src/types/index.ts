@@ -67,7 +67,7 @@ export type {
 } from './conversation'
 
 // Message types
-export type { Message, CreateMessageRequest, SiblingGroup } from './message'
+export type { Message, CreateMessageRequest, ReplySender, SiblingGroup } from './message'
 
 // Attachment types (user attachments - files only)
 export type {

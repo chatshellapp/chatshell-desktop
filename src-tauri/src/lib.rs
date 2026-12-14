@@ -532,6 +532,7 @@ pub fn run() {
             commands::delete_messages_from,
             commands::set_active_message,
             commands::get_sibling_groups,
+            commands::list_recent_reply_senders,
             commands::search_chat_history,
             // User Attachments (files)
             commands::get_message_attachments,

@@ -8,6 +8,18 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-14
+
+### Changed
+
+- Each conversation keeps its own unsent draft: the text, attached files, and the model or assistant picked in it. Text typed in one conversation no longer appears in another, and an unsent new conversation is still there when you return to New chat.
+- A new conversation starts with the model or assistant that wrote the most recent reply in any conversation. Opening an older conversation no longer changes it.
+- Translation history moves into the sidebar, in the same list-and-detail layout as other sections, with a filter, a "Save history" switch, and "Clear history". The history button in the header shows or hides it. Narrow windows keep the popover.
+
+### Fixed
+
+- Opening the app or switching models no longer sends a request to the model. The check of whether a model can review actions in Auto mode now runs only when an Auto conversation first makes a tool call that needs it, so with a local server such as LM Studio or Ollama it no longer loads the selected model at startup or each model you switch to. Conversations in Ask or Yolo mode, and replies without tool calls, never run the check. If the check fails, a notice says the conversation switched from Auto to Ask and why. ([#4](https://github.com/chatshellapp/chatshell-desktop/issues/4))
+
 ## [0.14.0] - 2026-12-13
 
 ### Changed
@@ -22,7 +34,7 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ### Fixed
 
-- On Linux, pasting a copied image such as a screenshot into the message box attaches it. Before, nothing happened.
+- On Linux, pasting a copied image such as a screenshot into the message box attaches it. Before, nothing happened. ([#3](https://github.com/chatshellapp/chatshell-desktop/issues/3))
 - The conversation column no longer shifts a few pixels sideways when a short conversation changes height.
 - A finished reply no longer flashes as plain text before its steps appear, and avatars no longer flash their fallback letter. Opening a conversation no longer shows plain text that then folds into steps.
 - With reduced motion on, spinners show a still mark.
@@ -46,7 +58,7 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ### Added
 
-- Dark mode. Settings > Appearance offers Light, Dark, and System themes. System is the default and follows the OS appearance as it changes.
+- Dark mode. Settings > Appearance offers Light, Dark, and System themes. System is the default and follows the OS appearance as it changes. ([#2](https://github.com/chatshellapp/chatshell-desktop/issues/2))
 - The assistant can ask you questions mid-reply, with single or multiple choice options, a recommended answer, and a free-text box. Skip a question or choose to chat about it instead. Turn it on or off as a built-in tool.
 - MCP servers can ask for input during a tool call. A form opens next to the approval card, and URL requests open the browser only when you click.
 - MCP prompts appear in the prompt picker. Fill in their arguments and the rendered text is inserted into the message box for review.
@@ -303,7 +315,7 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ### Fixed
 
-- Web search uses the provider you configured.
+- Web search uses the provider you configured. ([#1](https://github.com/chatshellapp/chatshell-desktop/issues/1))
 - Attachments repaired after a fetch display correctly.
 - Ollama providers stay visible after auto-import during onboarding.
 
@@ -520,7 +532,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.11.0...v0.12.0

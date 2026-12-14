@@ -170,6 +170,7 @@
     "prompts": "筛选提示词...",
     "skills": "筛选技能...",
     "models": "筛选模型...",
-    "assistants": "筛选助手..."
+    "assistants": "筛选助手...",
+    "translationHistory": "筛选历史记录..."
   }
 }

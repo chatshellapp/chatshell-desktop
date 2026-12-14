@@ -51,8 +51,6 @@ describe('useConversationState', () => {
       currentParticipants: [],
       selectedModel: null,
       selectedAssistant: null,
-      lastUsedModel: null,
-      lastUsedAssistant: null,
       isFirstConversationSinceStartup: false,
       isLoading: false,
       error: null,

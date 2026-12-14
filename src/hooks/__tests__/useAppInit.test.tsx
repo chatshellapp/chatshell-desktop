@@ -164,8 +164,6 @@ function setupStores() {
     currentParticipants: [],
     selectedModel: null,
     selectedAssistant: null,
-    lastUsedModel: null,
-    lastUsedAssistant: null,
     isFirstConversationSinceStartup: true,
     isLoading: false,
     error: null,

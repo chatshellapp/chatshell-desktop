@@ -172,6 +172,7 @@
     "prompts": "Filter prompts...",
     "skills": "Filter skills...",
     "models": "Filter models...",
-    "assistants": "Filter assistants..."
+    "assistants": "Filter assistants...",
+    "translationHistory": "Filter history..."
   }
 }

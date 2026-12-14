@@ -49,6 +49,7 @@ mod ts_bindings {
             models::Message::export_all(&config),
             models::CreateMessageRequest::export_all(&config),
             models::SiblingGroup::export_all(&config),
+            models::ReplySender::export_all(&config),
             models::MessageResources::export_all(&config),
             models::Setting::export_all(&config),
             models::TranslationHistoryEntry::export_all(&config),

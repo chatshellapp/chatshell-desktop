@@ -616,13 +616,12 @@ pub(crate) async fn handle_agent_streaming(
     let requested_mode = chatshell_agent_core::permission::PermissionMode::from(permission_mode);
     let backend = crate::llm::permission::sandbox_backend();
     // `auto` resolves through the capability gate: judged when the
-    // classifier model is eligible, else the v2 sandbox semantics, else
-    // `ask` (never unconfined execution).
-    let mut judge_model: Option<(
-        crate::llm::auto_review::ProviderJudge,
-        chatshell_agent_core::judgment::engine::JudgeParams,
-    )> = None;
-    let core_mode = if requested_mode == chatshell_agent_core::permission::PermissionMode::Auto {
+    // classifier model is eligible, else `ask` (never unconfined
+    // execution). The judge is probed by the gate at the turn's first tool
+    // call that needs it, not here: a turn without one never sends the
+    // check (and never loads the model on a local server for it).
+    let core_mode = requested_mode;
+    let judge_model = if requested_mode == chatshell_agent_core::permission::PermissionMode::Auto {
         let conversation_model = crate::commands::chat::aux_models::ConversationModel {
             provider_type: provider_type.clone(),
             model_id: model_id.clone(),
@@ -631,23 +630,12 @@ pub(crate) async fn handle_agent_streaming(
             api_style: api_style.clone(),
             supports_vision: None,
         };
-        let judge =
+        Some(
             crate::llm::auto_review::resolve_classifier_model(&state_clone, &conversation_model)
-                .await;
-        let eligibility =
-            crate::llm::auto_review::eligibility_for(&state_clone.db, &judge, &cancel_token).await;
-        let resolution = chatshell_agent_core::judgment::engine::resolve_auto(Some(&eligibility));
-        tracing::info!(
-            "🛡️ [agent_streaming] auto resolved to {:?} (judge {})",
-            resolution,
-            chatshell_agent_core::judgment::engine::JudgeModel::label(&judge)
-        );
-        if let chatshell_agent_core::judgment::engine::Eligibility::Eligible(params) = eligibility {
-            judge_model = Some((judge, params));
-        }
-        crate::llm::permission::effective_mode(requested_mode, resolution)
+                .await,
+        )
     } else {
-        requested_mode
+        None
     };
     tracing::info!("🛡️ [agent_streaming] Permission mode: {:?}", core_mode);
     // A tool call is gated, reported and saved under one row id.
@@ -700,9 +688,7 @@ pub(crate) async fn handle_agent_streaming(
         .unwrap_or_else(|| crate::storage::conversation_scratch_dir(&app, &conversation_id_clone));
     let execution_deltas = chatshell_agent_core::tools::bash_sandbox::ExecutionDeltas::default();
     let judge_session = match judge_model {
-        Some((model, params))
-            if core_mode == chatshell_agent_core::permission::PermissionMode::Auto =>
-        {
+        Some(model) => {
             let budget_key = model.cache_key();
             let posture_ctx = chatshell_agent_core::permission::GateContext {
                 workspace: workspace.clone(),
@@ -726,9 +712,19 @@ pub(crate) async fn handle_agent_streaming(
                 &content,
             )
             .await;
-            let session = crate::llm::permission::JudgeSession::new(
+            // No review model set: the conversation model reviews.
+            let dedicated = !(model.provider_type == provider_type
+                && model.model_id == model_id
+                && model.base_url == base_url);
+            let probe = crate::llm::auto_review::deferred_probe(
+                state_clone.db.clone(),
+                model.clone(),
+                dedicated,
+                app.clone(),
+            );
+            let session = crate::llm::permission::JudgeSession::deferred(
                 Arc::new(model),
-                params,
+                probe,
                 posture,
                 history,
                 crate::llm::auto_review::decision_log().cloned(),

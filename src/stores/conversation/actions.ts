@@ -8,14 +8,19 @@ import type {
   Model,
 } from '@/types'
 import type { ImmerSet, StoreGet, ConversationStoreActions } from './types'
+import { useComposerDraftStore, type DraftSelection } from '../composerDraftStore'
 import { logger } from '@/lib/logger'
 import { uuidv7 } from '@/lib/uuid'
+import {
+  applyAssistant,
+  applyDraftSelection,
+  applyModel,
+  applyNewConversationSelection,
+} from './selection'
 
 // Shared in-flight save so a double send cannot insert the draft twice
 let savingDraft: Promise<void> | null = null
 
-// A conversation without its own model/assistant participant continues with
-// whatever was used last
 /** Shallow equality of two rows of flat fields. */
 function sameFields<T extends object>(a: T, b: T): boolean {
   const keys = Object.keys(a) as (keyof T)[]
@@ -41,29 +46,11 @@ export function reuseUnchanged(previous: Conversation[], loaded: Conversation[])
   return changed ? next : previous
 }
 
-function selectLastUsed(set: ImmerSet, get: StoreGet) {
-  const state = get()
-  // Only use lastUsedModel if it's not soft-deleted
-  if (state.lastUsedModel && !state.lastUsedModel.is_deleted) {
-    get().setSelectedModel(state.lastUsedModel)
-    logger.info(
-      '[conversationStore] No participant found, using lastUsedModel:',
-      state.lastUsedModel.name
-    )
-  } else if (state.lastUsedAssistant) {
-    get().setSelectedAssistant(state.lastUsedAssistant)
-    logger.info(
-      '[conversationStore] No participant found, using lastUsedAssistant:',
-      state.lastUsedAssistant.name
-    )
-  } else {
-    // Only clear if we have no lastUsed either
-    set((draft) => {
-      draft.selectedModel = null
-      draft.selectedAssistant = null
-    })
-    logger.info('[conversationStore] No model/assistant found, cleared selection')
-  }
+/** The user picked a model or assistant: it belongs to the current conversation's draft. */
+function recordPick(get: StoreGet, selection: DraftSelection | null) {
+  const conversationId = get().currentConversation?.id
+  if (!conversationId) return
+  useComposerDraftStore.getState().setSelection(conversationId, selection)
 }
 
 export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreActions => ({
@@ -156,6 +143,7 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       // Clean up conversation settings from cache
       const { useConversationSettingsStore } = await import('../conversationSettingsStore')
       useConversationSettingsStore.getState().removeSettings(id)
+      useComposerDraftStore.getState().removeDraft(id)
 
       set((draft) => {
         draft.conversations = draft.conversations.filter((c: Conversation) => c.id !== id)
@@ -179,6 +167,18 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       return existing
     }
 
+    // The unsent new conversation is kept while other conversations are
+    // viewed, with its draft and settings, and shown again here
+    if (existing) {
+      set((draft) => {
+        draft.currentConversation = existing
+        draft.currentParticipants = []
+      })
+      await applyNewConversationSelection(set, get, existing.id)
+      logger.info('[conversationStore] Reopened draft conversation:', existing.id)
+      return existing
+    }
+
     const now = new Date().toISOString()
     const draftConversation: Conversation = {
       id: uuidv7(),
@@ -186,24 +186,20 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       created_at: now,
       updated_at: now,
     }
-    const previousDraftId = existing?.id
     set((draft) => {
       draft.draftConversation = draftConversation
       draft.currentConversation = draftConversation
       draft.currentParticipants = []
     })
-    selectLastUsed(set, get)
 
     const { useConversationSettingsStore } = await import('../conversationSettingsStore')
     const settingsStore = useConversationSettingsStore.getState()
-    if (previousDraftId) {
-      settingsStore.removeSettings(previousDraftId)
-    }
     await settingsStore.startDraft(draftConversation.id)
-    // A draft that reopens with the last-used assistant takes on its
-    // tools, skills and parameter preset, as picking the assistant would
+    await applyNewConversationSelection(set, get, draftConversation.id)
+    // A draft that opens with an assistant takes on its tools, skills and
+    // parameter preset, as picking the assistant would
     const restoredAssistant = get().selectedAssistant
-    if (restoredAssistant) {
+    if (restoredAssistant && get().currentConversation?.id === draftConversation.id) {
       await settingsStore.initSettingsFromAssistant(draftConversation.id, restoredAssistant)
     }
     logger.info('[conversationStore] Opened draft conversation:', draftConversation.id)
@@ -249,19 +245,15 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       logger.info('[conversationStore] Selected conversation:', conversation)
 
       if (conversation) {
-        const abandonedDraftId = get().draftConversation?.id
+        // An unsent new conversation stays open in the background
         set((draft) => {
           draft.currentConversation = conversation
-          draft.draftConversation = null
         })
         // Load participants for this conversation
         await get().loadParticipants(id)
 
         // Load conversation settings from database
         const { useConversationSettingsStore } = await import('../conversationSettingsStore')
-        if (abandonedDraftId) {
-          useConversationSettingsStore.getState().removeSettings(abandonedDraftId)
-        }
         await useConversationSettingsStore.getState().loadSettings(id)
 
         // Set selected model/assistant based on conversation participants (select the LAST joined one)
@@ -288,7 +280,7 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
               .getModelById(modelOrAssistantParticipant.participant_id)
             // Only select if model exists and is not soft-deleted
             if (model && !model.is_deleted) {
-              get().setSelectedModel(model)
+              applyModel(set, model)
               logger.info('[conversationStore] Set selected model from conversation:', model.name)
             } else if (model?.is_deleted) {
               logger.info('[conversationStore] Model is soft-deleted, not selecting:', model.name)
@@ -307,16 +299,19 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
                 (a: Assistant) => a.id === modelOrAssistantParticipant.participant_id
               )
             if (assistant) {
-              get().setSelectedAssistant(assistant)
+              applyAssistant(set, assistant)
               logger.info(
                 '[conversationStore] Set selected assistant from conversation:',
                 assistant.name
               )
             }
           }
+          // A model or assistant the user picked in this conversation wins
+          // over the participant, e.g. a pick not sent with yet
+          await applyDraftSelection(set, get, id)
         } else {
-          // No participants yet - use lastUsed model/assistant to maintain continuity
-          selectLastUsed(set, get)
+          // No participants yet: picked like a new conversation
+          await applyNewConversationSelection(set, get, id)
         }
 
         // When no model/assistant is selected, reset tools/skills to global defaults
@@ -424,22 +419,14 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
       return
     }
     logger.info('[conversationStore] Setting selected model:', model?.name)
-    set((draft) => {
-      draft.selectedModel = model
-      draft.selectedAssistant = null
-      draft.lastUsedModel = model
-      draft.lastUsedAssistant = null
-    })
+    applyModel(set, model)
+    recordPick(get, model ? { kind: 'model', id: model.id } : null)
   },
 
   setSelectedAssistant: (assistant: Assistant | null) => {
     logger.info('[conversationStore] Setting selected assistant:', assistant?.name)
-    set((draft) => {
-      draft.selectedAssistant = assistant
-      draft.selectedModel = null
-      draft.lastUsedAssistant = assistant
-      draft.lastUsedModel = null
-    })
+    applyAssistant(set, assistant)
+    recordPick(get, assistant ? { kind: 'assistant', id: assistant.id } : null)
   },
 
   bumpConversation: (id: string, lastMessage?: string) => {

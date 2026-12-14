@@ -29,6 +29,7 @@ import { McpServersDialog } from './McpServersDialog'
 import { McpAuthBanner } from './McpAuthBanner'
 import { SkillsDialog } from './SkillsDialog'
 import { useConversationStore } from '@/stores/conversation'
+import { EMPTY_DRAFT, useComposerDraftStore } from '@/stores/composerDraftStore'
 import { useConversationSettingsStore } from '@/stores/conversationSettingsStore'
 import { usePromptStore } from '@/stores/promptStore'
 import { usePresetStore } from '@/stores/presetStore'
@@ -65,8 +66,14 @@ import { COMPOSE_SUBMIT_EVENT, type ComposeSubmitDetail } from '@/stores/autoRev
 
 export function ChatInput(/* _props: ChatInputProps */) {
   const { t } = useTranslation('chat')
-  // State
-  const [input, setInput] = useState('')
+  // The composer shows the current conversation's draft (text, attachments)
+  const draftKey = useConversationStore((state) => state.currentConversation?.id) ?? ''
+  const input = useComposerDraftStore((state) => (state.drafts[draftKey] ?? EMPTY_DRAFT).text)
+  const setDraftText = useComposerDraftStore((state) => state.setText)
+  const setInput: React.Dispatch<React.SetStateAction<string>> = useCallback(
+    (next) => setDraftText(draftKey, next),
+    [draftKey, setDraftText]
+  )
   const [activeTab, setActiveTab] = useState<'models' | 'assistants'>('models')
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false)
   const [isWebPageDialogOpen, setIsWebPageDialogOpen] = useState(false)
@@ -111,7 +118,7 @@ export function ChatInput(/* _props: ChatInputProps */) {
     handlePaste,
     isDraggingOver,
     dragHandlers,
-  } = useAttachments({ visionDisabled })
+  } = useAttachments({ conversationId: draftKey, visionDisabled })
 
   // Submit handling hook
   const {

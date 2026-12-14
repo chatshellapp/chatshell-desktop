@@ -192,6 +192,26 @@
       "yoloHint": "不再逐项询问,也不使用沙盒",
       "autoDefaultHint": "由 AI 审核员批准安全操作；模型无法审核时改为询问。审核员为当前对话模型，除非在辅助模型中设置了审核模型。",
       "autoUnavailable": "不可用:此模型无法审核操作。对话将使用询问模式。",
+      "autoFellBack": "已切换为询问模式：审核模型无法使用",
+      "autoFellBackDescription": "{{reviewer}}{{reason}}原本由它批准的操作，现在会先请你确认。{{next}}",
+      "autoFellBackReviewer": {
+        "dedicated": "自动审核使用审核模型 {{model}} 来审核操作。",
+        "conversation": "由于未设置审核模型，自动审核使用对话模型 {{model}} 来审核操作。"
+      },
+      "autoFellBackReason": "它无法审核操作。",
+      "autoFellBackCause": {
+        "unauthorized": "其服务商拒绝了 API 密钥或此模型的访问权限。",
+        "notFound": "其服务商找不到此模型，请检查模型 ID。",
+        "rateLimited": "其服务商正在限流，或额度已用完。",
+        "unreachable": "无法连接到其服务商。",
+        "rejected": "其服务商拒绝了审核请求。",
+        "outputBudget": "它在给出结论前就用完了输出 token。",
+        "noVerdict": "它没有按要求的格式回复审核检查。"
+      },
+      "autoFellBackNext": {
+        "dedicated": "如需更换，请前往 设置 → 辅助模型 → 审核模型。",
+        "conversation": "如需使用其他模型审核，请在 设置 → 辅助模型 → 审核模型 中设置。"
+      },
       "autoUnavailableCause": {
         "unauthorized": "不可用:服务商拒绝了 API 密钥或无权访问此模型。请检查服务商设置。对话将使用询问模式。",
         "notFound": "不可用:服务商找不到此模型。请检查模型 ID。对话将使用询问模式。",
