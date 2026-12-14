@@ -3,24 +3,21 @@
 //! This module provides functionality to connect to MCP servers and retrieve
 //! tool definitions that can be used with LLM agents.
 
-pub(crate) mod auth_error;
+pub(crate) use chatshell_agent_core::mcp::auth_error;
 pub mod elicitation;
 #[cfg(test)]
 mod live_feature_tests;
 #[cfg(test)]
 mod live_tests;
-mod manager;
 pub(crate) use chatshell_agent_core::mcp::oauth;
-mod shell_path;
 
-pub use manager::{
+pub use chatshell_agent_core::mcp::{
     McpConnectionManager, McpServerConnection, McpTokenStore, McpToolsChanged, McpToolsChangedHook,
-    TokenUpdate, sync_tool_definitions,
+    TokenUpdate, resolve_shell_path, sync_tool_definitions,
 };
 pub use oauth::{
     OAuthAuthState, OAuthDiscoveryResult, OAuthTokens, discover, exchange_code, run_callback_server,
 };
-pub use shell_path::resolve_shell_path;
 
 /// Where per-server tool definition JSON files live (read by `mcp_schema`).
 pub fn tool_definitions_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {

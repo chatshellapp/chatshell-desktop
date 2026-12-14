@@ -15,7 +15,7 @@ use chatshell_agent_core::mcp::{
 };
 use rmcp::model::CallToolRequestParams;
 
-use super::manager::{McpConnectionManager, McpServerConnection};
+use super::{McpConnectionManager, McpServerConnection};
 use crate::models::{McpConfig, Tool};
 
 const EVERYTHING: &str = "npx -y @modelcontextprotocol/server-everything";

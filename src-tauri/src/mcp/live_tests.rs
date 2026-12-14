@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use super::manager::{McpConnectionManager, McpTokenStore, TokenUpdate};
+use super::{McpConnectionManager, McpTokenStore, TokenUpdate};
 use super::{auth_error, oauth};
 use crate::models::{McpAuthType, McpConfig, OAuthMetadata, Tool};
 
@@ -85,9 +85,10 @@ pub(super) async fn sign_in() -> (oauth::OAuthDiscoveryResult, String, oauth::OA
         .registration_endpoint
         .clone()
         .expect("registration endpoint");
-    let (client_id, secret) = oauth::register_client(&http, &registration, REDIRECT_URI, "ChatShell Desktop")
-        .await
-        .expect("registration");
+    let (client_id, secret) =
+        oauth::register_client(&http, &registration, REDIRECT_URI, "ChatShell Desktop")
+            .await
+            .expect("registration");
     let auth = oauth::start_authorization(&discovery, REDIRECT_URI, &client_id, secret.as_deref())
         .expect("authorization url");
 
