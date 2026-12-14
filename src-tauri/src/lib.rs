@@ -392,11 +392,9 @@ pub fn run() {
                 app.manage(triggers);
             }
             // Refreshed MCP OAuth grants are persisted through the DB.
-            app_state
-                .mcp_manager
-                .set_token_store(Arc::new(chatshell_agent_core::mcp::StoreTokenStore::new(
-                    (*app_state.db).clone(),
-                )));
+            app_state.mcp_manager.set_token_store(Arc::new(
+                chatshell_agent_core::mcp::StoreTokenStore::new((*app_state.db).clone()),
+            ));
             // Server elicitation requests (FR-12) go to the frontend dialog.
             let elicitation = {
                 let handle = app.handle().clone();
