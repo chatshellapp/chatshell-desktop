@@ -117,3 +117,107 @@ mod ts_bindings {
         }
     }
 }
+
+#[cfg(test)]
+mod upgrade_from_released {
+    use super::*;
+
+    /// A database written by the released v0.14.0 (tests/fixtures; made by
+    /// running v0.14.0's own store code once) opens with this build, and
+    /// everything in it reads back: released desktop data must survive.
+    #[tokio::test]
+    async fn a_v0_14_0_database_opens_with_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.db");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/desktop-v0.14.0.db"
+            ),
+            &path,
+        )
+        .unwrap();
+
+        let db = Database::new(path.to_str().unwrap()).await.unwrap();
+
+        let conversations = db.list_conversations().await.unwrap();
+        let conversation = conversations
+            .iter()
+            .find(|c| c.title == "Kyoto trip")
+            .expect("the conversation");
+        let messages = db
+            .list_messages_by_conversation(&conversation.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["plan the Kyoto itinerary", "Here is a three-day plan."]
+        );
+        let reply = &messages[1];
+        assert_eq!(reply.tokens, Some(42));
+
+        let steps = db.message_steps(&reply.id).await.unwrap();
+        assert_eq!(steps.tool_calls.len(), 1);
+        assert_eq!(steps.tool_calls[0].id, "call_8f2a9c1d7b");
+        assert_eq!(
+            steps.tool_calls[0].tool_output.as_deref(),
+            Some("Kinkaku-ji, Fushimi Inari")
+        );
+        assert_eq!(steps.thinking[0].content, "Consider temples first.");
+        assert_eq!(steps.content_blocks[0].content, "Let me look that up.");
+
+        let settings = db
+            .get_conversation_settings(&conversation.id)
+            .await
+            .unwrap();
+        assert!(settings.selected_system_prompt_id.is_some());
+        assert!(
+            db.list_prompts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|p| p.name == "Brief")
+        );
+        assert!(
+            db.list_assistants()
+                .await
+                .unwrap()
+                .iter()
+                .any(|a| a.name == "Shipper" && a.system_prompt == "You ship software.")
+        );
+        let providers = db.list_providers().await.unwrap();
+        assert!(providers.iter().any(|p| p.name == "OpenAI"));
+        assert!(
+            db.list_models()
+                .await
+                .unwrap()
+                .iter()
+                .any(|m| m.model_id == "gpt-4o")
+        );
+        assert_eq!(
+            db.get_setting("theme").await.unwrap().as_deref(),
+            Some("dark")
+        );
+
+        // The released search index still finds old messages.
+        let hits = db.search_message_rows("Kyoto", 10, 0).await.unwrap();
+        assert!(!hits.is_empty());
+
+        // A new turn writes on top of the released data.
+        let next = db
+            .create_message(crate::models::CreateMessageRequest {
+                conversation_id: Some(conversation.id.clone()),
+                parent_id: None,
+                sender_type: "user".into(),
+                sender_id: None,
+                content: "and day four?".into(),
+                tokens: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(next.parent_id.as_deref(), Some(reply.id.as_str()));
+    }
+}
