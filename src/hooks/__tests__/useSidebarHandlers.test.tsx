@@ -13,7 +13,8 @@ import { useSkillStore } from '@/stores/skillStore'
 import type { Model as ModelListItem } from '@/components/model-list'
 import type { Assistant as AssistantListItem } from '@/components/assistant-list'
 import type { Prompt as PromptListItem } from '@/components/prompt-list'
-import type { Assistant, Conversation, Model, Prompt } from '@/types'
+import type { Assistant, Conversation, Model, Prompt, ReplySender } from '@/types'
+import { useComposerDraftStore } from '@/stores/composerDraftStore'
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -139,8 +140,6 @@ function setupStores() {
     currentParticipants: [],
     selectedModel: null,
     selectedAssistant: null,
-    lastUsedModel: null,
-    lastUsedAssistant: null,
     isFirstConversationSinceStartup: true,
     isLoading: false,
     error: null,
@@ -152,7 +151,16 @@ function setupStores() {
   })
   useModelStore.setState({
     models: [model],
-    providers: [],
+    providers: [
+      {
+        id: 'provider-1',
+        name: 'OpenAI',
+        provider_type: 'openai',
+        is_enabled: true,
+        created_at: '2024-01-01T00:00:00Z',
+        updated_at: '2024-01-01T00:00:00Z',
+      },
+    ],
     isLoading: false,
     error: null,
     updateModel,
@@ -186,6 +194,9 @@ function setupStores() {
   useSkillStore.setState({ scanSkills })
 }
 
+// What wrote the most recent replies, for the default of a new draft
+let recentSenders: ReplySender[] = []
+
 // Answers backend commands; failing makes every command reject
 function mockBackend(failing = false) {
   if (failing) {
@@ -194,6 +205,7 @@ function mockBackend(failing = false) {
   }
   vi.mocked(invoke).mockImplementation((async (cmd: string) => {
     if (cmd === 'generate_conversation_title_manually') return 'Generated Title'
+    if (cmd === 'list_recent_reply_senders') return recentSenders
     return undefined
   }) as typeof invoke)
 }
@@ -202,6 +214,8 @@ describe('useSidebarHandlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(invoke).mockReset()
+    useComposerDraftStore.setState({ drafts: {} })
+    recentSenders = []
     setupStores()
     mockBackend()
   })
@@ -256,7 +270,14 @@ describe('useSidebarHandlers', () => {
     })
 
     it('resets tools and skills when switching away from an assistant', async () => {
-      useConversationStore.getState().setSelectedAssistant(assistant)
+      // The new draft starts on the assistant that wrote the latest reply
+      recentSenders = [
+        {
+          sender_type: 'assistant',
+          sender_id: 'assistant-1',
+          last_reply_at: '2024-01-01T00:00:00Z',
+        },
+      ]
       const { result } = renderHook(() => useSidebarHandlers())
 
       await act(async () => {
@@ -865,7 +886,10 @@ describe('useSidebarHandlers', () => {
       expect(state.currentConversation?.id).toMatch(UUID_V7)
       expect(state.conversations).toEqual([conversation])
       expect(createConversation).not.toHaveBeenCalled()
-      expect(invoke).not.toHaveBeenCalled()
+      // Only the default model is looked up; nothing is written
+      expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).toEqual([
+        'list_recent_reply_senders',
+      ])
     })
 
     it('stays on the draft that is already open', async () => {

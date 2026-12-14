@@ -136,8 +136,6 @@ describe('useChatEvents', () => {
       currentParticipants: [],
       selectedModel: null,
       selectedAssistant: null,
-      lastUsedModel: null,
-      lastUsedAssistant: null,
       isLoading: false,
       error: null,
     })

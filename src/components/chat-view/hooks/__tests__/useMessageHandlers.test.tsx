@@ -292,8 +292,6 @@ describe('useMessageHandlers', () => {
       currentParticipants: [],
       selectedModel: model,
       selectedAssistant: null,
-      lastUsedModel: null,
-      lastUsedAssistant: null,
       isFirstConversationSinceStartup: false,
       isLoading: false,
       error: null,
