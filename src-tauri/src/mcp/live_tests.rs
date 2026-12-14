@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
+use super::oauth;
 use super::{McpConnectionManager, McpTokenStore, TokenUpdate};
-use super::{auth_error, oauth};
 use crate::models::{McpAuthType, McpConfig, OAuthMetadata, Tool};
+use chatshell_agent_core::mcp::auth_error;
 
 const ENDPOINT: &str = "https://example-server.modelcontextprotocol.io/mcp";
 const ORIGIN: &str = "https://example-server.modelcontextprotocol.io";

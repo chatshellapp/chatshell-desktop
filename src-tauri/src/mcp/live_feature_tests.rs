@@ -195,7 +195,7 @@ async fn tool_use(
     tool: &str,
     args: serde_json::Value,
 ) -> Result<String, String> {
-    use crate::llm::tools::{McpClientEntry, McpToolUseTool};
+    use chatshell_agent_core::tools::{McpClientEntry, McpToolUseTool};
     use rig::agent::tool::Tool as _;
     let entry = McpClientEntry {
         server_name: server.to_string(),

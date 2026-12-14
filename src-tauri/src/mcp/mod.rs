@@ -3,7 +3,6 @@
 //! This module provides functionality to connect to MCP servers and retrieve
 //! tool definitions that can be used with LLM agents.
 
-pub(crate) use chatshell_agent_core::mcp::auth_error;
 pub mod elicitation;
 #[cfg(test)]
 mod live_feature_tests;

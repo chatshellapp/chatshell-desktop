@@ -9,11 +9,9 @@ use crate::llm::agent_builder::{
 };
 use crate::llm::tools::{BashTool, TempFileList};
 use crate::llm::tools::{
-    HttpUrlByteFetcher, McpClientEntry, McpResourceReadTool, McpSchemaTool, McpServerCatalog,
-    McpToolUseTool, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
+    HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
 };
 use crate::llm::{ChatMessage, StreamChunkType};
-use crate::mcp::sync_tool_definitions;
 use crate::models::{CreateFileAttachmentRequest, ModelParameters};
 use crate::prompts;
 use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
@@ -22,12 +20,10 @@ use chatshell_agent_core::conversation::request::RequestEvent;
 use chatshell_agent_core::conversation::{TurnResult, TurnUsage};
 use rig::agent::Agent;
 use rig::completion::Message as RigMessage;
-use rmcp::model::Tool as RmcpTool;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
-use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 use super::title::auto_generate_title_if_needed;
@@ -904,94 +900,26 @@ pub(crate) async fn handle_agent_streaming(
             );
 
             let mcp_tools_dir = crate::mcp::tool_definitions_dir(&app);
-            if let Err(e) = std::fs::create_dir_all(&mcp_tools_dir) {
-                tracing::warn!("⚠️ [agent_streaming] Failed to create mcp-tools dir: {}", e);
+            let spill =
+                tool_output_dir
+                    .as_ref()
+                    .map(|dir| chatshell_agent_core::tools::SpillTarget {
+                        dir: dir.clone(),
+                        reference_scheme: Some(
+                            chatshell_agent_core::tools::reference::TOOL_OUTPUT_SCHEME.to_string(),
+                        ),
+                    });
+            let built =
+                chatshell_agent_core::tool_registry::mcp_turn_tools(&loaded, &mcp_tools_dir, spill);
+            if let Some(schema) = built.schema {
+                config = config.with_mcp_schema_tool(schema);
             }
-
-            let mut client_map: HashMap<String, McpClientEntry> = HashMap::new();
-            let mut server_catalogs: Vec<McpServerCatalog> = Vec::new();
-
-            let mut resource_servers: HashMap<String, McpClientEntry> = HashMap::new();
-            for (tools, entry) in &loaded.server_tools {
-                let server_name = entry.server_name.clone();
-                let (resources, templates) = loaded
-                    .server_resources
-                    .get(&server_name)
-                    .cloned()
-                    .unwrap_or_default();
-                if tools.is_empty() && resources.is_empty() && templates.is_empty() {
-                    continue;
-                }
-                if !resources.is_empty() || !templates.is_empty() {
-                    resource_servers.insert(server_name.clone(), entry.clone());
-                }
-
-                match sync_tool_definitions(&mcp_tools_dir, &server_name, tools) {
-                    Ok(_server_dir) => {
-                        let mut catalog_tools: Vec<(String, String)> = Vec::new();
-                        for tool in tools {
-                            let desc = tool.description.as_deref().unwrap_or("No description");
-                            let key = format!("{}/{}", server_name, tool.name);
-                            client_map.insert(key, entry.clone());
-                            catalog_tools.push((tool.name.to_string(), desc.to_string()));
-                        }
-                        server_catalogs.push(McpServerCatalog {
-                            name: server_name,
-                            tools: catalog_tools,
-                            resources: resources
-                                .iter()
-                                .map(|r| (r.uri.clone(), r.name.clone()))
-                                .collect(),
-                            resource_templates: templates
-                                .iter()
-                                .map(|t| (t.uri_template.clone(), t.name.clone()))
-                                .collect(),
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "⚠️ [agent_streaming] Failed to sync tool definitions \
-                             for server '{}': {}",
-                            server_name,
-                            e
-                        );
-                    }
-                }
+            if let Some(resource_read) = built.resource_read {
+                config = config.with_mcp_resource_read(resource_read);
             }
-
-            // Name failed servers to the model by cause. When every selected
-            // server failed, register `mcp_schema` alone (no `mcp_tool_use`,
-            // which would dead-end every call) so the model still learns why.
-            let needs_auth_names: Vec<String> =
-                loaded.needs_auth.iter().map(|(_, n)| n.clone()).collect();
-            if !server_catalogs.is_empty()
-                || !needs_auth_names.is_empty()
-                || !loaded.unreachable.is_empty()
-            {
-                config = config.with_mcp_schema_tool(
-                    McpSchemaTool::new(
-                        server_catalogs,
-                        mcp_tools_dir.to_string_lossy().to_string(),
-                    )
-                    .with_unavailable(needs_auth_names, loaded.unreachable.clone()),
-                );
-                if !resource_servers.is_empty() {
-                    let mut tool = McpResourceReadTool::new(Arc::new(resource_servers));
-                    if let Some(dir) = &tool_output_dir {
-                        tool = tool.with_spill_target(chatshell_agent_core::tools::SpillTarget {
-                            dir: dir.clone(),
-                            reference_scheme: Some(
-                                chatshell_agent_core::tools::reference::TOOL_OUTPUT_SCHEME
-                                    .to_string(),
-                            ),
-                        });
-                    }
-                    config = config.with_mcp_resource_read(tool);
-                }
-            }
-            if !client_map.is_empty() {
+            if let Some(tool_use) = built.tool_use {
                 config = config.with_mcp_tool_use(
-                    McpToolUseTool::new(Arc::new(RwLock::new(client_map)))
+                    tool_use
                         .with_auth_failure_notifier(mcp_auth_failure_notifier(
                             app.clone(),
                             conversation_id_clone.clone(),
@@ -1808,28 +1736,7 @@ fn mcp_progress_notifier<R: tauri::Runtime>(
     })
 }
 
-/// Result of loading MCP tools: server tools for the agent + mappings for tool name resolution.
-struct LoadedMcpTools {
-    server_tools: Vec<(Vec<RmcpTool>, McpClientEntry)>,
-    /// Maps MCP tool name (e.g. "search") to the user-visible server name (e.g. "github").
-    tool_name_to_server_name: HashMap<String, String>,
-    /// Servers that need the user to sign in again: (DB id, name).
-    needs_auth: Vec<(String, String)>,
-    /// Names of servers that failed for any other reason.
-    unreachable: Vec<String>,
-    /// Connected server name -> DB id (for mid-run auth failures).
-    server_name_to_id: HashMap<String, String>,
-    /// Annotation hints per `server/tool` for the permission gate.
-    tool_hints: HashMap<String, chatshell_agent_core::permission::McpToolHints>,
-    /// Server name -> (resources, resource templates).
-    server_resources: HashMap<
-        String,
-        (
-            Vec<rmcp::model::Resource>,
-            Vec<rmcp::model::ResourceTemplate>,
-        ),
-    >,
-}
+use chatshell_agent_core::tool_registry::LoadedMcpTools;
 
 /// Load MCP tools by their tool IDs.
 /// Returns one (tools, client) per connected MCP server so tool calls are routed to the correct server.
@@ -1897,110 +1804,16 @@ async fn load_mcp_tools_by_ids(
 
     // Recently confirmed connections serve at once (re-checked in the
     // background), so the request is not held up by re-listing every server
-    let result = match state
-        .mcp_manager
-        .connect_multiple_for_send(&enabled_tools, &on_ready)
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("⚠️ [mcp] Failed to connect to MCP servers: {}", e);
-            super::preparing::emit_preparing(app, conversation_id, None);
-            return None;
-        }
-    };
-
-    // Split failures by cause: rejected credentials (after any silent
-    // refresh) vs. everything else.
-    let mut needs_auth = Vec::new();
-    let mut unreachable = Vec::new();
-    for failure in &result.failures {
-        if failure.needs_auth {
-            needs_auth.push((failure.tool_id.clone(), failure.tool_name.clone()));
-        } else {
-            unreachable.push(failure.tool_name.clone());
-        }
+    let loaded = chatshell_agent_core::tool_registry::load_mcp_tools(
+        &state.mcp_manager,
+        &enabled_tools,
+        &on_ready,
+    )
+    .await;
+    if loaded.is_none() {
+        super::preparing::emit_preparing(app, conversation_id, None);
     }
-
-    if !needs_auth.is_empty() {
-        tracing::warn!(
-            "🔐 [mcp] {} server(s) need sign-in: {:?}",
-            needs_auth.len(),
-            needs_auth
-        );
-    }
-
-    if result.connections.is_empty() && result.failures.is_empty() {
-        return None;
-    }
-
-    let mut tool_name_to_server_name = HashMap::new();
-    let mut server_name_to_id = HashMap::new();
-    let mut server_tools = Vec::new();
-    let mut tool_hints = HashMap::new();
-    let mut server_resources = HashMap::new();
-
-    for (conn, tools) in result.connections {
-        server_name_to_id.insert(conn.tool.name.clone(), conn.tool.id.clone());
-        server_resources.insert(
-            conn.tool.name.clone(),
-            (conn.resources.clone(), conn.resource_templates.clone()),
-        );
-        let trusted = conn
-            .tool
-            .parse_mcp_config()
-            .and_then(|c| c.trust_annotations)
-            .unwrap_or(false);
-        for t in &tools {
-            if let Some(hints) = mcp_tool_hints_for(t, trusted) {
-                tool_hints.insert(
-                    chatshell_agent_core::permission::McpToolHints::key(&conn.tool.name, &t.name),
-                    hints,
-                );
-            }
-        }
-        for t in &tools {
-            let key = format!("{}/{}", conn.tool.name, t.name);
-            tool_name_to_server_name.insert(key, conn.tool.name.clone());
-            tool_name_to_server_name.insert(t.name.to_string(), conn.tool.name.clone());
-        }
-        server_tools.push((
-            tools,
-            McpClientEntry {
-                server_name: conn.tool.name.clone(),
-                progress: conn.progress_dispatcher(),
-                handler: conn.handler(),
-                call_options: conn.call_options,
-                peer: conn.client,
-            },
-        ));
-    }
-
-    Some(LoadedMcpTools {
-        server_tools,
-        tool_name_to_server_name,
-        needs_auth,
-        unreachable,
-        server_name_to_id,
-        tool_hints,
-        server_resources,
-    })
-}
-
-/// Gate hints from a tool's annotations; `None` when it declares neither
-/// `readOnlyHint` nor `destructiveHint` as true (unannotated behavior).
-fn mcp_tool_hints_for(
-    tool: &RmcpTool,
-    trusted: bool,
-) -> Option<chatshell_agent_core::permission::McpToolHints> {
-    let annotations = tool.annotations.as_ref()?;
-    let read_only = annotations.read_only_hint == Some(true);
-    let destructive = annotations.destructive_hint == Some(true);
-    (read_only || destructive).then_some(chatshell_agent_core::permission::McpToolHints {
-        read_only,
-        destructive,
-        trusted,
-    })
+    loaded
 }
 
 /// Build a display-friendly tool name: prefix MCP tools with `mcp__{server_name}__`.
@@ -2234,6 +2047,7 @@ mod tests {
 
     use super::*;
     use crate::models::CreateMessageRequest;
+    use tokio::sync::RwLock;
 
     // ---- Tier 0: already-pure helpers ----
 
