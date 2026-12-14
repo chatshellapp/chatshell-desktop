@@ -1,5 +1,5 @@
 use super::AppState;
-use crate::models::{CreateMessageRequest, Message, SiblingGroup};
+use crate::models::{CreateMessageRequest, Message, ReplySender, SiblingGroup};
 use tauri::State;
 #[tauri::command]
 pub async fn create_message(
@@ -88,6 +88,20 @@ pub async fn get_sibling_groups(
     state
         .db
         .get_sibling_groups(&conversation_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Models and assistants that wrote AI replies, newest first: the default
+/// model of a new conversation is the first one that is still usable.
+#[tauri::command]
+pub async fn list_recent_reply_senders(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<ReplySender>, String> {
+    state
+        .db
+        .recent_reply_senders(limit.unwrap_or(10))
         .await
         .map_err(|e| e.to_string())
 }

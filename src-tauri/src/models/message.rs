@@ -51,3 +51,14 @@ pub struct SiblingGroup {
     pub parent_id: Option<String>,
     pub message_ids: Vec<String>,
 }
+
+/// A model or assistant that wrote an AI reply, with the time of its latest
+/// reply. A new conversation defaults to the newest one still usable.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReplySender {
+    /// `"model"` or `"assistant"`
+    pub sender_type: String,
+    pub sender_id: String,
+    pub last_reply_at: String,
+}

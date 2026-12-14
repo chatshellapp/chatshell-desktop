@@ -4,10 +4,14 @@ import { useConversationStore } from '../conversation'
 import { useModelStore } from '../modelStore'
 import { useAssistantStore } from '../assistantStore'
 import { useConversationSettingsStore } from '../conversationSettingsStore'
+import { useComposerDraftStore } from '../composerDraftStore'
+import { noteSentSelection, resetSentSelection } from '../conversation/selection'
 import type {
   Conversation,
   Model,
   Assistant,
+  Provider,
+  ReplySender,
   ConversationParticipant,
   ConversationSettingsResponse,
 } from '@/types'
@@ -47,6 +51,22 @@ const createMockModel = (id: string, name: string): Model => ({
   updated_at: '2024-01-01T00:00:00Z',
 })
 
+const createMockProvider = (overrides: Partial<Provider> = {}): Provider => ({
+  id: 'provider-1',
+  name: 'OpenAI',
+  provider_type: 'openai',
+  is_enabled: true,
+  created_at: '2024-01-01T00:00:00Z',
+  updated_at: '2024-01-01T00:00:00Z',
+  ...overrides,
+})
+
+const replySender = (senderType: 'model' | 'assistant', senderId: string): ReplySender => ({
+  sender_type: senderType,
+  sender_id: senderId,
+  last_reply_at: '2024-01-01T00:00:00Z',
+})
+
 const createMockAssistant = (id: string, name: string): Assistant => ({
   id,
   name,
@@ -70,8 +90,6 @@ describe('useConversationStore', () => {
       currentParticipants: [],
       selectedModel: null,
       selectedAssistant: null,
-      lastUsedModel: null,
-      lastUsedAssistant: null,
       isFirstConversationSinceStartup: true,
       isLoading: false,
       error: null,
@@ -260,7 +278,18 @@ describe('useConversationStore', () => {
       const state = useConversationStore.getState()
       expect(state.selectedModel).toEqual(model)
       expect(state.selectedAssistant).toBeNull()
-      expect(state.lastUsedModel).toEqual(model)
+    })
+
+    it("keeps the pick in the current conversation's draft", () => {
+      useConversationStore.setState({ currentConversation: createMockConversation('conv-1', 'A') })
+      const model = createMockModel('model-1', 'GPT-4')
+
+      useConversationStore.getState().setSelectedModel(model)
+
+      expect(useComposerDraftStore.getState().drafts['conv-1']?.selection).toEqual({
+        kind: 'model',
+        id: 'model-1',
+      })
     })
 
     it('should not select soft-deleted model', () => {
@@ -304,7 +333,6 @@ describe('useConversationStore', () => {
       const state = useConversationStore.getState()
       expect(state.selectedAssistant).toEqual(assistant)
       expect(state.selectedModel).toBeNull()
-      expect(state.lastUsedAssistant).toEqual(assistant)
     })
   })
 
@@ -368,14 +396,19 @@ describe('useConversationStore participants and selection', () => {
       currentParticipants: [],
       selectedModel: null,
       selectedAssistant: null,
-      lastUsedModel: null,
-      lastUsedAssistant: null,
       isFirstConversationSinceStartup: true,
       isLoading: false,
       error: null,
       pendingInput: null,
     })
-    useModelStore.setState({ models: [], providers: [], isLoading: false, error: null })
+    useModelStore.setState({
+      models: [],
+      providers: [createMockProvider()],
+      isLoading: false,
+      error: null,
+    })
+    useComposerDraftStore.setState({ drafts: {} })
+    resetSentSelection()
     useAssistantStore.setState({
       assistants: [],
       currentAssistant: null,
@@ -394,8 +427,13 @@ describe('useConversationStore participants and selection', () => {
         : Promise.reject(new Error(`unexpected command ${cmd}`))) as never)
   }
 
-  function selectMocks(conversationId = 'conv-1', participants: ConversationParticipant[] = []) {
+  function selectMocks(
+    conversationId = 'conv-1',
+    participants: ConversationParticipant[] = [],
+    recentSenders: ReplySender[] = []
+  ) {
     mockInvokeByCommand({
+      list_recent_reply_senders: recentSenders,
       get_conversation: createMockConversation(conversationId, 'Selected'),
       list_conversation_participants: participants,
       get_conversation_settings: createBackendSettingsResponse(conversationId),
@@ -444,24 +482,72 @@ describe('useConversationStore participants and selection', () => {
       expect(state.selectedAssistant).toBeNull()
     })
 
-    it('falls back to the last used model when the conversation has no participants', async () => {
-      const lastUsed = createMockModel('model-9', 'Last Used')
-      useConversationStore.setState({ lastUsedModel: lastUsed })
-      selectMocks('conv-1', [])
+    it('uses the most recent reply sender when the conversation has no participants', async () => {
+      useModelStore.setState({ models: [createMockModel('model-9', 'Recent')] })
+      selectMocks('conv-1', [], [replySender('model', 'model-9')])
 
       await useConversationStore.getState().selectConversation('conv-1')
 
       expect(useConversationStore.getState().selectedModel?.id).toBe('model-9')
     })
 
-    it('falls back to the last used assistant when there is no last used model', async () => {
-      const lastUsedAssistant = createMockAssistant('assistant-9', 'Old Helper')
-      useConversationStore.setState({ lastUsedAssistant: lastUsedAssistant })
-      selectMocks('conv-1', [])
+    it('uses an assistant that wrote the most recent reply', async () => {
+      useModelStore.setState({ models: [createMockModel('model-1', 'GPT')] })
+      useAssistantStore.setState({ assistants: [createMockAssistant('assistant-9', 'Helper')] })
+      selectMocks('conv-1', [], [replySender('assistant', 'assistant-9')])
 
       await useConversationStore.getState().selectConversation('conv-1')
 
       expect(useConversationStore.getState().selectedAssistant?.id).toBe('assistant-9')
+    })
+
+    it('skips recent reply senders that can no longer be used', async () => {
+      useModelStore.setState({
+        models: [
+          { ...createMockModel('model-deleted', 'Gone'), is_deleted: true },
+          { ...createMockModel('model-off', 'Off'), provider_id: 'provider-off' },
+          createMockModel('model-ok', 'Usable'),
+        ],
+        providers: [
+          createMockProvider(),
+          createMockProvider({ id: 'provider-off', is_enabled: false }),
+        ],
+      })
+      selectMocks(
+        'conv-1',
+        [],
+        [
+          replySender('model', 'model-deleted'),
+          replySender('model', 'model-off'),
+          replySender('assistant', 'assistant-missing'),
+          replySender('model', 'model-ok'),
+        ]
+      )
+
+      await useConversationStore.getState().selectConversation('conv-1')
+
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-ok')
+    })
+
+    it("restores a model picked in the conversation's draft over its own", async () => {
+      useModelStore.setState({
+        models: [createMockModel('model-1', 'GPT-4'), createMockModel('model-2', 'Claude')],
+      })
+      useComposerDraftStore.getState().setSelection('conv-1', { kind: 'model', id: 'model-2' })
+      selectMocks('conv-1', [createMockParticipant('p-1', 'model', 'model-1')])
+
+      await useConversationStore.getState().selectConversation('conv-1')
+
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-2')
+    })
+
+    it('does not change the new-conversation default when only viewing', async () => {
+      useModelStore.setState({ models: [createMockModel('model-1', 'GPT-4')] })
+      selectMocks('conv-1', [createMockParticipant('p-1', 'model', 'model-1')])
+
+      await useConversationStore.getState().selectConversation('conv-1')
+
+      expect(useComposerDraftStore.getState().drafts['conv-1']).toBeUndefined()
     })
 
     it('clears the selection and resets conversation tools when nothing is available', async () => {
@@ -590,6 +676,8 @@ describe('useConversationStore participants and selection', () => {
   describe('draft conversations', () => {
     const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
+    let recentSenders: ReplySender[] = []
+
     /** Backend for a draft: settings reads return defaults, inserts echo the request */
     function draftMocks() {
       mockInvoke.mockImplementation(((cmd: string, args?: Record<string, unknown>) => {
@@ -604,6 +692,8 @@ describe('useConversationStore participants and selection', () => {
             return Promise.resolve(createMockConversation(args?.id as string, 'Saved'))
           case 'list_conversation_participants':
             return Promise.resolve([])
+          case 'list_recent_reply_senders':
+            return Promise.resolve(recentSenders)
           default:
             return Promise.reject(new Error(`unexpected command ${cmd}`))
         }
@@ -618,13 +708,15 @@ describe('useConversationStore participants and selection', () => {
     beforeEach(() => {
       useConversationStore.setState({ draftConversation: null })
       useConversationSettingsStore.setState({ drafts: {} })
+      recentSenders = []
       draftMocks()
     })
 
     it('opens a draft in memory without writing to the database', async () => {
       const saved = createMockConversation('conv-saved', 'Saved')
-      const model = createMockModel('model-1', 'GPT')
-      useConversationStore.setState({ conversations: [saved], lastUsedModel: model })
+      useModelStore.setState({ models: [createMockModel('model-1', 'GPT')] })
+      recentSenders = [replySender('model', 'model-1')]
+      useConversationStore.setState({ conversations: [saved] })
 
       const draft = await useConversationStore.getState().openDraftConversation()
 
@@ -645,7 +737,9 @@ describe('useConversationStore participants and selection', () => {
         tool_ids: ['web_fetch'],
         model_parameter_preset_id: 'preset-1',
       }
-      useConversationStore.setState({ lastUsedModel: null, lastUsedAssistant: assistant })
+      useModelStore.setState({ models: [createMockModel('model-1', 'GPT')] })
+      useAssistantStore.setState({ assistants: [assistant] })
+      recentSenders = [replySender('assistant', 'assistant-1')]
 
       const draft = await useConversationStore.getState().openDraftConversation()
 
@@ -712,15 +806,86 @@ describe('useConversationStore participants and selection', () => {
       expect(writes()).toEqual([])
     })
 
-    it('drops the draft when another conversation is selected', async () => {
+    it('keeps the draft and its settings while another conversation is viewed', async () => {
       const draft = await useConversationStore.getState().openDraftConversation()
+      await useConversationSettingsStore.getState().setPermissionMode(draft.id, 'ask')
 
       await useConversationStore.getState().selectConversation('conv-saved')
 
-      expect(useConversationStore.getState().draftConversation).toBeNull()
+      expect(useConversationStore.getState().draftConversation?.id).toBe(draft.id)
       expect(useConversationStore.getState().currentConversation?.id).toBe('conv-saved')
-      expect(useConversationSettingsStore.getState().settings[draft.id]).toBeUndefined()
+      expect(useConversationSettingsStore.getState().settings[draft.id].permissionMode).toBe('ask')
       expect(writes()).toEqual([])
+    })
+
+    it('reopens the kept draft with the model picked in it', async () => {
+      useModelStore.setState({
+        models: [createMockModel('model-1', 'GPT'), createMockModel('model-2', 'Claude')],
+      })
+      recentSenders = [replySender('model', 'model-1')]
+      const draft = await useConversationStore.getState().openDraftConversation()
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-1')
+      useConversationStore.getState().setSelectedModel(createMockModel('model-2', 'Claude'))
+      useComposerDraftStore.getState().setText(draft.id, 'unsent question')
+
+      await useConversationStore.getState().selectConversation('conv-saved')
+      const reopened = await useConversationStore.getState().openDraftConversation()
+
+      expect(reopened.id).toBe(draft.id)
+      expect(useConversationStore.getState().currentConversation?.id).toBe(draft.id)
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-2')
+      expect(useComposerDraftStore.getState().drafts[draft.id]?.text).toBe('unsent question')
+    })
+
+    it('reopens the kept draft with the newest reply sender when nothing was picked', async () => {
+      useModelStore.setState({
+        models: [createMockModel('model-1', 'GPT'), createMockModel('model-2', 'Claude')],
+      })
+      recentSenders = [replySender('model', 'model-1')]
+      const draft = await useConversationStore.getState().openDraftConversation()
+
+      await useConversationStore.getState().selectConversation('conv-saved')
+      // A reply in another conversation came from a different model meanwhile
+      recentSenders = [replySender('model', 'model-2'), replySender('model', 'model-1')]
+      await useConversationStore.getState().openDraftConversation()
+
+      expect(useConversationStore.getState().currentConversation?.id).toBe(draft.id)
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-2')
+    })
+
+    it('follows a send whose reply is not saved yet', async () => {
+      useModelStore.setState({
+        models: [createMockModel('model-1', 'GPT'), createMockModel('model-2', 'Claude')],
+      })
+      recentSenders = [replySender('model', 'model-1')]
+      noteSentSelection({ kind: 'model', id: 'model-2' })
+
+      await useConversationStore.getState().openDraftConversation()
+
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-2')
+    })
+
+    it('prefers a saved reply that is newer than the last send', async () => {
+      useModelStore.setState({
+        models: [createMockModel('model-1', 'GPT'), createMockModel('model-2', 'Claude')],
+      })
+      noteSentSelection({ kind: 'model', id: 'model-2' })
+      // e.g. synced from another device after the send
+      recentSenders = [
+        { ...replySender('model', 'model-1'), last_reply_at: '2999-01-01T00:00:00Z' },
+      ]
+
+      await useConversationStore.getState().openDraftConversation()
+
+      expect(useConversationStore.getState().selectedModel?.id).toBe('model-1')
+    })
+
+    it('clears the selection when no reply sender is usable', async () => {
+      useConversationStore.setState({ selectedModel: createMockModel('model-1', 'GPT') })
+
+      await useConversationStore.getState().openDraftConversation()
+
+      expect(useConversationStore.getState().selectedModel).toBeNull()
     })
 
     it('ignores selecting the draft itself', async () => {

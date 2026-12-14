@@ -25,6 +25,8 @@ export interface UseAttachmentsReturn {
 }
 
 export interface UseAttachmentsOptions {
+  /** The conversation whose draft holds the attachments */
+  conversationId: string
   visionDisabled?: boolean
 }
 
@@ -32,12 +34,12 @@ export interface UseAttachmentsOptions {
  * Composite hook that manages all attachment-related functionality.
  * Combines state management, file selection, image selection, paste handling, and drag-and-drop.
  */
-export function useAttachments(options: UseAttachmentsOptions = {}): UseAttachmentsReturn {
-  const { visionDisabled = false } = options
+export function useAttachments(options: UseAttachmentsOptions): UseAttachmentsReturn {
+  const { conversationId, visionDisabled = false } = options
 
   // Core state management
   const { attachments, setAttachments, addAttachment, removeAttachment, clearAttachments } =
-    useAttachmentState()
+    useAttachmentState(conversationId)
 
   // File selection via native dialog
   const { handleFileSelect } = useFileSelect(setAttachments)

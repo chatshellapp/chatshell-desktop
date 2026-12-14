@@ -50,7 +50,7 @@ pub use conversation_settings::{
 };
 
 // Message
-pub use message::{CreateMessageRequest, Message, SiblingGroup};
+pub use message::{CreateMessageRequest, Message, ReplySender, SiblingGroup};
 
 // Attachments (user-provided files)
 pub use attachment::{

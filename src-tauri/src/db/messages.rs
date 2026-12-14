@@ -5,7 +5,8 @@ use uuid::Uuid;
 
 use super::Database;
 use crate::models::{
-    ConversationSearchResult, CreateMessageRequest, Message, MessageSearchResult, SiblingGroup,
+    ConversationSearchResult, CreateMessageRequest, Message, MessageSearchResult, ReplySender,
+    SiblingGroup,
 };
 use crate::search;
 use crate::tokenizer;
@@ -517,6 +518,36 @@ impl Database {
     /// message of the conversation grouped by `parent_id` (NULL = first
     /// turn), ordered `(created_at, id)`, keeping only groups with more
     /// than one member.
+    /// Models and assistants that wrote AI replies, newest reply first, one
+    /// entry per sender. Replies in deleted conversations and in leftover
+    /// translation scratch conversations do not count.
+    pub async fn recent_reply_senders(&self, limit: i64) -> Result<Vec<ReplySender>> {
+        let rows = sqlx::query(
+            "SELECT m.sender_type, m.sender_id, MAX(m.created_at) AS last_reply_at \
+             FROM messages m \
+             JOIN conversations c ON c.id = m.conversation_id \
+             WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND c.title <> ? \
+               AND m.sender_type IN ('model', 'assistant') \
+               AND m.sender_id IS NOT NULL \
+             GROUP BY m.sender_type, m.sender_id \
+             ORDER BY last_reply_at DESC \
+             LIMIT ?",
+        )
+        .bind(super::conversations::TRANSLATION_SCRATCH_TITLE)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(ReplySender {
+                    sender_type: row.try_get("sender_type")?,
+                    sender_id: row.try_get("sender_id")?,
+                    last_reply_at: row.try_get("last_reply_at")?,
+                })
+            })
+            .collect()
+    }
+
     pub async fn get_sibling_groups(&self, conversation_id: &str) -> Result<Vec<SiblingGroup>> {
         let rows: Vec<(Option<String>, String)> = sqlx::query_as(
             "SELECT parent_id, id FROM messages 
@@ -1213,5 +1244,70 @@ mod tests {
 
         assert!(db.get_message(&u1.id).await.unwrap().is_none());
         assert!(db.get_message(&a1.id).await.unwrap().is_none());
+    }
+
+    async fn sent_by(db: &Database, conv_id: &str, sender: (&str, Option<&str>), ts: &str) {
+        sqlx::query(
+            "INSERT INTO messages (id, conversation_id, sender_type, sender_id, content, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, 'x', ?, ?)",
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(conv_id)
+        .bind(sender.0)
+        .bind(sender.1)
+        .bind(ts)
+        .bind(ts)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn recent_reply_senders_lists_each_sender_by_its_newest_reply() {
+        let (db, _dir) = test_db().await;
+        let a = conv(&db).await;
+        let b = conv(&db).await;
+        sent_by(&db, &a, ("model", Some("m1")), "2026-01-01T00:00:01Z").await;
+        sent_by(&db, &b, ("assistant", Some("as1")), "2026-01-01T00:00:02Z").await;
+        sent_by(&db, &a, ("model", Some("m1")), "2026-01-01T00:00:03Z").await;
+        // User turns and replies without a sender never count
+        sent_by(&db, &a, ("user", None), "2026-01-01T00:00:04Z").await;
+        sent_by(&db, &a, ("assistant", None), "2026-01-01T00:00:05Z").await;
+
+        let senders = db.recent_reply_senders(10).await.unwrap();
+        let ids: Vec<_> = senders
+            .iter()
+            .map(|s| (s.sender_type.as_str(), s.sender_id.as_str()))
+            .collect();
+        assert_eq!(ids, vec![("model", "m1"), ("assistant", "as1")]);
+        assert_eq!(senders[0].last_reply_at, "2026-01-01T00:00:03Z");
+
+        assert_eq!(db.recent_reply_senders(1).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn recent_reply_senders_skips_deleted_and_translation_scratch_replies() {
+        let (db, _dir) = test_db().await;
+        let a = conv(&db).await;
+        let b = conv(&db).await;
+        sent_by(&db, &a, ("model", Some("m1")), "2026-01-01T00:00:01Z").await;
+        sent_by(&db, &b, ("model", Some("m2")), "2026-01-01T00:00:02Z").await;
+        db.delete_conversation(&b).await.unwrap();
+        let scratch = db
+            .create_conversation(crate::models::CreateConversationRequest {
+                id: None,
+                title: super::super::conversations::TRANSLATION_SCRATCH_TITLE.into(),
+            })
+            .await
+            .unwrap()
+            .id;
+        sent_by(&db, &scratch, ("model", Some("m3")), "2026-01-01T00:00:03Z").await;
+
+        let senders = db.recent_reply_senders(10).await.unwrap();
+        assert_eq!(senders.len(), 1);
+        assert_eq!(senders[0].sender_id, "m1");
+
+        db.delete_messages_in_conversation(&a).await.unwrap();
+        assert!(db.recent_reply_senders(10).await.unwrap().is_empty());
     }
 }

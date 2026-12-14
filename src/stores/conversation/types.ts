@@ -13,9 +13,6 @@ export interface ConversationStoreState {
   selectedModel: Model | null
   selectedAssistant: Assistant | null
 
-  // Track last used model/assistant for default selection
-  lastUsedModel: Model | null
-  lastUsedAssistant: Assistant | null
   isFirstConversationSinceStartup: boolean
 
   isLoading: boolean
@@ -40,7 +37,7 @@ export interface ConversationStoreActions {
   updateConversation: (id: string, title: string) => Promise<Conversation>
   deleteConversation: (id: string) => Promise<void>
   selectConversation: (id: string) => Promise<void>
-  // Show a new, unsaved conversation (reusing the current draft if one is open)
+  // Show the unsaved new conversation, reusing the one kept from before if any
   openDraftConversation: () => Promise<Conversation>
   // Save the draft with this id to the database; no-op for saved conversations
   saveDraftConversation: (id: string) => Promise<void>
@@ -57,7 +54,7 @@ export interface ConversationStoreActions {
   ) => Promise<void>
   removeParticipant: (participantId: string) => Promise<void>
 
-  // Selection actions
+  // Selection actions: a user pick, kept in the current conversation's draft
   setSelectedModel: (model: Model | null) => void
   setSelectedAssistant: (assistant: Assistant | null) => void
 

@@ -221,7 +221,8 @@ export function useAppInit() {
 
   // Land on a new draft conversation (the welcome screen) at launch and
   // whenever the current one goes away, e.g. after it is deleted. The model is
-  // the last used one or is picked by the default-model effect below.
+  // the one that wrote the most recent reply, else the default-model effect
+  // below picks one.
   useEffect(() => {
     if (!isInitialized || error || currentConversation) return
     useConversationStore
@@ -240,8 +241,12 @@ export function useAppInit() {
     const defaultModel = pickDefaultModel(models)
     if (!defaultModel) return
     logger.info('[useAppInit] Auto-selected default model after catalog change:', defaultModel.name)
-    conversationStore.setSelectedModel(defaultModel)
-    useConversationStore.setState({ isFirstConversationSinceStartup: false })
+    // A fallback, not the user's pick: it is not kept in the conversation's draft
+    useConversationStore.setState({
+      selectedModel: defaultModel,
+      selectedAssistant: null,
+      isFirstConversationSinceStartup: false,
+    })
   }, [models, currentConversation])
 
   return { isInitialized, error, keychainAvailable }

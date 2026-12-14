@@ -10,6 +10,7 @@ import type { Attachment } from './types'
 import type { Model } from '@/types'
 import { logger } from '@/lib/logger'
 import { requestSentMessageScroll } from '@/lib/transcript-scroll'
+import { noteSentSelection } from '@/stores/conversation/selection'
 
 interface UseSubmitHandlerOptions {
   input: string
@@ -281,6 +282,11 @@ export function useSubmitHandler({
       }
 
       addHistoryEntry(content)
+      noteSentSelection(
+        selectedAssistant
+          ? { kind: 'assistant', id: selectedAssistant.id }
+          : { kind: 'model', id: modelToUse.id }
+      )
 
       clearAttachments()
     } catch (error) {
