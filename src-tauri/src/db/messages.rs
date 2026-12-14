@@ -519,19 +519,21 @@ impl Database {
     /// turn), ordered `(created_at, id)`, keeping only groups with more
     /// than one member.
     /// Models and assistants that wrote AI replies, newest reply first, one
-    /// entry per sender. Replies in deleted conversations do not count.
+    /// entry per sender. Replies in deleted conversations and in leftover
+    /// translation scratch conversations do not count.
     pub async fn recent_reply_senders(&self, limit: i64) -> Result<Vec<ReplySender>> {
         let rows = sqlx::query(
             "SELECT m.sender_type, m.sender_id, MAX(m.created_at) AS last_reply_at \
              FROM messages m \
              JOIN conversations c ON c.id = m.conversation_id \
-             WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL \
+             WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND c.title <> ? \
                AND m.sender_type IN ('model', 'assistant') \
                AND m.sender_id IS NOT NULL \
              GROUP BY m.sender_type, m.sender_id \
              ORDER BY last_reply_at DESC \
              LIMIT ?",
         )
+        .bind(super::conversations::TRANSLATION_SCRATCH_TITLE)
         .bind(limit)
         .fetch_all(self.pool())
         .await?;
@@ -1284,13 +1286,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recent_reply_senders_skips_deleted_replies_and_conversations() {
+    async fn recent_reply_senders_skips_deleted_and_translation_scratch_replies() {
         let (db, _dir) = test_db().await;
         let a = conv(&db).await;
         let b = conv(&db).await;
         sent_by(&db, &a, ("model", Some("m1")), "2026-01-01T00:00:01Z").await;
         sent_by(&db, &b, ("model", Some("m2")), "2026-01-01T00:00:02Z").await;
         db.delete_conversation(&b).await.unwrap();
+        let scratch = db
+            .create_conversation(crate::models::CreateConversationRequest {
+                id: None,
+                title: super::super::conversations::TRANSLATION_SCRATCH_TITLE.into(),
+            })
+            .await
+            .unwrap()
+            .id;
+        sent_by(&db, &scratch, ("model", Some("m3")), "2026-01-01T00:00:03Z").await;
 
         let senders = db.recent_reply_senders(10).await.unwrap();
         assert_eq!(senders.len(), 1);
