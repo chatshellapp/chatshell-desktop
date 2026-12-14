@@ -18,59 +18,6 @@ const MCP_OAUTH_CLIENT_ID: &str = oauth::FALLBACK_CLIENT_ID;
 /// The name this app registers under (RFC 7591 `client_name`).
 const MCP_OAUTH_CLIENT_NAME: &str = "ChatShell Desktop";
 
-/// `McpTokenStore` backed by the `tools` table: refreshed grants are written
-/// with the same columns and config JSON shape `complete_mcp_oauth` uses, so
-/// they sync to other devices like a fresh sign-in.
-pub struct DbMcpTokenStore {
-    db: crate::db::Database,
-}
-
-impl DbMcpTokenStore {
-    pub fn new(db: crate::db::Database) -> Self {
-        Self { db }
-    }
-}
-
-#[async_trait::async_trait]
-impl crate::mcp::McpTokenStore for DbMcpTokenStore {
-    async fn load(&self, server_id: &str) -> anyhow::Result<Tool> {
-        self.db.get_tool(server_id).await
-    }
-
-    async fn save_grant(
-        &self,
-        server_id: &str,
-        token: crate::mcp::TokenUpdate,
-        metadata: OAuthMetadata,
-    ) -> anyhow::Result<Tool> {
-        match token {
-            crate::mcp::TokenUpdate::Keep => {}
-            crate::mcp::TokenUpdate::Set(encrypted) => {
-                self.db
-                    .set_tool_auth_token(server_id, Some(&encrypted))
-                    .await?
-            }
-            crate::mcp::TokenUpdate::Clear => self.db.set_tool_auth_token(server_id, None).await?,
-        }
-        let tool = self.db.get_tool(server_id).await?;
-        let mut config = tool.parse_mcp_config().unwrap_or_else(McpConfig::http);
-        config.oauth_metadata = Some(metadata);
-        self.db
-            .update_tool(
-                server_id,
-                CreateToolRequest {
-                    name: tool.name.clone(),
-                    r#type: tool.r#type.clone(),
-                    endpoint: tool.endpoint.clone(),
-                    config: Some(config.to_json()?),
-                    description: tool.description.clone(),
-                    is_enabled: Some(tool.is_enabled),
-                },
-            )
-            .await
-    }
-}
-
 /// State for a pending OAuth flow (stored in AppState.pending_oauth)
 pub struct PendingOAuthState {
     pub rx: oneshot::Receiver<(String, String)>,
