@@ -1507,10 +1507,18 @@ async fn run_agent_stream<R: tauri::Runtime>(
         .await
         .remove(&reply_id);
 
-    let Some(recorded) = recorded else {
+    // A reply whose row could not be written was not saved at all.
+    let unsaved = match &recorded {
+        None => Some("Failed to save message".to_string()),
+        Some(recorded) => recorded
+            .error
+            .as_ref()
+            .map(|error| format!("Failed to save message: {error}")),
+    };
+    let (Some(recorded), None) = (recorded, &unsaved) else {
         let error_payload = serde_json::json!({
             "conversation_id": conversation_id_clone,
-            "error": "Failed to save message",
+            "error": unsaved.unwrap_or_default(),
         });
         let _ = app.emit("chat-error", error_payload);
         let mut tasks = state_clone.generation_tasks.write().await;
