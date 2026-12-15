@@ -11,7 +11,7 @@ use std::fmt;
 use chatshell_agent_core::tools::{UrlByteFetcher, UrlBytes};
 use futures::StreamExt;
 use futures::future::BoxFuture;
-use rig::agent::tool::Tool;
+use rig::tool::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -229,7 +229,7 @@ impl Tool for WebFetchTool {
 
     async fn call(
         &self,
-        _context: &mut rig::agent::tool::ToolContext,
+        _context: &mut rig::tool::ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         tracing::info!(
@@ -336,7 +336,7 @@ impl Tool for WebFetchTool {
 mod tests {
     use super::*;
     use crate::web_fetch::FetchMode;
-    use rig::agent::tool::ToolContext;
+    use rig::tool::ToolContext;
     use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

@@ -124,10 +124,7 @@ pub async fn stream_agent_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rig::completion::FinishReason;
-    use rig::message::{AssistantContent, DocumentSourceKind, Image, Reasoning};
-    use std::collections::VecDeque;
-    use std::convert::Infallible;
+    use rig::message::{AssistantContent, DocumentSourceKind, Image};
     use std::sync::{Arc, Mutex};
 
     use crate::llm::permission::{
@@ -136,162 +133,14 @@ mod tests {
     };
     use chatshell_agent_core::permission::PermissionMode;
     use rig::agent::AgentBuilder;
-    use rig::completion::{
-        CompletionError, CompletionModel, CompletionRequest, CompletionResponse, Usage,
-    };
-    use rig::message::{ImageMediaType, ReasoningContent};
-    use rig::streaming::{
-        RawStreamingChoice, RawStreamingToolCall, StreamFinal, StreamPartId,
-        StreamingCompletionResponse, WireId,
-    };
-    use rig::tool::{Tool, ToolContext};
-    use serde::Deserialize;
+    use rig::message::ImageMediaType;
     use serde_json::json;
     use std::collections::HashMap;
-    /// One raw provider event, yielded by the scripted model in order.
-    type MockEvent = Result<RawStreamingChoice, CompletionError>;
 
-    fn text_event(text: &str) -> MockEvent {
-        Ok(RawStreamingChoice::Message(text.to_string()))
-    }
-
-    fn reasoning_delta_event(id: &str, text: &str) -> MockEvent {
-        Ok(RawStreamingChoice::ReasoningDelta {
-            id: StreamPartId::wire(id),
-            provider_id: None,
-            reasoning: text.to_string(),
-        })
-    }
-
-    /// A wire-sent reasoning block end restating the whole block text — the
-    /// shape Anthropic emits at `content_block_stop` after thinking deltas.
-    fn reasoning_restatement_event(id: &str, text: &str) -> MockEvent {
-        Ok(RawStreamingChoice::ReasoningEnd {
-            id: StreamPartId::wire(id),
-            reasoning: Some(Reasoning {
-                id: None,
-                content: vec![ReasoningContent::Text {
-                    text: text.to_string(),
-                    signature: None,
-                }],
-            }),
-            signature: None,
-            wire_sent: true,
-        })
-    }
-
-    fn reasoning_block_event(id: &str, content: ReasoningContent) -> MockEvent {
-        Ok(RawStreamingChoice::Reasoning {
-            id: StreamPartId::wire(id),
-            provider_id: None,
-            content,
-        })
-    }
-
-    fn tool_call_event(call_id: &str, name: &str, arguments: serde_json::Value) -> MockEvent {
-        Ok(RawStreamingChoice::ToolCall(RawStreamingToolCall {
-            id: StreamPartId::wire(call_id),
-            tool_id: WireId::new(call_id),
-            internal_call_id: format!("internal-{call_id}"),
-            call_id: Some(call_id.to_string()),
-            name: name.to_string(),
-            arguments,
-            signature: None,
-            additional_params: None,
-        }))
-    }
-
-    fn final_event() -> MockEvent {
-        Ok(RawStreamingChoice::FinalResponse(StreamFinal::new(
-            "mock",
-            Usage::new(),
-        )))
-    }
-
-    fn length_final_event() -> MockEvent {
-        Ok(RawStreamingChoice::FinalResponse(
-            StreamFinal::new("mock", Usage::new()).with_finish_reason(FinishReason::Length),
-        ))
-    }
-
-    fn error_event(message: &str) -> MockEvent {
-        Err(CompletionError::ProviderError(message.to_string()))
-    }
-
-    /// Deterministic offline completion model: each model call pops the next
-    /// scripted turn of raw provider events. Being called more times than
-    /// scripted fails the test.
-    struct ScriptedModel {
-        turns: Arc<Mutex<VecDeque<Vec<MockEvent>>>>,
-    }
-
-    impl CompletionModel for ScriptedModel {
-        async fn completion(
-            &self,
-            _request: CompletionRequest,
-        ) -> Result<CompletionResponse, CompletionError> {
-            Err(CompletionError::ResponseError(
-                "non-streaming completion is not scripted".to_string(),
-            ))
-        }
-
-        async fn stream(
-            &self,
-            _request: CompletionRequest,
-        ) -> Result<StreamingCompletionResponse, CompletionError> {
-            let events = self
-                .turns
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("scripted model was called more times than scripted");
-            Ok(StreamingCompletionResponse::stream(
-                "mock",
-                Box::pin(futures::stream::iter(events)),
-            ))
-        }
-    }
-
-    #[derive(Deserialize)]
-    struct EchoArgs {
-        text: String,
-    }
-
-    /// Minimal registered tool whose result ("echo: <text>") is recognizable
-    /// in the tool-result chunks observed through the callback.
-    struct EchoTool;
-
-    impl Tool for EchoTool {
-        const NAME: &'static str = "echo";
-        type Args = EchoArgs;
-        type Output = String;
-        type Error = Infallible;
-
-        fn description(&self) -> String {
-            "Echo the text argument back".to_string()
-        }
-
-        fn parameters(&self) -> serde_json::Value {
-            json!({
-                "type": "object",
-                "properties": { "text": { "type": "string" } },
-                "required": ["text"]
-            })
-        }
-
-        async fn call(
-            &self,
-            _context: &mut ToolContext,
-            args: EchoArgs,
-        ) -> Result<String, Infallible> {
-            Ok(format!("echo: {}", args.text))
-        }
-    }
+    use crate::llm::test_support::*;
 
     fn build_agent(turns: Vec<Vec<MockEvent>>, with_echo_tool: bool) -> Agent {
-        let model = ScriptedModel {
-            turns: Arc::new(Mutex::new(turns.into())),
-        };
+        let model = scripted_model(turns);
         if with_echo_tool {
             AgentBuilder::new(model).tool(EchoTool).build()
         } else {
@@ -365,9 +214,7 @@ mod tests {
         mode: PermissionMode,
         auto_answer: Option<ApprovalDecision>,
     ) -> Agent {
-        let model = ScriptedModel {
-            turns: Arc::new(Mutex::new(turns.into())),
-        };
+        let model = scripted_model(turns);
         let registry = ApprovalRegistry::new();
         let grants: GrantStore = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let emitter: PermissionEmitter = {
@@ -434,19 +281,14 @@ mod tests {
                 } => format!("finished {tool_call_id} {}", duration_ms.is_some()),
             });
         }));
-        let model = ScriptedModel {
-            turns: Arc::new(Mutex::new(
-                vec![
-                    vec![
-                        tool_call_event("call-1", "echo", json!({"text": "one"})),
-                        tool_call_event("call-2", "echo", json!({"text": "two"})),
-                        final_event(),
-                    ],
-                    vec![text_event("done"), final_event()],
-                ]
-                .into(),
-            )),
-        };
+        let model = scripted_model(vec![
+            vec![
+                tool_call_event("call-1", "echo", json!({"text": "one"})),
+                tool_call_event("call-2", "echo", json!({"text": "two"})),
+                final_event(),
+            ],
+            vec![text_event("done"), final_event()],
+        ]);
         let agent = AgentBuilder::new(model)
             .add_hook(hook)
             .tool(EchoTool)
@@ -559,7 +401,7 @@ mod tests {
             data: DocumentSourceKind::Base64(data.to_string()),
             media_type,
             detail: None,
-            additional_params: None,
+            native: None,
         })
     }
 
@@ -613,7 +455,7 @@ mod tests {
             data: DocumentSourceKind::Url("https://example.test/a.png".to_string()),
             media_type: Some(ImageMediaType::PNG),
             detail: None,
-            additional_params: None,
+            native: None,
         })];
         assert_eq!(
             image_data_urls(&content),
@@ -629,13 +471,13 @@ mod tests {
                 data: DocumentSourceKind::FileId("file-1".to_string()),
                 media_type: Some(ImageMediaType::PNG),
                 detail: None,
-                additional_params: None,
+                native: None,
             }),
             AssistantContent::Image(Image {
                 data: DocumentSourceKind::Raw(vec![1, 2, 3]),
                 media_type: None,
                 detail: None,
-                additional_params: None,
+                native: None,
             }),
             base64_image("aGk=", Some(ImageMediaType::PNG)),
         ];
@@ -752,37 +594,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reasoning_block_replaces_divergent_delta_text() {
-        // A completed block whose text differs from its deltas supersedes
-        // them in the aggregated thinking content.
+    async fn reasoning_block_end_closes_the_streamed_part_once() {
+        // rig's decoder owns a block's final text: the block that closes a
+        // part streamed as deltas ends it with what was streamed, and is
+        // neither re-emitted nor appended to the thinking content.
         let (result, chunks) = record(
             vec![vec![
                 reasoning_delta_event("r1", "par"),
-                reasoning_restatement_event("r1", "partial final"),
+                reasoning_delta_event("r1", "tial"),
+                reasoning_restatement_event("r1", "partial"),
                 final_event(),
             ]],
             false,
         )
         .await;
         let response = result.expect("stream should succeed");
-        assert_eq!(response.thinking_content, Some("partial final".to_string()));
-        assert_eq!(chunks, vec![Chunk::Reasoning("par".into())]);
+        assert_eq!(response.thinking_content, Some("partial".to_string()));
+        assert_eq!(
+            chunks,
+            vec![
+                Chunk::Reasoning("par".into()),
+                Chunk::Reasoning("tial".into())
+            ]
+        );
     }
 
     #[tokio::test]
     async fn standalone_reasoning_blocks_stream_once_in_order() {
         let (result, chunks) = record(
             vec![vec![
-                reasoning_block_event(
-                    "r2",
-                    ReasoningContent::Text {
-                        text: "plain".to_string(),
-                        signature: None,
-                    },
-                ),
-                reasoning_block_event("r3", ReasoningContent::Summary("summed".to_string())),
-                // Encrypted payloads carry no displayable text.
-                reasoning_block_event("r4", ReasoningContent::Encrypted("opaque".to_string())),
+                reasoning_block_event("r2", "plain"),
+                reasoning_block_event("r3", "summed"),
                 text_event("ok"),
                 final_event(),
             ]],
@@ -841,7 +683,7 @@ mod tests {
                 Chunk::Text("Checking.".into()),
                 Chunk::ToolCall {
                     id: "call-1".into(),
-                    call_id: Some("call-1".into()),
+                    call_id: None,
                     name: "echo".into(),
                     input: r#"{"text":"hi"}"#.into(),
                 },
@@ -875,13 +717,13 @@ mod tests {
             vec![
                 Chunk::ToolCall {
                     id: "call-1".into(),
-                    call_id: Some("call-1".into()),
+                    call_id: None,
                     name: "echo".into(),
                     input: r#"{"text":"first"}"#.into(),
                 },
                 Chunk::ToolCall {
                     id: "call-2".into(),
-                    call_id: Some("call-2".into()),
+                    call_id: None,
                     name: "echo".into(),
                     input: r#"{"text":"second"}"#.into(),
                 },

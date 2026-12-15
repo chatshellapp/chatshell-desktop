@@ -44,7 +44,7 @@ There are several ways you can contribute:
 
 - Node.js 20+
 - pnpm
-- Rust 1.85+ (edition 2024); use a current stable toolchain for dependency compatibility
+- Rust 1.97+ (edition 2024; rig 0.47 requires 1.97); use a current stable toolchain for dependency compatibility
 - Platform build dependencies for Tauri 2
 - The `chatshell-agent` repository checked out alongside `chatshell-desktop`; the Rust backend depends on `../chatshell-agent/crates/chatshell-agent-core`
 

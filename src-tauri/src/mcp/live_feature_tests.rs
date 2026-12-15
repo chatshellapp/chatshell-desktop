@@ -196,7 +196,7 @@ async fn tool_use(
     args: serde_json::Value,
 ) -> Result<String, String> {
     use chatshell_agent_core::tools::{McpClientEntry, McpToolUseTool};
-    use rig::agent::tool::Tool as _;
+    use rig::tool::Tool as _;
     let entry = McpClientEntry {
         server_name: server.to_string(),
         peer: conn.client.clone(),
@@ -209,7 +209,7 @@ async fn tool_use(
     let tool_use = McpToolUseTool::new(Arc::new(tokio::sync::RwLock::new(map)));
     tool_use
         .call(
-            &mut rig::agent::tool::ToolContext::default(),
+            &mut rig::tool::ToolContext::default(),
             serde_json::from_value(serde_json::json!({
                 "server": server, "tool": tool, "arguments": args
             }))

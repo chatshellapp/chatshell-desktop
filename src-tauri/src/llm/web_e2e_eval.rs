@@ -24,7 +24,7 @@
 
 #[cfg(test)]
 mod tests {
-    use rig::agent::tool::{Tool, ToolContext};
+    use rig::tool::{Tool, ToolContext};
 
     use crate::llm::tools::{WebFetchArgs, WebFetchTool, WebSearchArgs, WebSearchTool};
 

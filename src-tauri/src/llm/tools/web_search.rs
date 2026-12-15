@@ -3,7 +3,7 @@
 //! Allows the AI to actively search the web for information.
 //! This tool wraps the existing web_search module functionality.
 
-use rig::agent::tool::Tool;
+use rig::tool::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -93,7 +93,7 @@ impl Tool for WebSearchTool {
 
     async fn call(
         &self,
-        _context: &mut rig::agent::tool::ToolContext,
+        _context: &mut rig::tool::ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         tracing::info!(
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn parameters_do_not_expose_engine_selection() {
         let tool = WebSearchTool::new();
-        let params = rig::agent::tool::Tool::parameters(&tool);
+        let params = rig::tool::Tool::parameters(&tool);
         let properties = params
             .get("properties")
             .and_then(|value| value.as_object())
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn description_documents_fallback_and_web_fetch_steering() {
         let tool = WebSearchTool::new();
-        let desc = rig::agent::tool::Tool::description(&tool);
+        let desc = rig::tool::Tool::description(&tool);
         assert!(desc.contains("fall back automatically"), "desc: {desc}");
         assert!(desc.contains("web_fetch"), "desc: {desc}");
     }

@@ -63,8 +63,8 @@ dirs = "5"
 shell-words = "1"
 nanoid = "0.4"
 
-# LLM framework (0.42 facade: rig-core portable contracts + rig-agent runtime)
-rig = "0.42"
+# LLM framework (0.47 facade: rig-core portable contracts + rig-agent runtime)
+rig = "0.47.2"
 # MCP SDK, used directly (no rig `rmcp` bridge: our mcp_tool_use is a plain
 # rig tool). Default features pull in server-side dependencies.
 rmcp = { version = "3.11", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-child-process"] }
@@ -116,6 +116,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 
 [dev-dependencies]
 tempfile = "3"
+# Scripted mock completion models for the streaming tests.
+rig = { version = "0.47.2", features = ["test-utils"] }
 zstd = "0.13"
 rusqlite = { version = "0.32", features = ["bundled"] }
 tauri = { version = "2", features = ["test"] }

@@ -30,6 +30,8 @@ pub mod perplexity;
 #[cfg(test)]
 mod provider_smoke_eval;
 pub mod references;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod together;
 pub mod tool_progress;
 pub mod tools;
@@ -162,6 +164,7 @@ pub async fn call_provider(
     // Convert ChatMessages to rig Message format
     let mut chat_history: Vec<RigMessage> = Vec::new();
     let mut current_prompt: Option<RigMessage> = None;
+    let mut tool_call_names = crate::llm::agent_builder::ToolCallNames::default();
 
     for (i, msg) in messages.iter().enumerate() {
         let is_last = i == messages.len() - 1;
@@ -169,6 +172,7 @@ pub async fn call_provider(
             "user" => build_user_message(&msg.content, &msg.images, &msg.files),
             "assistant" => {
                 if !msg.tool_calls.is_empty() {
+                    tool_call_names.record(&msg.tool_calls);
                     build_assistant_message_with_tool_calls(
                         &msg.content,
                         &msg.tool_calls,
@@ -180,7 +184,9 @@ pub async fn call_provider(
             }
             "tool" => {
                 let tc_id = msg.tool_call_id.as_deref().unwrap_or("");
-                build_tool_result_message(tc_id, msg.tool_result_call_id.as_deref(), &msg.content)
+                let call_id = msg.tool_result_call_id.as_deref();
+                let name = tool_call_names.get(tc_id, call_id);
+                build_tool_result_message(tc_id, call_id, name, &msg.content)
             }
             "system" => {
                 if system_prompt.is_some() {

@@ -39,12 +39,10 @@
 //!
 //! Gateways without a Responses implementation answer POST {base}/responses
 //! with 404/405; the responses-wire test skips on that signature. A decode
-//! error on a live stream stays a hard failure. Known rig 0.42 limitation
-//! (not worked around): on tool-free Responses requests some gateways reply
-//! `"tools": null` in response.created, which rig's non-Option `Vec` cannot
-//! decode (OpenAI omits the field). With tools attached the response carries
-//! a tools array and the stream decodes — verified end to end by the agent
-//! tool loop below.
+//! error on a live stream stays a hard failure. rig 0.47's value-based
+//! Responses decoder reads gateway quirks rig 0.42 failed on (`"tools":
+//! null` in response.created, `"text": {}` without `format`); the core's
+//! `agent::wire_tests` pin both.
 //!
 //! Full agent tool loop (the model must issue a bash tool call that really
 //! executes, then read the result back). The wire follows the provider
@@ -346,8 +344,7 @@ async fn provider_smoke_agent_tool_loop() {
     use futures::StreamExt;
     use rig::agent::MultiTurnStreamItem;
     use rig::message::UserContent;
-    use rig::prelude::StreamingChat;
-    use rig::streaming::StreamedAssistantContent;
+    use rig::streaming::{Item, StreamEvent};
 
     use super::agent_builder::{AgentConfig, create_provider_agent};
 
@@ -400,16 +397,14 @@ async fn provider_smoke_agent_tool_loop() {
     };
 
     let mut text = String::new();
-    let mut stream = agent
-        .stream_chat(prompt, Vec::<rig::completion::Message>::new())
-        .max_turns(20)
-        .await;
+    let mut stream = agent.prompt(prompt).max_turns(20).stream();
     tokio::time::timeout(std::time::Duration::from_secs(180), async {
         while let Some(item) = stream.next().await {
             match item {
-                Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Text(
-                    delta,
-                ))) => text.push_str(&delta.text),
+                Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
+                    text: delta,
+                    ..
+                }))) => text.push_str(&delta),
                 Ok(_) => {}
                 Err(error) => panic!("agent loop stream error: {error}"),
             }

@@ -1138,6 +1138,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
     // Convert ChatMessages to rig's Message format for history
     let mut chat_history: Vec<RigMessage> = Vec::new();
     let mut current_prompt: Option<RigMessage> = None;
+    let mut tool_call_names = crate::llm::agent_builder::ToolCallNames::default();
 
     for (i, msg) in chat_messages.iter().enumerate() {
         let is_last = i == chat_messages.len() - 1;
@@ -1145,6 +1146,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
             "user" => build_user_message(&msg.content, &msg.images, &msg.files),
             "assistant" => {
                 if !msg.tool_calls.is_empty() {
+                    tool_call_names.record(&msg.tool_calls);
                     build_assistant_message_with_tool_calls(
                         &msg.content,
                         &msg.tool_calls,
@@ -1156,7 +1158,9 @@ async fn run_agent_stream<R: tauri::Runtime>(
             }
             "tool" => {
                 let tc_id = msg.tool_call_id.as_deref().unwrap_or("");
-                build_tool_result_message(tc_id, msg.tool_result_call_id.as_deref(), &msg.content)
+                let call_id = msg.tool_result_call_id.as_deref();
+                let name = tool_call_names.get(tc_id, call_id);
+                build_tool_result_message(tc_id, call_id, name, &msg.content)
             }
             "system" => {
                 if system_prompt_provided {
@@ -2353,23 +2357,19 @@ mod tests {
     use crate::llm::tools::BashSessionManager;
     use crate::mcp::McpConnectionManager;
     use crate::models::CreateConversationRequest;
-    use std::collections::VecDeque;
     use std::convert::Infallible;
     use tauri::Listener;
     use tokio_util::sync::CancellationToken as TestCancellationToken;
 
     use rig::agent::AgentBuilder;
-    use rig::completion::{
-        CompletionError, CompletionModel, CompletionRequest, CompletionResponse, Usage,
-    };
-    use rig::message::{AssistantContent, ReasoningContent, UserContent};
-    use rig::streaming::{
-        RawStreamingChoice, RawStreamingToolCall, StreamFinal, StreamPartId,
-        StreamingCompletionResponse, WireId,
-    };
+    use rig::message::{AssistantContent, UserContent};
     use rig::tool::{Tool, ToolContext};
-    use serde::Deserialize;
     use serde_json::json;
+
+    use crate::llm::test_support::{
+        EchoArgs, EchoTool, MockEvent, ScriptedModel, error_event, final_event,
+        reasoning_delta_event, scripted_model, text_event, tool_call_event,
+    };
 
     /// Every event `run_agent_stream` can emit (the streaming half of the
     /// frontend wire contract; the other events come from sibling modules).
@@ -2385,141 +2385,18 @@ mod tests {
         "chat-complete",
     ];
 
-    type MockEvent = Result<RawStreamingChoice, CompletionError>;
-
-    fn text_event(text: &str) -> MockEvent {
-        Ok(RawStreamingChoice::Message(text.to_string()))
-    }
-
-    fn reasoning_delta_event(id: &str, text: &str) -> MockEvent {
-        Ok(RawStreamingChoice::ReasoningDelta {
-            id: StreamPartId::wire(id),
-            provider_id: None,
-            reasoning: text.to_string(),
-        })
-    }
-
-    fn tool_call_event(call_id: &str, name: &str, arguments: serde_json::Value) -> MockEvent {
-        Ok(RawStreamingChoice::ToolCall(RawStreamingToolCall {
-            id: StreamPartId::wire(call_id),
-            tool_id: WireId::new(call_id),
-            internal_call_id: format!("internal-{call_id}"),
-            call_id: Some(call_id.to_string()),
-            name: name.to_string(),
-            arguments,
-            signature: None,
-            additional_params: None,
-        }))
-    }
-
-    fn final_event() -> MockEvent {
-        Ok(RawStreamingChoice::FinalResponse(StreamFinal::new(
-            "mock",
-            Usage::new(),
-        )))
-    }
-
-    fn error_event(message: &str) -> MockEvent {
-        Err(CompletionError::ProviderError(message.to_string()))
-    }
-
-    /// Deterministic offline completion model: each call pops the next
-    /// scripted turn of raw provider events and records the request so
-    /// tests can inspect what the pipeline sent.
-    struct ScriptedModel {
-        turns: std::sync::Arc<std::sync::Mutex<VecDeque<Vec<MockEvent>>>>,
-        requests: std::sync::Arc<std::sync::Mutex<Vec<CompletionRequest>>>,
-    }
-
-    impl CompletionModel for ScriptedModel {
-        async fn completion(
-            &self,
-            _request: CompletionRequest,
-        ) -> Result<CompletionResponse, CompletionError> {
-            Err(CompletionError::ResponseError(
-                "non-streaming completion is not scripted".to_string(),
-            ))
-        }
-
-        async fn stream(
-            &self,
-            request: CompletionRequest,
-        ) -> Result<StreamingCompletionResponse, CompletionError> {
-            self.requests.lock().unwrap().push(request);
-            let events = self
-                .turns
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("scripted model was called more times than scripted");
-            Ok(StreamingCompletionResponse::stream(
-                "mock",
-                Box::pin(futures::stream::iter(events)),
-            ))
-        }
-    }
-
-    fn scripted_agent(
-        turns: Vec<Vec<MockEvent>>,
-    ) -> (
-        Agent,
-        std::sync::Arc<std::sync::Mutex<Vec<CompletionRequest>>>,
-    ) {
-        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let model = ScriptedModel {
-            turns: std::sync::Arc::new(std::sync::Mutex::new(turns.into())),
-            requests: requests.clone(),
-        };
-        (AgentBuilder::new(model).build(), requests)
+    /// An agent over a scripted model; the model records each request.
+    fn scripted_agent(turns: Vec<Vec<MockEvent>>) -> (Agent, ScriptedModel) {
+        let model = scripted_model(turns);
+        (AgentBuilder::new(model.clone()).build(), model)
     }
 
     fn scripted_agent_with_tool<T: Tool + 'static>(
         turns: Vec<Vec<MockEvent>>,
         tool: T,
-    ) -> (
-        Agent,
-        std::sync::Arc<std::sync::Mutex<Vec<CompletionRequest>>>,
-    ) {
-        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let model = ScriptedModel {
-            turns: std::sync::Arc::new(std::sync::Mutex::new(turns.into())),
-            requests: requests.clone(),
-        };
-        (AgentBuilder::new(model).tool(tool).build(), requests)
-    }
-
-    #[derive(Deserialize)]
-    struct EchoArgs {
-        text: String,
-    }
-
-    struct EchoTool;
-
-    impl Tool for EchoTool {
-        const NAME: &'static str = "echo";
-        type Args = EchoArgs;
-        type Output = String;
-        type Error = Infallible;
-
-        fn description(&self) -> String {
-            "Echo the text argument back".to_string()
-        }
-
-        fn parameters(&self) -> serde_json::Value {
-            json!({
-                "type": "object",
-                "properties": { "text": { "type": "string" } },
-                "required": ["text"]
-            })
-        }
-
-        async fn call(
-            &self,
-            _context: &mut ToolContext,
-            args: EchoArgs,
-        ) -> Result<String, Infallible> {
-            Ok(format!("echo: {}", args.text))
-        }
+    ) -> (Agent, ScriptedModel) {
+        let model = scripted_model(turns);
+        (AgentBuilder::new(model.clone()).tool(tool).build(), model)
     }
 
     /// Cancels the generation token when invoked, then echoes — simulates a
@@ -3254,7 +3131,14 @@ mod tests {
             "cancelled call must be answered by a tool message, got: {chat_messages:?}"
         );
 
-        let (agent2, requests) = scripted_agent(vec![vec![text_event("ok"), final_event()]]);
+        // The next turn's agent registers the replayed call's tool, as the
+        // app's does; rig flattens tool history a request has no tools for.
+        let (agent2, requests) = scripted_agent_with_tool(
+            vec![vec![text_event("ok"), final_event()]],
+            CancellingEchoTool {
+                cancel: TestCancellationToken::new(),
+            },
+        );
         let ctx2 = AgentStreamContext {
             conversation_id: conv_id.clone(),
             content: "again".into(),
@@ -3282,13 +3166,14 @@ mod tests {
         .await;
 
         // The wire history the model received answers the call too.
-        let requests = requests.lock().unwrap();
+        let requests = requests.requests();
         assert_eq!(requests.len(), 1);
         let wire_call_ids: Vec<String> = requests[0]
             .chat_history
             .iter()
-            .flat_map(|m| match m {
-                RigMessage::Assistant { content, .. } => content
+            .flat_map(|m| match m.as_ref() {
+                RigMessage::Assistant(message) => message
+                    .content
                     .iter()
                     .filter_map(|item| match item {
                         AssistantContent::ToolCall(tc) => Some(tc.id.to_string()),
@@ -3300,7 +3185,7 @@ mod tests {
             .collect();
         assert_eq!(wire_call_ids.len(), 1);
         assert!(
-            requests[0].chat_history.iter().any(|m| match m {
+            requests[0].chat_history.iter().any(|m| match m.as_ref() {
                 RigMessage::User { content } => content.iter().any(
                     |item| matches!(item, UserContent::ToolResult(tr) if tr.call.to_string() == wire_call_ids[0]),
                 ),
@@ -3353,12 +3238,12 @@ mod tests {
         assert_eq!(warning.payload["annotated"], false);
 
         // The request sent to the (scripted) model carries no image content.
-        let requests = requests.lock().unwrap();
+        let requests = requests.requests();
         assert_eq!(requests.len(), 1);
         let image_count = requests[0]
             .chat_history
             .iter()
-            .map(|m| match m {
+            .map(|m| match m.as_ref() {
                 RigMessage::User { content } => content
                     .iter()
                     .filter(|item| matches!(item, UserContent::Image(_)))

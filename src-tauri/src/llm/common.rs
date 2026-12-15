@@ -1,6 +1,6 @@
 use rig::message::{
-    Document, DocumentMediaType, DocumentSourceKind, Image, ImageDetail, ImageMediaType,
-    UserContent,
+    DocumentContent, DocumentData, DocumentMediaType, DocumentSourceKind, Image, ImageDetail,
+    ImageMediaType, UserContent,
 };
 
 use crate::llm::{FileData, ImageData};
@@ -159,8 +159,8 @@ pub fn build_user_content(
         } else {
             mime_to_document_media_type(&file.media_type)
         };
-        let document = Document {
-            data: DocumentSourceKind::String(file_content),
+        let document = DocumentContent {
+            data: DocumentData::Text(file_content),
             media_type,
             additional_params: None,
         };
@@ -173,7 +173,7 @@ pub fn build_user_content(
             data: DocumentSourceKind::Base64(img.base64.clone()),
             media_type: mime_to_image_media_type(&img.media_type),
             detail: Some(ImageDetail::Auto),
-            additional_params: None,
+            native: None,
         };
         contents.push(UserContent::Image(image));
     }
@@ -296,8 +296,10 @@ mod tests {
         }];
 
         let content = build_user_content("Summarize", &[], &files);
-        let messages = rig::providers::openai::completion::user_content_to_messages(content)
-            .expect("PDF text content must convert for chat completions");
+        let messages =
+            crate::llm::test_support::chat_completions_messages(vec![std::sync::Arc::new(
+                rig::completion::Message::User { content },
+            )]);
         let wire = serde_json::to_string(&messages).unwrap();
 
         assert!(wire.contains("Extracted PDF text"), "wire: {wire}");

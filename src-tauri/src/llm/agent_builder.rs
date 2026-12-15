@@ -9,18 +9,23 @@ use std::sync::Arc;
 use anyhow::Result;
 use chatshell_agent_core::provider_catalog;
 use rig::agent::{Agent, AgentBuilder};
-use rig::client::{AgentClientExt, CompletionClient, Nothing};
 use rig::completion::Message;
-use rig::message::AssistantContent;
-use rig::providers::{
-    azure, cohere, deepseek, gemini, groq, hyperbolic, mira, mistral, moonshot, ollama, openai,
-    openrouter, perplexity, together, xai,
+use rig::message::{AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName};
+use rig::operation::Completion;
+use rig::providers::cohere::CohereConfig;
+use rig::providers::gemini::GeminiConfig;
+use rig::providers::ollama::{self, OllamaConfig};
+use rig::providers::openai::OpenAIConfig;
+use rig::providers::openai::wire::{
+    AZURE, DEEPSEEK, Dialect, GROQ, HYPERBOLIC, MIRA, MISTRAL, MOONSHOT, OPENROUTER, PERPLEXITY,
+    TOGETHER,
 };
+use rig::{DynModel, Model};
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
 use crate::llm::agent_streaming;
-use crate::llm::common::{StreamChunkType, build_user_content, create_http_client};
+use crate::llm::common::{StreamChunkType, build_user_content};
 use crate::llm::tools::{
     AskUserTool, BashTool, EditTool, GlobTool, GrepTool, ImageQuestionResponder, KillShellTool,
     McpSchemaTool, McpToolUseTool, ReadTool, SharedBashSession, SkillTool, TempFileList,
@@ -37,6 +42,7 @@ use crate::llm::{
 };
 use crate::models::ModelParameters;
 use crate::web_search::SearchProvider;
+use chatshell_agent_core::http_transport;
 
 /// Configuration for building an agent.
 /// Combines system prompt with model parameters and tool configuration.
@@ -390,12 +396,9 @@ pub fn create_openai_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = openai::Client::<reqwest::Client>::builder()
-        .api_key(api_key)
-        .base_url(base_url.unwrap_or(openai_provider::DEFAULT_BASE_URL))
-        .http_client(http_client)
-        .build()?;
+    let client = OpenAIConfig::new(api_key.to_string())
+        .with_base_url(base_url.unwrap_or(openai_provider::DEFAULT_BASE_URL))
+        .connect(http_transport());
 
     // Add default reasoning param for gpt-5 models if user hasn't set additional_params
     let mut openai_config = config.clone();
@@ -405,23 +408,20 @@ pub fn create_openai_agent(
         }));
     }
 
-    Ok(build_agent(client.agent(model_id), &openai_config))
+    Ok(build_agent(
+        AgentBuilder::new(client.responses(model_id)),
+        &openai_config,
+    ))
 }
 
 /// Create an agent for custom OpenAI-compatible providers using the Chat Completions API.
-/// Uses openai_compat::CompletionModel which serializes content as plain strings for
-/// maximum compatibility with providers that don't support structured content arrays.
 fn create_custom_openai_chat_completions_agent(
     api_key: &str,
     base_url: &str,
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = crate::llm::openai_compat::client(base_url, api_key, http_client)?;
-
-    let model = crate::llm::openai_compat::CompletionModel::new(client, model_id);
-    Ok(build_agent(rig::agent::AgentBuilder::new(model), config))
+    create_openai_compat_agent(api_key, base_url, model_id, config)
 }
 
 /// Create an OpenRouter agent with full configuration
@@ -433,12 +433,12 @@ pub fn create_openrouter_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = openrouter::Client::<reqwest::Client>::builder()
-        .api_key(api_key)
-        .base_url(base_url.unwrap_or(openrouter_provider::DEFAULT_BASE_URL))
-        .http_client(http_client)
-        .build()?;
+    let model = dialect_chat_model(
+        &OPENROUTER,
+        api_key,
+        base_url.unwrap_or(openrouter_provider::DEFAULT_BASE_URL),
+        model_id,
+    );
 
     let mut openrouter_config = config.clone();
     if openrouter_config.model_params.additional_params.is_none() {
@@ -482,7 +482,7 @@ pub fn create_openrouter_agent(
     }
 
     Ok(build_agent(
-        images_out_of_tool_results(client.completion_model(model_id)),
+        images_out_of_tool_results(model),
         &openrouter_config,
     ))
 }
@@ -493,17 +493,10 @@ pub fn create_ollama_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = ollama::Client::<reqwest::Client>::builder()
-        .api_key(Nothing)
-        .base_url(base_url.unwrap_or(ollama_provider::DEFAULT_BASE_URL))
-        .http_client(http_client)
-        .build()?;
-
-    Ok(build_agent(
-        images_out_of_tool_results(client.completion_model(model_id)),
-        config,
-    ))
+    let ollama_config =
+        OllamaConfig::new().with_base_url(base_url.unwrap_or(ollama_provider::DEFAULT_BASE_URL));
+    let model = Model::new(ollama::Chat::new(ollama_config, model_id), http_transport());
+    Ok(build_agent(images_out_of_tool_results(model), config))
 }
 
 /// Create an Anthropic agent with full configuration.
@@ -547,21 +540,14 @@ pub fn create_azure_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
     let endpoint = base_url.ok_or_else(|| {
         anyhow::anyhow!("Azure OpenAI requires an endpoint URL (set as base URL)")
     })?;
-    let client = azure::Client::<reqwest::Client>::builder()
-        .api_key(azure::AzureOpenAIAuth::ApiKey(api_key.to_string()))
-        .azure_endpoint(endpoint.to_string())
-        .api_version(azure_provider::DEFAULT_API_VERSION)
-        .http_client(http_client)
-        .build()?;
-
-    Ok(build_agent(
-        images_out_of_tool_results(client.completion_model(model_id)),
-        config,
-    ))
+    let azure_config = OpenAIConfig::with_key(&AZURE, api_key.to_string())
+        .with_base_url(endpoint)
+        .with_api_version(azure_provider::DEFAULT_API_VERSION);
+    let model = Model::new(azure_config.chat(model_id), http_transport());
+    Ok(build_agent(images_out_of_tool_results(model), config))
 }
 
 /// Create a Google Gemini agent with full configuration
@@ -571,32 +557,46 @@ pub fn create_gemini_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = gemini::Client::<reqwest::Client>::builder()
-        .api_key(api_key)
-        .base_url(base_url.unwrap_or(gemini_provider::DEFAULT_BASE_URL))
-        .http_client(http_client)
-        .build()?;
-
-    Ok(build_agent(client.agent(model_id), config))
+    let client = GeminiConfig::new(api_key.to_string())
+        .with_base_url(base_url.unwrap_or(gemini_provider::DEFAULT_BASE_URL))
+        .connect(http_transport());
+    Ok(build_agent(
+        AgentBuilder::new(client.completion(model_id)),
+        config,
+    ))
 }
 
 /// Agent builder for a wire whose `tool` messages must be text (Chat
 /// Completions-style: OpenRouter, Ollama, Azure, xAI, the rig-native
 /// fleet). The permission hook turns `data:image/` tool output into image
 /// blocks for every provider; on these wires rig would reject the request,
-/// so the wrapper moves those images into the user content that follows
+/// so the hook moves those images into the user content that follows
 /// the tool results. Anthropic, Gemini and the OpenAI Responses API accept
 /// images in tool results and are built without it.
-fn images_out_of_tool_results<M>(model: M) -> AgentBuilder
-where
-    M: rig::completion::CompletionModel + 'static,
-{
-    AgentBuilder::new(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent::new(model))
+fn images_out_of_tool_results(model: impl Into<DynModel<Completion>>) -> AgentBuilder {
+    AgentBuilder::new(model)
+        .add_hook(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent)
+}
+
+/// The Chat Completions model `model_id` on an OpenAI-compatible
+/// `dialect` at `base_url`.
+fn dialect_chat_model(
+    dialect: &Dialect,
+    api_key: &str,
+    base_url: &str,
+    model_id: &str,
+) -> DynModel<Completion> {
+    let config = OpenAIConfig::with_key(dialect, api_key.to_string()).with_base_url(base_url);
+    Model::new(config.chat(model_id), http_transport()).into()
 }
 
 /// Helper function to apply common configuration to any agent builder
 fn build_agent(mut builder: AgentBuilder, config: &AgentConfig) -> Agent {
+    // Set first: `options` replaces every generation option.
+    builder = builder.options(chatshell_agent_core::generation_options(
+        config.model_params.additional_params.as_ref(),
+    ));
+
     // Apply system prompt (preamble)
     if let Some(ref preamble) = config.system_prompt {
         builder = builder.preamble(preamble);
@@ -654,10 +654,6 @@ fn build_agent(mut builder: AgentBuilder, config: &AgentConfig) -> Agent {
 }
 
 /// Build agent with native tools and/or MCP tools.
-///
-/// In rig-core 0.32, `AgentBuilder` uses a typestate pattern: the first `.tool()` call
-/// transitions from `NoToolConfig` to `WithBuilderTools`, and subsequent `.tool()` calls
-/// return `Self`. This eliminates the cascading if-blocks previously needed.
 fn build_agent_with_tools(builder: AgentBuilder, config: &AgentConfig) -> Agent {
     let create_bash_tool = || -> BashTool {
         let mut tool = if let Some(ref session) = config.bash_session {
@@ -919,8 +915,8 @@ fn first_added(config: &AgentConfig) -> FirstTool {
 }
 
 /// Build a rig-native agent for one of the per-provider clients
-/// (cohere/deepseek/groq/...). All of these constructors are shape-identical;
-/// the macro keeps one implementation.
+/// (cohere/deepseek/groq/...). All but Cohere are dialects of the OpenAI
+/// Chat Completions wire.
 fn create_rig_native_agent(
     provider_type: &str,
     api_key: &str,
@@ -928,31 +924,30 @@ fn create_rig_native_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    macro_rules! native {
-        ($module:ident, $provider:ident) => {{
-            let client = $module::Client::<reqwest::Client>::builder()
-                .api_key(api_key)
-                .base_url(base_url.unwrap_or($provider::DEFAULT_BASE_URL))
-                .http_client(http_client.clone())
-                .build()?;
-            Ok(build_agent(
-                images_out_of_tool_results(client.completion_model(model_id)),
-                config,
-            ))
-        }};
-    }
+    let chat = |dialect: &Dialect, default_url: &str| -> Result<Agent> {
+        let model = dialect_chat_model(dialect, api_key, base_url.unwrap_or(default_url), model_id);
+        Ok(build_agent(images_out_of_tool_results(model), config))
+    };
     match provider_type {
-        "cohere" => native!(cohere, cohere_provider),
-        "deepseek" => native!(deepseek, deepseek_provider),
-        "groq" => native!(groq, groq_provider),
-        "hyperbolic" => native!(hyperbolic, hyperbolic_provider),
-        "mira" => native!(mira, mira_provider),
-        "mistral" => native!(mistral, mistral_provider),
-        "moonshot" => native!(moonshot, moonshot_provider),
-        "perplexity" => native!(perplexity, perplexity_provider),
-        "together" => native!(together, together_provider),
-        "xai" => native!(xai, xai_provider),
+        "cohere" => {
+            // Cohere's native chat API, as rig 0.42's cohere client used.
+            let cohere_config = CohereConfig::new(api_key.to_string())
+                .with_base_url(base_url.unwrap_or(cohere_provider::DEFAULT_BASE_URL));
+            let model = Model::new(cohere_config.native_completion(model_id), http_transport());
+            Ok(build_agent(images_out_of_tool_results(model), config))
+        }
+        "deepseek" => chat(&DEEPSEEK, deepseek_provider::DEFAULT_BASE_URL),
+        "groq" => chat(&GROQ, groq_provider::DEFAULT_BASE_URL),
+        "hyperbolic" => chat(&HYPERBOLIC, hyperbolic_provider::DEFAULT_BASE_URL),
+        "mira" => chat(&MIRA, mira_provider::DEFAULT_BASE_URL),
+        "mistral" => chat(&MISTRAL, mistral_provider::DEFAULT_BASE_URL),
+        "moonshot" => chat(&MOONSHOT, moonshot_provider::DEFAULT_BASE_URL),
+        "perplexity" => chat(&PERPLEXITY, perplexity_provider::DEFAULT_BASE_URL),
+        "together" => chat(&TOGETHER, together_provider::DEFAULT_BASE_URL),
+        "xai" => chat(
+            &rig::providers::xai::DIALECT,
+            xai_provider::DEFAULT_BASE_URL,
+        ),
         _ => Err(anyhow::anyhow!(
             "Unknown rig-native provider: {}",
             provider_type
@@ -1070,11 +1065,8 @@ fn create_openai_compat_agent(
     model_id: &str,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    let http_client = create_http_client();
-    let client = crate::llm::openai_compat::client(base_url, api_key, http_client)?;
-
-    let model = crate::llm::openai_compat::CompletionModel::new(client, model_id);
-    Ok(build_agent(rig::agent::AgentBuilder::new(model), config))
+    let model = crate::llm::openai_compat::completion_model(base_url, api_key, model_id);
+    Ok(build_agent(images_out_of_tool_results(model), config))
 }
 
 /// Stream chat with an agent, handling all provider types uniformly.
@@ -1138,11 +1130,24 @@ pub fn build_assistant_message(text: &str, reasoning: Option<&str>) -> Message {
             content_items.push(AssistantContent::reasoning(r));
         }
     }
-    content_items.push(AssistantContent::Text(text.to_string().into()));
-    Message::Assistant {
-        id: None,
-        content: content_items,
-    }
+    content_items.push(AssistantContent::text(text));
+    Message::Assistant(AssistantMessage::new(content_items))
+}
+
+/// Stand-in for a tool name the history did not keep: rig requires a
+/// non-empty name on every call and result.
+const UNKNOWN_TOOL_NAME: &str = "tool";
+
+fn tool_name(name: &str) -> ToolName {
+    ToolName::new(name)
+        .or_else(|_| ToolName::new(UNKNOWN_TOOL_NAME))
+        .expect("the stand-in tool name is non-empty")
+}
+
+/// A replayed call's single identity: the provider call id when the
+/// history kept one (OpenAI Responses), else the tool call id.
+fn call_identity(tool_call_id: &str, call_id: Option<&str>) -> CallId {
+    CallId::from_wire(call_id.filter(|id| !id.is_empty()).unwrap_or(tool_call_id))
 }
 
 /// Build an assistant message that includes tool calls alongside optional text.
@@ -1158,23 +1163,43 @@ pub fn build_assistant_message_with_tool_calls(
         }
     }
     if !text.is_empty() {
-        content_items.push(AssistantContent::Text(text.to_string().into()));
+        content_items.push(AssistantContent::text(text));
     }
     for tc in tool_calls {
-        let args: serde_json::Value = serde_json::from_str(&tc.tool_input)
-            .unwrap_or(serde_json::Value::String(tc.tool_input.clone()));
-        content_items.push(if let Some(ref call_id) = tc.call_id {
-            AssistantContent::tool_call_with_call_id(&tc.id, call_id.clone(), &tc.tool_name, args)
-        } else {
-            AssistantContent::tool_call(&tc.id, &tc.tool_name, args)
-        });
+        // Arguments that are not a JSON object stay in `invalid_arguments`.
+        content_items.push(AssistantContent::ToolCall(ToolCall::new(
+            call_identity(&tc.id, tc.call_id.as_deref()),
+            ToolFunction::parse(tool_name(&tc.tool_name), &tc.tool_input),
+        )));
     }
     if content_items.is_empty() {
-        content_items.push(AssistantContent::Text(String::new().into()));
+        content_items.push(AssistantContent::text(""));
     }
-    Message::Assistant {
-        id: None,
-        content: content_items,
+    Message::Assistant(AssistantMessage::new(content_items))
+}
+
+/// Tool names by call id, filled from replayed assistant tool calls so the
+/// results that follow can name their tool.
+#[derive(Default)]
+pub struct ToolCallNames(std::collections::HashMap<String, String>);
+
+impl ToolCallNames {
+    /// Remember the names of `tool_calls`, under both of their ids.
+    pub fn record(&mut self, tool_calls: &[crate::llm::ToolCallData]) {
+        for tc in tool_calls {
+            self.0.insert(tc.id.clone(), tc.tool_name.clone());
+            if let Some(call_id) = tc.call_id.as_ref().filter(|id| !id.is_empty()) {
+                self.0.insert(call_id.clone(), tc.tool_name.clone());
+            }
+        }
+    }
+
+    /// The name of the call a result with these ids answers.
+    pub fn get(&self, tool_call_id: &str, call_id: Option<&str>) -> Option<&str> {
+        call_id
+            .and_then(|id| self.0.get(id))
+            .or_else(|| self.0.get(tool_call_id))
+            .map(String::as_str)
     }
 }
 
@@ -1182,6 +1207,7 @@ pub fn build_assistant_message_with_tool_calls(
 pub fn build_tool_result_message(
     tool_call_id: &str,
     call_id: Option<&str>,
+    name: Option<&str>,
     output: &str,
 ) -> Message {
     use rig::message::{ToolResultContent, UserContent};
@@ -1189,18 +1215,11 @@ pub fn build_tool_result_message(
     let content = chatshell_agent_core::tool_images::tool_result_content(output)
         .unwrap_or_else(|| vec![ToolResultContent::text(output)]);
     Message::User {
-        content: vec![if let Some(call_id) = call_id {
-            UserContent::tool_result_with_call_id(
-                tool_call_id,
-                call_id.to_string(),
-                // The executed tool name is not tracked on the streaming
-                // callback path; OpenAI-style wires key replay on the ids.
-                "",
-                content,
-            )
-        } else {
-            UserContent::tool_result(tool_call_id, "", content)
-        }],
+        content: vec![UserContent::tool_result(
+            call_identity(tool_call_id, call_id),
+            tool_name(name.unwrap_or_default()),
+            content,
+        )],
     }
 }
 
@@ -1210,74 +1229,28 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use rig::completion::{
-        CompletionError, CompletionModel, CompletionRequest, CompletionResponse, Prompt, Usage,
-    };
+    use rig::completion::CompletionRequest;
     use rig::message::{
         DocumentMediaType, DocumentSourceKind, ImageMediaType, ToolResultContent, UserContent,
     };
-    use rig::streaming::StreamingCompletionResponse;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+    use crate::llm::test_support::recording_model;
     use crate::llm::tools::SkillCatalogEntry;
     use crate::llm::{FileData, ImageData, ToolCallData};
-
-    // ------------------------------------------------------------------
-    // Recording completion model
-    // ------------------------------------------------------------------
-
-    /// Completion model that records every request it receives and answers
-    /// with a fixed text response. Observes exactly what `build_agent` put
-    /// on the model call (parameters and tool definitions) without any
-    /// provider or network.
-    #[derive(Clone)]
-    struct RecordingModel {
-        requests: Arc<Mutex<Vec<CompletionRequest>>>,
-    }
-
-    impl RecordingModel {
-        fn new() -> Self {
-            Self {
-                requests: Arc::new(Mutex::new(Vec::new())),
-            }
-        }
-    }
-
-    impl CompletionModel for RecordingModel {
-        async fn completion(
-            &self,
-            request: CompletionRequest,
-        ) -> Result<CompletionResponse, CompletionError> {
-            self.requests.lock().unwrap().push(request);
-            Ok(CompletionResponse::new(
-                vec![AssistantContent::Text("ok".to_string().into())],
-                Usage::new(),
-                "recording",
-            ))
-        }
-
-        async fn stream(
-            &self,
-            _request: CompletionRequest,
-        ) -> Result<StreamingCompletionResponse, CompletionError> {
-            Err(CompletionError::ProviderError(
-                "RecordingModel does not stream".to_string(),
-            ))
-        }
-    }
 
     /// Build an agent over a recording model, run one prompt, and return the
     /// completion request the model received.
     async fn recorded_request(config: &AgentConfig) -> CompletionRequest {
-        let model = RecordingModel::new();
+        let model = recording_model();
         let agent = build_agent(AgentBuilder::new(model.clone()), config);
         agent
             .prompt("record")
             .await
             .expect("prompt against recording model should succeed");
-        let requests = model.requests.lock().unwrap().clone();
+        let requests = model.requests();
         assert_eq!(requests.len(), 1, "expected exactly one model call");
         requests.into_iter().next().unwrap()
     }
@@ -1517,9 +1490,9 @@ mod tests {
             .with_max_tokens(4242)
             .with_additional_params(json!({"foo": "bar"}));
         let request = recorded_request(&config).await;
-        // rig 0.42 runners carry the preamble as a leading system message,
+        // rig runners carry the preamble as a leading system message,
         // not as the legacy CompletionRequest.preamble field.
-        match request.chat_history.first() {
+        match request.chat_history.first().map(|m| m.as_ref()) {
             Some(Message::System { content }) => {
                 assert_eq!(content, "You are a probe.")
             }
@@ -1535,7 +1508,7 @@ mod tests {
     async fn build_agent_leaves_unset_params_none() {
         let request = recorded_request(&AgentConfig::new()).await;
         assert!(!matches!(
-            request.chat_history.first(),
+            request.chat_history.first().map(|m| m.as_ref()),
             Some(Message::System { .. })
         ));
         assert_eq!(request.temperature, None);
@@ -1550,7 +1523,7 @@ mod tests {
         let request = recorded_request(&config).await;
         assert_eq!(request.max_tokens, Some(128));
         assert!(!matches!(
-            request.chat_history.first(),
+            request.chat_history.first().map(|m| m.as_ref()),
             Some(Message::System { .. })
         ));
         assert_eq!(request.temperature, None);
@@ -1775,7 +1748,7 @@ mod tests {
         let UserContent::Document(document) = &content[1] else {
             panic!("file content should come before images");
         };
-        let DocumentSourceKind::String(text) = &document.data else {
+        let rig::message::DocumentData::Text(text) = &document.data else {
             panic!("file content should ride as a plain string");
         };
         assert!(text.contains("<filename>notes.md</filename>"));
@@ -1795,22 +1768,34 @@ mod tests {
         assert!(matches!(image.media_type, Some(ImageMediaType::PNG)));
     }
 
-    #[test]
-    fn build_assistant_message_without_reasoning_is_text_only() {
-        let Message::Assistant { id, content } = build_assistant_message("hi", None) else {
+    fn assistant_content(message: Message) -> Vec<AssistantContent> {
+        let Message::Assistant(message) = message else {
             panic!("expected an assistant message");
         };
-        assert!(id.is_none());
+        message.content
+    }
+
+    fn tool_result(message: Message) -> rig::message::ToolResult {
+        let Message::User { content } = message else {
+            panic!("expected a user message");
+        };
+        assert_eq!(content.len(), 1);
+        let Some(UserContent::ToolResult(result)) = content.into_iter().next() else {
+            panic!("expected tool result content");
+        };
+        result
+    }
+
+    #[test]
+    fn build_assistant_message_without_reasoning_is_text_only() {
+        let content = assistant_content(build_assistant_message("hi", None));
         assert_eq!(content.len(), 1);
         assert!(matches!(&content[0], AssistantContent::Text(t) if t.text == "hi"));
     }
 
     #[test]
     fn build_assistant_message_prefixes_reasoning_before_text() {
-        let Message::Assistant { content, .. } = build_assistant_message("answer", Some("because"))
-        else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message("answer", Some("because")));
         assert_eq!(content.len(), 2);
         assert!(matches!(content[0], AssistantContent::Reasoning(_)));
         assert!(matches!(&content[1], AssistantContent::Text(t) if t.text == "answer"));
@@ -1818,15 +1803,13 @@ mod tests {
 
     #[test]
     fn build_assistant_message_skips_empty_reasoning() {
-        let Message::Assistant { content, .. } = build_assistant_message("hi", Some("")) else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message("hi", Some("")));
         assert_eq!(content.len(), 1);
         assert!(matches!(&content[0], AssistantContent::Text(t) if t.text == "hi"));
     }
 
     #[test]
-    fn tool_calls_parse_json_arguments_and_map_call_id() {
+    fn tool_calls_parse_json_arguments_and_key_on_the_call_id() {
         let tool_calls = vec![ToolCallData {
             id: "tc_1".to_string(),
             call_id: Some("call_9".to_string()),
@@ -1834,11 +1817,11 @@ mod tests {
             tool_input: r#"{"query": "rust"}"#.to_string(),
             tool_output: None,
         }];
-        let Message::Assistant { content, .. } =
-            build_assistant_message_with_tool_calls("answer", &tool_calls, Some("thinking"))
-        else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message_with_tool_calls(
+            "answer",
+            &tool_calls,
+            Some("thinking"),
+        ));
         assert_eq!(content.len(), 3);
         assert!(matches!(content[0], AssistantContent::Reasoning(_)));
         assert!(matches!(&content[1], AssistantContent::Text(t) if t.text == "answer"));
@@ -1846,18 +1829,17 @@ mod tests {
         let AssistantContent::ToolCall(call) = &content[2] else {
             panic!("expected a tool call content item");
         };
-        assert_eq!(call.function.name, "web_search");
-        assert_eq!(call.function.arguments, json!({"query": "rust"}));
-        let provider = call
-            .provider
-            .as_ref()
-            .expect("call_id should become the provider handle");
-        assert_eq!(provider.call_id, "call_9");
-        assert_eq!(provider.item_id.as_deref(), Some("tc_1"));
+        assert_eq!(call.function.name.to_string(), "web_search");
+        assert_eq!(
+            serde_json::Value::Object(call.function.arguments.clone()),
+            json!({"query": "rust"})
+        );
+        // One identity per call: the provider call id when one was kept.
+        assert_eq!(call.id.wire(), "call_9");
     }
 
     #[test]
-    fn tool_call_without_call_id_uses_the_tool_call_id_as_handle() {
+    fn tool_call_without_call_id_uses_the_tool_call_id() {
         let tool_calls = vec![ToolCallData {
             id: "tc_7".to_string(),
             call_id: None,
@@ -1865,25 +1847,20 @@ mod tests {
             tool_input: "{}".to_string(),
             tool_output: None,
         }];
-        let Message::Assistant { content, .. } =
-            build_assistant_message_with_tool_calls("", &tool_calls, None)
-        else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message_with_tool_calls(
+            "",
+            &tool_calls,
+            None,
+        ));
         assert_eq!(content.len(), 1, "empty text must not produce a text item");
         let AssistantContent::ToolCall(call) = &content[0] else {
             panic!("expected a tool call content item");
         };
-        let provider = call
-            .provider
-            .as_ref()
-            .expect("from_wire should derive the handle from the id");
-        assert_eq!(provider.call_id, "tc_7");
-        assert_eq!(provider.item_id, None);
+        assert_eq!(call.id.wire(), "tc_7");
     }
 
     #[test]
-    fn invalid_tool_call_json_falls_back_to_a_string_argument() {
+    fn invalid_tool_call_json_is_kept_as_invalid_arguments() {
         let tool_calls = vec![ToolCallData {
             id: "tc_2".to_string(),
             call_id: None,
@@ -1891,47 +1868,41 @@ mod tests {
             tool_input: "not json".to_string(),
             tool_output: None,
         }];
-        let Message::Assistant { content, .. } =
-            build_assistant_message_with_tool_calls("", &tool_calls, None)
-        else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message_with_tool_calls(
+            "",
+            &tool_calls,
+            None,
+        ));
         let AssistantContent::ToolCall(call) = &content[0] else {
             panic!("expected a tool call content item");
         };
-        assert_eq!(call.function.arguments, json!("not json"));
+        assert!(call.function.arguments.is_empty());
+        assert!(
+            call.function
+                .invalid_arguments
+                .as_deref()
+                .is_some_and(|text| text.contains("not json")),
+            "{call:?}"
+        );
     }
 
     #[test]
     fn all_empty_tool_call_message_falls_back_to_blank_text() {
-        let Message::Assistant { content, .. } =
-            build_assistant_message_with_tool_calls("", &[], None)
-        else {
-            panic!("expected an assistant message");
-        };
+        let content = assistant_content(build_assistant_message_with_tool_calls("", &[], None));
         assert_eq!(content.len(), 1);
         assert!(matches!(&content[0], AssistantContent::Text(t) if t.text.is_empty()));
     }
 
     #[test]
-    fn tool_result_with_call_id_echoes_the_provider_handle() {
-        let Message::User { content } =
-            build_tool_result_message("tc_1", Some("call_9"), "result text")
-        else {
-            panic!("expected a user message");
-        };
-        assert_eq!(content.len(), 1);
-        let UserContent::ToolResult(result) = &content[0] else {
-            panic!("expected tool result content");
-        };
-        let provider = result
-            .provider
-            .as_ref()
-            .expect("call_id should become the provider handle");
-        assert_eq!(provider.call_id, "call_9");
-        assert_eq!(provider.item_id.as_deref(), Some("tc_1"));
-        assert_eq!(result.call.as_str(), "call_9");
-        assert_eq!(result.name, "");
+    fn tool_result_with_call_id_keys_on_the_call_id() {
+        let result = tool_result(build_tool_result_message(
+            "tc_1",
+            Some("call_9"),
+            Some("web_search"),
+            "result text",
+        ));
+        assert_eq!(result.call.wire(), "call_9");
+        assert_eq!(result.name.to_string(), "web_search");
         assert_eq!(result.content.len(), 1);
         assert!(
             matches!(&result.content[0], ToolResultContent::Text(t) if t.text == "result text")
@@ -1940,25 +1911,17 @@ mod tests {
 
     #[test]
     fn tool_result_without_call_id_keys_on_the_tool_call_id() {
-        let Message::User { content } = build_tool_result_message("tc_3", None, "done") else {
-            panic!("expected a user message");
-        };
-        let UserContent::ToolResult(result) = &content[0] else {
-            panic!("expected tool result content");
-        };
-        assert_eq!(result.provider, None);
-        assert_eq!(result.call.as_str(), "tc_3");
+        let result = tool_result(build_tool_result_message("tc_3", None, None, "done"));
+        assert_eq!(result.call.wire(), "tc_3");
+        // rig requires a name; a result whose call was not replayed gets a
+        // stand-in.
+        assert_eq!(result.name.to_string(), UNKNOWN_TOOL_NAME);
     }
 
     #[test]
     fn replayed_image_results_become_image_blocks() {
         let output = "[Image: PNG, 2x2]\ndata:image/png;base64,iVBORw0KGgo=";
-        let Message::User { content } = build_tool_result_message("tc_5", None, output) else {
-            panic!("expected a user message");
-        };
-        let UserContent::ToolResult(result) = &content[0] else {
-            panic!("expected tool result content");
-        };
+        let result = tool_result(build_tool_result_message("tc_5", None, None, output));
         let blocks: Vec<_> = result.content.iter().collect();
         assert_eq!(blocks.len(), 2);
         assert!(matches!(blocks[0], ToolResultContent::Text(_)));
@@ -1967,17 +1930,23 @@ mod tests {
 
     #[test]
     fn tool_result_with_empty_call_id_is_treated_as_absent() {
-        let Message::User { content } = build_tool_result_message("tc_4", Some(""), "done") else {
-            panic!("expected a user message");
-        };
-        let UserContent::ToolResult(result) = &content[0] else {
-            panic!("expected tool result content");
-        };
-        assert_eq!(
-            result.provider, None,
-            "an empty call_id must not become a provider handle"
-        );
-        assert!(!result.call.as_str().is_empty());
+        let result = tool_result(build_tool_result_message("tc_4", Some(""), None, "done"));
+        assert_eq!(result.call.wire(), "tc_4");
+    }
+
+    #[test]
+    fn tool_call_names_name_the_results_that_follow() {
+        let mut names = ToolCallNames::default();
+        names.record(&[ToolCallData {
+            id: "fc_1".to_string(),
+            call_id: Some("call_1".to_string()),
+            tool_name: "read".to_string(),
+            tool_input: "{}".to_string(),
+            tool_output: None,
+        }]);
+        assert_eq!(names.get("fc_1", Some("call_1")), Some("read"));
+        assert_eq!(names.get("fc_1", None), Some("read"));
+        assert_eq!(names.get("other", None), None);
     }
 
     // ------------------------------------------------------------------
@@ -2489,7 +2458,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anthropic_agent_keeps_user_thinking_and_skips_it_with_temperature() {
+    async fn anthropic_agent_keeps_user_thinking_and_skips_it_where_temperature_applies() {
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let config = AgentConfig::new()
             .with_additional_params(json!({ "thinking": { "type": "between_tools" } }));
@@ -2500,14 +2469,28 @@ mod tests {
         let body = captured_json(&captured);
         assert_eq!(body["thinking"], json!({ "type": "between_tools" }));
 
+        // A model that takes a temperature keeps it, with no thinking default.
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let config = AgentConfig::new().with_temperature(0.3);
+        let agent =
+            create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-4-6", &config)
+                .expect("anthropic agent should build");
+        fire_prompt(&agent).await;
+        let body = captured_json(&captured);
+        assert!(body.get("thinking").is_none(), "{body}");
+        assert_eq!(body["temperature"], json!(0.3), "{body}");
+
+        // A model that takes no temperature (per rig's catalog) does not
+        // get it sent, so its thinking stays readable.
+        let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let agent =
             create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-5-5", &config)
                 .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
-        assert!(body.get("thinking").is_none());
+        assert!(body.get("temperature").is_none(), "{body}");
+        assert_eq!(body["thinking"]["type"], json!("adaptive"), "{body}");
+        assert_eq!(body["thinking"]["display"], json!("summarized"), "{body}");
     }
 
     #[tokio::test]
