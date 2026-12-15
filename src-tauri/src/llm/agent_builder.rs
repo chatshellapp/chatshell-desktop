@@ -1414,11 +1414,11 @@ mod tests {
         let config = AgentConfig::new()
             .with_mcp_schema_tool(empty_schema_tool())
             .with_mcp_tool_use(empty_mcp_tool_use())
-            .with_skill_tool(SkillTool::new(vec![SkillCatalogEntry {
-                name: "probe".to_string(),
-                description: Some("probe skill".to_string()),
-                path: "/skills/probe/SKILL.md".to_string(),
-            }]));
+            .with_skill_tool(SkillTool::new(vec![SkillCatalogEntry::on_disk(
+                "probe".to_string(),
+                Some("probe skill".to_string()),
+                "/skills/probe/SKILL.md".to_string(),
+            )]));
         assert!(config.mcp_schema_tool.is_some());
         assert!(config.mcp_tool_use.is_some());
         assert!(config.skill_tool.is_some());

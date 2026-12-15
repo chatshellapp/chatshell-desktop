@@ -355,10 +355,8 @@ pub(crate) async fn handle_agent_streaming(
     if !skill_entries.is_empty() {
         let catalog: Vec<SkillCatalogEntry> = skill_entries
             .iter()
-            .map(|e| SkillCatalogEntry {
-                name: e.name.clone(),
-                description: e.description.clone(),
-                path: e.path.clone(),
+            .map(|e| {
+                SkillCatalogEntry::on_disk(e.name.clone(), e.description.clone(), e.path.clone())
             })
             .collect();
         config = config.with_skill_tool(SkillTool::new(catalog));
