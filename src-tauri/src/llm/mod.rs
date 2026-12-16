@@ -6,38 +6,19 @@ pub mod ask_user;
 pub mod auto_review;
 #[cfg(test)]
 mod auto_review_eval;
-pub mod azure;
 pub mod capabilities;
-pub mod cohere;
 pub mod common;
-pub mod deepseek;
-pub mod galadriel;
-pub mod gemini;
-pub mod groq;
-pub mod hyperbolic;
-pub mod minimax;
-pub mod minimax_cn;
-pub mod mira;
-pub mod mistral;
 pub mod models;
-pub mod moonshot;
-pub mod ollama;
-pub mod openai;
-pub mod openai_compat;
-pub mod openrouter;
 pub mod permission;
-pub mod perplexity;
 #[cfg(test)]
 mod provider_smoke_eval;
 pub mod references;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub mod together;
 pub mod tool_progress;
 pub mod tools;
 #[cfg(test)]
 mod web_e2e_eval;
-pub mod xai;
 
 pub use common::StreamChunkType;
 
@@ -159,7 +140,8 @@ pub async fn call_provider(
         base_url.as_deref(),
         api_style.as_deref(),
         &config,
-    )?;
+    )
+    .await?;
 
     // Convert ChatMessages to rig Message format
     let mut chat_history: Vec<RigMessage> = Vec::new();

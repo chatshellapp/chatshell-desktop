@@ -1,5 +1,6 @@
 'use client'
 
+import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import { EditModelDialog } from '@/components/provider-settings-dialog/edit-mode
 import { useProviderSettings } from '@/components/provider-settings-dialog/useProviderSettings'
 import { ProviderSidebar } from '@/components/provider-settings-dialog/provider-sidebar'
 import { isCustomProvider, type LLMProvider } from '@/components/provider-settings-dialog/types'
+import { hasCredential } from '@/components/provider-settings-dialog/constants'
 
 interface LLMProviderSettingsProps {
   open: boolean
@@ -78,6 +80,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
       : 'custom_openai'
     : selectedProvider.id
   const effectiveApiStyle = isCustom && compatibilityType === 'openai' ? apiStyle : undefined
+  const [signedIn, setSignedIn] = React.useState(false)
 
   const hasChanges =
     models.filter((m) => !m.isExisting).length > 0 ||
@@ -93,7 +96,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
         existingProvider.name !== (isCustom ? providerName : selectedProvider.name) ||
         existingProvider.provider_type !== effectiveProviderType ||
         existingProvider.api_style !== effectiveApiStyle)) ||
-    (!existingProvider && (isCustom || apiKey.trim().length > 0))
+    (!existingProvider && (isCustom || hasCredential(effectiveProviderType, apiKey, signedIn)))
 
   const handleSelectProvider = (provider: LLMProvider) => {
     if (provider.isCustom) {
@@ -151,6 +154,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
               compatibilityType={compatibilityType}
               onCompatibilityTypeChange={setCompatibilityType}
               models={models}
+              onSignedInChange={setSignedIn}
             />
 
             <ModelsTable
@@ -174,7 +178,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
           <Button
             onClick={handleSave}
             disabled={
-              isSaving || !hasChanges || (selectedProvider.id !== 'ollama' && !apiKey.trim())
+              isSaving || !hasChanges || !hasCredential(effectiveProviderType, apiKey, signedIn)
             }
           >
             {isSaving ? (

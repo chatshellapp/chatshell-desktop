@@ -7,20 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use chatshell_agent_core::provider_catalog;
 use rig::agent::{Agent, AgentBuilder};
 use rig::completion::Message;
 use rig::message::{AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName};
-use rig::operation::Completion;
-use rig::providers::cohere::CohereConfig;
-use rig::providers::gemini::GeminiConfig;
-use rig::providers::ollama::{self, OllamaConfig};
-use rig::providers::openai::OpenAIConfig;
-use rig::providers::openai::wire::{
-    AZURE, DEEPSEEK, Dialect, GROQ, HYPERBOLIC, MIRA, MISTRAL, MOONSHOT, OPENROUTER, PERPLEXITY,
-    TOGETHER,
-};
-use rig::{DynModel, Model};
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
@@ -31,18 +20,8 @@ use crate::llm::tools::{
     McpSchemaTool, McpToolUseTool, ReadTool, SharedBashSession, SkillTool, TempFileList,
     UrlByteFetcher, WebFetchTool, WebSearchTool, WriteTool,
 };
-use crate::llm::{
-    azure as azure_provider, cohere as cohere_provider, deepseek as deepseek_provider,
-    galadriel as galadriel_provider, gemini as gemini_provider, groq as groq_provider,
-    hyperbolic as hyperbolic_provider, minimax as minimax_provider,
-    minimax_cn as minimax_cn_provider, mira as mira_provider, mistral as mistral_provider,
-    moonshot as moonshot_provider, ollama as ollama_provider, openai as openai_provider,
-    openrouter as openrouter_provider, perplexity as perplexity_provider,
-    together as together_provider, xai as xai_provider,
-};
 use crate::models::ModelParameters;
 use crate::web_search::SearchProvider;
-use chatshell_agent_core::http_transport;
 
 /// Configuration for building an agent.
 /// Combines system prompt with model parameters and tool configuration.
@@ -388,206 +367,71 @@ impl AgentConfig {
     }
 }
 
-/// Create an OpenAI agent with full configuration
-/// Adds default reasoning: {"effort": "medium"} parameter for gpt-5 models (extended thinking support)
-pub fn create_openai_agent(
-    api_key: &str,
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let client = OpenAIConfig::new(api_key.to_string())
-        .with_base_url(base_url.unwrap_or(openai_provider::DEFAULT_BASE_URL))
-        .connect(http_transport());
-
-    // Add default reasoning param for gpt-5 models if user hasn't set additional_params
-    let mut openai_config = config.clone();
-    if openai_config.model_params.additional_params.is_none() && model_id.starts_with("gpt-5") {
-        openai_config.model_params.additional_params = Some(serde_json::json!({
-            "reasoning": { "effort": "medium" }
-        }));
-    }
-
-    Ok(build_agent(
-        AgentBuilder::new(client.responses(model_id)),
-        &openai_config,
-    ))
+/// Whether `config` gives the agent any tool.
+fn has_tools(config: &AgentConfig) -> bool {
+    config.enable_web_search
+        || config.enable_web_fetch
+        || config.enable_bash
+        || config.enable_read
+        || config.enable_edit
+        || config.enable_write
+        || config.enable_grep
+        || config.enable_glob
+        || config.enable_kill_shell
+        || config.mcp_schema_tool.is_some()
+        || config.mcp_tool_use.is_some()
+        || config.skill_tool.is_some()
+        || config.ask_user.is_some()
 }
 
-/// Create an agent for custom OpenAI-compatible providers using the Chat Completions API.
-fn create_custom_openai_chat_completions_agent(
-    api_key: &str,
-    base_url: &str,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    create_openai_compat_agent(api_key, base_url, model_id, config)
-}
-
-/// Create an OpenRouter agent with full configuration
-/// Uses the dedicated OpenRouter provider for better compatibility
-/// Adds default reasoning: {"effort": "medium"} parameter for extended thinking support
-pub fn create_openrouter_agent(
-    api_key: &str,
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let model = dialect_chat_model(
-        &OPENROUTER,
-        api_key,
-        base_url.unwrap_or(openrouter_provider::DEFAULT_BASE_URL),
-        model_id,
-    );
-
-    let mut openrouter_config = config.clone();
-    if openrouter_config.model_params.additional_params.is_none() {
-        // Extended thinking (reasoning.effort) can cause "Invalid signature in thinking
-        // block" errors during multi-turn tool use if the streaming provider doesn't
-        // supply reasoning signatures. Only enable by default for tool-free agents.
-        let has_tools = config.enable_web_search
-            || config.enable_web_fetch
-            || config.enable_bash
-            || config.enable_read
-            || config.enable_edit
-            || config.enable_write
-            || config.enable_grep
-            || config.enable_glob
-            || config.enable_kill_shell
-            || config.mcp_schema_tool.is_some()
-            || config.mcp_tool_use.is_some()
-            || config.skill_tool.is_some()
-            || config.ask_user.is_some();
-
-        if !has_tools {
-            openrouter_config.model_params.additional_params = Some(serde_json::json!({
-                "reasoning": { "effort": "medium" }
-            }));
-        }
-    }
-
-    // Auto-inject modalities for image-capable models (e.g. gemini-3.1-flash-image-preview)
-    if model_id.contains("image-preview") || model_id.contains("image-generation") {
-        let mut params = openrouter_config
-            .model_params
-            .additional_params
-            .unwrap_or(serde_json::json!({}));
-        if let Some(obj) = params.as_object_mut() {
-            obj.insert(
-                "modalities".to_string(),
-                serde_json::json!(["image", "text"]),
-            );
-        }
-        openrouter_config.model_params.additional_params = Some(params);
-    }
-
-    Ok(build_agent(
-        images_out_of_tool_results(model),
-        &openrouter_config,
-    ))
-}
-
-/// Create an Ollama agent with full configuration
-pub fn create_ollama_agent(
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let ollama_config =
-        OllamaConfig::new().with_base_url(base_url.unwrap_or(ollama_provider::DEFAULT_BASE_URL));
-    let model = Model::new(ollama::Chat::new(ollama_config, model_id), http_transport());
-    Ok(build_agent(images_out_of_tool_results(model), config))
-}
-
-/// Create an Anthropic agent with full configuration.
+/// Create the agent for `model_id` on a provider.
 ///
-/// The completion model itself comes from core's `create_anthropic_completion_model`
-/// (shared HTTP client, default base URL, prompt caching); this wrapper applies
-/// desktop's AgentConfig and fills in the model-dependent defaults the caller
-/// left unset: Anthropic's mandatory `max_tokens`, sized to the model's output
-/// window, and readable adaptive thinking (current Claude models stream empty
-/// thinking blocks unless `display: "summarized"` is requested).
-pub fn create_anthropic_agent(
-    api_key: &str,
-    base_url: Option<&str>,
+/// The model comes from the shared core (`chatshell_agent_core::provider_model`),
+/// which owns every provider's construction, endpoint and credential rules
+/// for all platforms; this wrapper fills in the provider's parameter
+/// defaults, moves tool-result images out on wires that need it, and adds
+/// desktop's tools. `api_style` picks the OpenAI API surface for `openai`
+/// and `custom_openai`.
+pub async fn create_provider_agent(
+    provider_type: &str,
     model_id: &str,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+    api_style: Option<&str>,
     config: &AgentConfig,
 ) -> Result<Agent> {
-    use chatshell_agent_core::anthropic_models;
+    let provider = chatshell_agent_core::ProviderConfig {
+        provider_type: provider_type.to_string(),
+        api_key: api_key.map(str::to_string),
+        base_url: base_url.map(str::to_string),
+        api_style: api_style.map(str::to_string),
+    };
+    let built = chatshell_agent_core::completion_model(&provider, model_id).await?;
 
-    let model =
-        chatshell_agent_core::create_anthropic_completion_model(api_key, base_url, model_id)?;
+    let params = &config.model_params;
+    let sampling = chatshell_agent_core::SamplingParameters {
+        temperature: params.temperature,
+        max_tokens: params.max_tokens.map(|tokens| tokens.max(0) as u64),
+        additional_params_json: params
+            .additional_params
+            .as_ref()
+            .map(|value| value.to_string()),
+    };
+    let sampling = built.parameters(model_id, &sampling, has_tools(config))?;
+    let mut config = config.clone();
+    config.model_params.max_tokens = sampling.max_tokens.map(|tokens| tokens as i64);
+    config.model_params.additional_params = sampling
+        .additional_params_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
 
-    let mut anthropic_config = config.clone();
-    let params = &mut anthropic_config.model_params;
-    if params.max_tokens.is_none() {
-        params.max_tokens = Some(anthropic_models::anthropic_default_max_tokens(model_id) as i64);
+    let mut builder = AgentBuilder::new(built.model);
+    if built.move_tool_images {
+        builder =
+            builder.add_hook(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent);
     }
-    params.additional_params = anthropic_models::with_anthropic_thinking_default(
-        model_id,
-        params.temperature,
-        params.additional_params.take(),
-    );
-
-    Ok(build_agent(AgentBuilder::new(model), &anthropic_config))
-}
-
-/// Create an Azure OpenAI agent with full configuration.
-/// The base_url is used as the Azure endpoint.
-pub fn create_azure_agent(
-    api_key: &str,
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let endpoint = base_url.ok_or_else(|| {
-        anyhow::anyhow!("Azure OpenAI requires an endpoint URL (set as base URL)")
-    })?;
-    let azure_config = OpenAIConfig::with_key(&AZURE, api_key.to_string())
-        .with_base_url(endpoint)
-        .with_api_version(azure_provider::DEFAULT_API_VERSION);
-    let model = Model::new(azure_config.chat(model_id), http_transport());
-    Ok(build_agent(images_out_of_tool_results(model), config))
-}
-
-/// Create a Google Gemini agent with full configuration
-pub fn create_gemini_agent(
-    api_key: &str,
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let client = GeminiConfig::new(api_key.to_string())
-        .with_base_url(base_url.unwrap_or(gemini_provider::DEFAULT_BASE_URL))
-        .connect(http_transport());
-    Ok(build_agent(
-        AgentBuilder::new(client.completion(model_id)),
-        config,
-    ))
-}
-
-/// Agent builder for a wire whose `tool` messages must be text (Chat
-/// Completions-style: OpenRouter, Ollama, Azure, xAI, the rig-native
-/// fleet). The permission hook turns `data:image/` tool output into image
-/// blocks for every provider; on these wires rig would reject the request,
-/// so the hook moves those images into the user content that follows
-/// the tool results. Anthropic, Gemini and the OpenAI Responses API accept
-/// images in tool results and are built without it.
-fn images_out_of_tool_results(model: impl Into<DynModel<Completion>>) -> AgentBuilder {
-    AgentBuilder::new(model)
-        .add_hook(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent)
-}
-
-/// The Chat Completions model `model_id` on an OpenAI-compatible
-/// `dialect` at `base_url`.
-fn dialect_chat_model(
-    dialect: &Dialect,
-    api_key: &str,
-    base_url: &str,
-    model_id: &str,
-) -> DynModel<Completion> {
-    let config = OpenAIConfig::with_key(dialect, api_key.to_string()).with_base_url(base_url);
-    Model::new(config.chat(model_id), http_transport()).into()
+    Ok(build_agent(builder, &config))
 }
 
 /// Helper function to apply common configuration to any agent builder
@@ -912,161 +756,6 @@ fn first_added(config: &AgentConfig) -> FirstTool {
     } else {
         FirstTool::AskUser
     }
-}
-
-/// Build a rig-native agent for one of the per-provider clients
-/// (cohere/deepseek/groq/...). All but Cohere are dialects of the OpenAI
-/// Chat Completions wire.
-fn create_rig_native_agent(
-    provider_type: &str,
-    api_key: &str,
-    base_url: Option<&str>,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let chat = |dialect: &Dialect, default_url: &str| -> Result<Agent> {
-        let model = dialect_chat_model(dialect, api_key, base_url.unwrap_or(default_url), model_id);
-        Ok(build_agent(images_out_of_tool_results(model), config))
-    };
-    match provider_type {
-        "cohere" => {
-            // Cohere's native chat API, as rig 0.42's cohere client used.
-            let cohere_config = CohereConfig::new(api_key.to_string())
-                .with_base_url(base_url.unwrap_or(cohere_provider::DEFAULT_BASE_URL));
-            let model = Model::new(cohere_config.native_completion(model_id), http_transport());
-            Ok(build_agent(images_out_of_tool_results(model), config))
-        }
-        "deepseek" => chat(&DEEPSEEK, deepseek_provider::DEFAULT_BASE_URL),
-        "groq" => chat(&GROQ, groq_provider::DEFAULT_BASE_URL),
-        "hyperbolic" => chat(&HYPERBOLIC, hyperbolic_provider::DEFAULT_BASE_URL),
-        "mira" => chat(&MIRA, mira_provider::DEFAULT_BASE_URL),
-        "mistral" => chat(&MISTRAL, mistral_provider::DEFAULT_BASE_URL),
-        "moonshot" => chat(&MOONSHOT, moonshot_provider::DEFAULT_BASE_URL),
-        "perplexity" => chat(&PERPLEXITY, perplexity_provider::DEFAULT_BASE_URL),
-        "together" => chat(&TOGETHER, together_provider::DEFAULT_BASE_URL),
-        "xai" => chat(
-            &rig::providers::xai::DIALECT,
-            xai_provider::DEFAULT_BASE_URL,
-        ),
-        _ => Err(anyhow::anyhow!(
-            "Unknown rig-native provider: {}",
-            provider_type
-        )),
-    }
-}
-
-/// Create a provider agent based on provider type.
-///
-/// Routing data (constructor family, default URL, key requirement,
-/// string-content quirk) comes from the shared `provider_catalog` table in
-/// `chatshell-agent-core`. `api_style` is only consulted for `custom_openai`
-/// to choose between the Responses API and the Chat Completions API.
-pub fn create_provider_agent(
-    provider_type: &str,
-    model_id: &str,
-    api_key: Option<&str>,
-    base_url: Option<&str>,
-    api_style: Option<&str>,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let route = provider_catalog::resolve(provider_type)
-        .ok_or_else(|| anyhow::anyhow!("Unknown provider: {}", provider_type))?;
-
-    let api_key: Option<&str> = if route.key_required {
-        Some(api_key.ok_or_else(|| {
-            anyhow::anyhow!(
-                "{} API key required",
-                route.key_display.unwrap_or(provider_type)
-            )
-        })?)
-    } else if route.local_no_key {
-        Some(api_key.unwrap_or("no-key"))
-    } else {
-        None
-    };
-
-    match route.wire {
-        provider_catalog::Wire::Responses => {
-            let key = api_key.expect("responses routes require a key");
-            if route.kind == Some(chatshell_agent_core::types::ProviderKind::CustomOpenAi) {
-                let url = base_url.ok_or_else(|| {
-                    anyhow::anyhow!("Base URL is required for custom OpenAI-compatible providers")
-                })?;
-                if api_style == Some("chat_completions") {
-                    create_custom_openai_chat_completions_agent(key, url, model_id, config)
-                } else {
-                    create_openai_agent(key, Some(url), model_id, config)
-                }
-            } else {
-                create_openai_agent(key, base_url, model_id, config)
-            }
-        }
-        provider_catalog::Wire::OpenAiCompat => {
-            let default_url = match provider_type {
-                "galadriel" => galadriel_provider::DEFAULT_BASE_URL,
-                "minimax" => minimax_provider::DEFAULT_BASE_URL,
-                "minimax_cn" => minimax_cn_provider::DEFAULT_BASE_URL,
-                _ => route
-                    .default_base_url
-                    .expect("catch-all routes carry a default URL"),
-            };
-            create_openai_compat_agent(
-                api_key.expect("openai-compat routes require a key"),
-                base_url.unwrap_or(default_url),
-                model_id,
-                config,
-            )
-        }
-        provider_catalog::Wire::Anthropic => {
-            let key = api_key.expect("anthropic routes require a key");
-            if provider_type == "custom_anthropic" {
-                let url = base_url.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Base URL is required for custom Anthropic-compatible providers"
-                    )
-                })?;
-                create_anthropic_agent(key, Some(url), model_id, config)
-            } else {
-                create_anthropic_agent(key, base_url, model_id, config)
-            }
-        }
-        provider_catalog::Wire::OpenRouter => create_openrouter_agent(
-            api_key.expect("openrouter routes require a key"),
-            base_url,
-            model_id,
-            config,
-        ),
-        provider_catalog::Wire::Ollama => create_ollama_agent(base_url, model_id, config),
-        provider_catalog::Wire::Azure => create_azure_agent(
-            api_key.expect("azure routes require a key"),
-            base_url,
-            model_id,
-            config,
-        ),
-        provider_catalog::Wire::Gemini => create_gemini_agent(
-            api_key.expect("gemini routes require a key"),
-            base_url,
-            model_id,
-            config,
-        ),
-        provider_catalog::Wire::RigNative => create_rig_native_agent(
-            provider_type,
-            api_key.expect("rig-native routes require a key"),
-            base_url,
-            model_id,
-            config,
-        ),
-    }
-}
-
-fn create_openai_compat_agent(
-    api_key: &str,
-    base_url: &str,
-    model_id: &str,
-    config: &AgentConfig,
-) -> Result<Agent> {
-    let model = crate::llm::openai_compat::completion_model(base_url, api_key, model_id);
-    Ok(build_agent(images_out_of_tool_results(model), config))
 }
 
 /// Stream chat with an agent, handling all provider types uniformly.
@@ -1950,12 +1639,12 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Provider routing errors
+    // Provider routing errors (the full routing table is tested in the core)
     // ------------------------------------------------------------------
 
-    #[test]
-    fn create_provider_agent_rejects_unknown_providers() {
-        let error = create_provider_agent(
+    #[tokio::test]
+    async fn create_provider_agent_reports_core_routing_errors() {
+        let unknown = create_provider_agent(
             "does-not-exist",
             "model",
             Some("key"),
@@ -1963,59 +1652,23 @@ mod tests {
             None,
             &AgentConfig::new(),
         )
+        .await
         .err()
         .expect("unknown provider should fail");
         assert!(
-            error
+            unknown
                 .to_string()
                 .contains("Unknown provider: does-not-exist")
         );
-    }
 
-    #[test]
-    fn create_provider_agent_requires_keys_with_display_names() {
-        let error =
+        let keyless =
             create_provider_agent("openai", "gpt-4o", None, None, None, &AgentConfig::new())
+                .await
                 .err()
                 .expect("openai without a key should fail");
-        assert!(error.to_string().contains("OpenAI API key required"));
+        assert!(keyless.to_string().contains("OpenAI"), "{keyless}");
 
-        let error = create_provider_agent("azure", "deploy", None, None, None, &AgentConfig::new())
-            .err()
-            .expect("azure without a key should fail");
-        assert!(error.to_string().contains("Azure OpenAI API key required"));
-    }
-
-    #[test]
-    fn catch_all_providers_fall_back_to_the_raw_type_in_key_errors() {
-        let error = create_provider_agent("zhipu", "glm-4", None, None, None, &AgentConfig::new())
-            .err()
-            .expect("catch-all provider without a key should fail");
-        assert!(error.to_string().contains("zhipu API key required"));
-    }
-
-    #[test]
-    fn custom_openai_requires_a_base_url() {
-        let error = create_provider_agent(
-            "custom_openai",
-            "model",
-            Some("key"),
-            None,
-            None,
-            &AgentConfig::new(),
-        )
-        .err()
-        .expect("custom_openai without a base URL should fail");
-        assert!(
-            error
-                .to_string()
-                .contains("Base URL is required for custom OpenAI-compatible providers")
-        );
-    }
-
-    #[test]
-    fn custom_anthropic_requires_a_base_url() {
-        let error = create_provider_agent(
+        let no_url = create_provider_agent(
             "custom_anthropic",
             "model",
             Some("key"),
@@ -2023,87 +1676,40 @@ mod tests {
             None,
             &AgentConfig::new(),
         )
+        .await
         .err()
         .expect("custom_anthropic without a base URL should fail");
         assert!(
-            error
-                .to_string()
-                .contains("Base URL is required for custom Anthropic-compatible providers")
+            no_url.to_string().contains("Base URL is required"),
+            "{no_url}"
         );
     }
 
-    #[test]
-    fn azure_requires_an_endpoint_url() {
-        let error = create_provider_agent(
-            "azure",
-            "deployment",
-            Some("key"),
-            None,
-            None,
-            &AgentConfig::new(),
-        )
-        .err()
-        .expect("azure without an endpoint should fail");
-        assert!(
-            error
-                .to_string()
-                .contains("Azure OpenAI requires an endpoint URL")
-        );
-    }
-
-    #[test]
-    fn local_providers_build_without_a_key() {
-        assert!(
-            create_provider_agent("ollama", "llama3", None, None, None, &AgentConfig::new())
-                .is_ok()
-        );
-        assert!(
-            create_provider_agent(
-                "lmstudio",
-                "local-model",
-                None,
-                None,
-                None,
-                &AgentConfig::new()
-            )
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn keyed_providers_build_offline_with_a_dummy_key() {
-        for provider in [
-            "openai",
-            "anthropic",
-            "openrouter",
-            "gemini",
-            "cohere",
-            "galadriel",
-            "minimax",
-            "zhipu",
-        ] {
+    #[tokio::test]
+    async fn every_builtin_provider_builds_offline() {
+        for provider in chatshell_agent_core::builtin_providers() {
+            if provider.requires_sign_in {
+                continue;
+            }
+            let base_url = provider
+                .default_base_url
+                .is_empty()
+                .then_some("https://gateway.example/v1");
             let agent = create_provider_agent(
-                provider,
+                &provider.id,
                 "probe-model",
                 Some("dummy-key"),
+                base_url,
                 None,
-                None,
-                &AgentConfig::new(),
+                &AgentConfig::new().with_builtin_tools(),
+            )
+            .await;
+            assert!(
+                agent.is_ok(),
+                "{} should build without network",
+                provider.id
             );
-            assert!(agent.is_ok(), "{provider} should build without network");
         }
-    }
-
-    #[test]
-    fn create_rig_native_agent_rejects_unknown_providers() {
-        let error = create_rig_native_agent("nope", "key", None, "model", &AgentConfig::new())
-            .err()
-            .expect("unknown rig-native provider should fail");
-        assert!(
-            error
-                .to_string()
-                .contains("Unknown rig-native provider: nope")
-        );
     }
 
     // ------------------------------------------------------------------
@@ -2235,12 +1841,15 @@ mod tests {
     #[tokio::test]
     async fn openai_gpt5_models_get_default_reasoning_effort() {
         let (base_url, captured) = serve_one_request(OPENAI_RESPONSES_BODY).await;
-        let agent = create_openai_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openai",
             "gpt-5-mini",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("openai agent should build");
         fire_prompt(&agent).await;
         assert!(
@@ -2258,12 +1867,15 @@ mod tests {
     #[tokio::test]
     async fn openai_non_gpt5_models_get_no_default_reasoning() {
         let (base_url, captured) = serve_one_request(OPENAI_RESPONSES_BODY).await;
-        let agent = create_openai_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openai",
             "gpt-4o-mini",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("openai agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2278,8 +1890,16 @@ mod tests {
         let (base_url, captured) = serve_one_request(OPENAI_RESPONSES_BODY).await;
         let config =
             AgentConfig::new().with_additional_params(json!({"reasoning": {"effort": "high"}}));
-        let agent = create_openai_agent("probe-key", Some(&base_url), "gpt-5", &config)
-            .expect("openai agent should build");
+        let agent = create_provider_agent(
+            "openai",
+            "gpt-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("openai agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
         assert_eq!(
@@ -2312,6 +1932,7 @@ mod tests {
             None,
             &config,
         )
+        .await
         .expect("minimax agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2323,12 +1944,15 @@ mod tests {
     #[tokio::test]
     async fn openrouter_tool_free_agent_gets_reasoning_default() {
         let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
-        let agent = create_openrouter_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openrouter",
             "anthropic/claude-4-sonnet",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("openrouter agent should build");
         fire_prompt(&agent).await;
         assert!(
@@ -2346,12 +1970,15 @@ mod tests {
     async fn openrouter_agent_with_tools_skips_reasoning_default() {
         let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
         let config = AgentConfig::new().with_read();
-        let agent = create_openrouter_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openrouter",
             "anthropic/claude-4-sonnet",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &config,
         )
+        .await
         .expect("openrouter agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2365,12 +1992,15 @@ mod tests {
     async fn openrouter_user_params_are_never_overridden() {
         let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
         let config = AgentConfig::new().with_additional_params(json!({"top_k": 8}));
-        let agent = create_openrouter_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openrouter",
             "anthropic/claude-4-sonnet",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &config,
         )
+        .await
         .expect("openrouter agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2381,12 +2011,15 @@ mod tests {
     #[tokio::test]
     async fn openrouter_image_models_get_modalities_plus_reasoning() {
         let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
-        let agent = create_openrouter_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openrouter",
             "google/gemini-2.5-flash-image-preview",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("openrouter agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2398,12 +2031,15 @@ mod tests {
     async fn openrouter_image_models_merge_modalities_into_user_params() {
         let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
         let config = AgentConfig::new().with_additional_params(json!({"top_k": 8}));
-        let agent = create_openrouter_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "openrouter",
             "acme/writer-image-generation",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &config,
         )
+        .await
         .expect("openrouter agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2418,12 +2054,15 @@ mod tests {
     #[tokio::test]
     async fn anthropic_agent_fills_the_mandatory_max_tokens() {
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
-        let agent = create_anthropic_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "anthropic",
             "claude-sonnet-4-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         assert!(
@@ -2441,12 +2080,15 @@ mod tests {
     #[tokio::test]
     async fn anthropic_agent_requests_readable_thinking_on_current_models() {
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
-        let agent = create_anthropic_agent(
-            "probe-key",
-            Some(&base_url),
+        let agent = create_provider_agent(
+            "anthropic",
             "anthropic/claude-sonnet-5.5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
             &AgentConfig::new(),
         )
+        .await
         .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
@@ -2462,9 +2104,16 @@ mod tests {
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let config = AgentConfig::new()
             .with_additional_params(json!({ "thinking": { "type": "between_tools" } }));
-        let agent =
-            create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-5-5", &config)
-                .expect("anthropic agent should build");
+        let agent = create_provider_agent(
+            "anthropic",
+            "claude-sonnet-5-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
         assert_eq!(body["thinking"], json!({ "type": "between_tools" }));
@@ -2472,9 +2121,16 @@ mod tests {
         // A model that takes a temperature keeps it, with no thinking default.
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let config = AgentConfig::new().with_temperature(0.3);
-        let agent =
-            create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-4-6", &config)
-                .expect("anthropic agent should build");
+        let agent = create_provider_agent(
+            "anthropic",
+            "claude-sonnet-4-6",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
         assert!(body.get("thinking").is_none(), "{body}");
@@ -2483,9 +2139,16 @@ mod tests {
         // A model that takes no temperature (per rig's catalog) does not
         // get it sent, so its thinking stays readable.
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
-        let agent =
-            create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-5-5", &config)
-                .expect("anthropic agent should build");
+        let agent = create_provider_agent(
+            "anthropic",
+            "claude-sonnet-5-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
         assert!(body.get("temperature").is_none(), "{body}");
@@ -2497,9 +2160,16 @@ mod tests {
     async fn anthropic_agent_preserves_user_max_tokens() {
         let (base_url, captured) = serve_one_request(ANTHROPIC_MESSAGES_BODY).await;
         let config = AgentConfig::new().with_max_tokens(555);
-        let agent =
-            create_anthropic_agent("probe-key", Some(&base_url), "claude-sonnet-4-5", &config)
-                .expect("anthropic agent should build");
+        let agent = create_provider_agent(
+            "anthropic",
+            "claude-sonnet-4-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("anthropic agent should build");
         fire_prompt(&agent).await;
         let body = captured_json(&captured);
         assert_eq!(body["max_tokens"], json!(555));
@@ -2516,6 +2186,7 @@ mod tests {
             None,
             &AgentConfig::new(),
         )
+        .await
         .expect("custom openai agent should build");
         fire_prompt(&agent).await;
         assert!(
@@ -2532,6 +2203,7 @@ mod tests {
             Some("chat_completions"),
             &AgentConfig::new(),
         )
+        .await
         .expect("custom openai agent should build");
         fire_prompt(&agent).await;
         assert!(

@@ -144,6 +144,7 @@ impl JudgeModel for ProviderJudge {
                 self.api_style.as_deref(),
                 &config,
             )
+            .await
             .map_err(|err| JudgeError::Permanent(format!("{err:#}")))?;
             // Keep diagnostics to metadata: prompts and replies can contain secrets.
             tracing::debug!(

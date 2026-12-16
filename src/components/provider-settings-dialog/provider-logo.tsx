@@ -14,6 +14,9 @@ import moonshotLogo from '@/assets/avatars/providers/moonshot.png'
 import hyperbolicLogo from '@/assets/avatars/providers/hyperbolic.png'
 import minimaxLogo from '@/assets/avatars/providers/minimax.png'
 import githubLogo from '@/assets/avatars/providers/github.png'
+import githubCopilotLogo from '@/assets/avatars/providers/githubcopilot.png'
+import opencodeLogo from '@/assets/avatars/providers/opencode.png'
+import veniceLogo from '@/assets/avatars/providers/venice.png'
 import fireworksLogo from '@/assets/avatars/providers/fireworks.png'
 import nvidiaLogo from '@/assets/avatars/providers/nvidia.png'
 import huggingfaceLogo from '@/assets/avatars/providers/huggingface.png'
@@ -38,9 +41,15 @@ import miraLogo from '@/assets/avatars/providers/mira.png'
 import gpustackLogo from '@/assets/avatars/providers/gpustack.png'
 import ovmsLogo from '@/assets/avatars/providers/ovms.png'
 import stateCloudLogo from '@/assets/avatars/providers/statecloud.png'
+import {
+  BUILTIN_PROVIDER_TEMPLATES,
+  CUSTOM_PROVIDER_TEMPLATE,
+} from '@/types/generated/providerCatalog'
 
 const PROVIDER_LOGOS: Record<string, string> = {
   openai: openaiLogo,
+  chatgpt: openaiLogo,
+  copilot: githubCopilotLogo,
   anthropic: anthropicLogo,
   gemini: googleLogo,
   openrouter: openrouterLogo,
@@ -50,6 +59,9 @@ const PROVIDER_LOGOS: Record<string, string> = {
   mistral: mistralLogo,
   perplexity: perplexityLogo,
   together: togetherLogo,
+  venice: veniceLogo,
+  opencode: opencodeLogo,
+  opencode_go: opencodeLogo,
   xai: xaiLogo,
   cohere: cohereLogo,
   moonshot: moonshotLogo,
@@ -65,6 +77,7 @@ const PROVIDER_LOGOS: Record<string, string> = {
   cerebras: cerebrasLogo,
   zenmux: zenmuxLogo,
   zai: zaiLogo,
+  zai_coding: zaiLogo,
   zhipu: zhipuLogo,
   yi: yiLogo,
   baichuan: baichuanLogo,
@@ -83,52 +96,12 @@ const PROVIDER_LOGOS: Record<string, string> = {
   ovms: ovmsLogo,
 }
 
+/** Names for stored provider types, from the shared core table. */
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  gemini: 'Google Gemini',
-  openrouter: 'OpenRouter',
-  ollama: 'Ollama',
-  azure: 'Azure OpenAI',
-  cohere: 'Cohere',
-  deepseek: 'DeepSeek',
-  galadriel: 'Galadriel',
-  groq: 'Groq',
-  hyperbolic: 'Hyperbolic',
-  minimax: 'MiniMax',
-  minimax_cn: 'MiniMax CN',
-  mira: 'Mira',
-  mistral: 'Mistral',
-  moonshot: 'Moonshot',
-  perplexity: 'Perplexity',
-  together: 'Together AI',
-  xai: 'xAI',
-  custom: 'Custom Provider',
+  ...Object.fromEntries(BUILTIN_PROVIDER_TEMPLATES.map((p) => [p.id, p.name])),
+  [CUSTOM_PROVIDER_TEMPLATE.id]: CUSTOM_PROVIDER_TEMPLATE.name,
   custom_openai: 'OpenAI Compatible',
   custom_anthropic: 'Anthropic Compatible',
-  // International
-  github_models: 'GitHub Models',
-  fireworks: 'Fireworks AI',
-  nvidia: 'NVIDIA NIM',
-  huggingface: 'Hugging Face',
-  cerebras: 'Cerebras',
-  zenmux: 'ZenMux',
-  lmstudio: 'LM Studio',
-  gpustack: 'GPUStack',
-  ovms: 'OVMS',
-  // Chinese AI
-  zai: 'Z.ai',
-  zhipu: 'Zhipu AI',
-  yi: '01.AI',
-  baichuan: 'Baichuan',
-  dashscope: 'Alibaba Cloud Bailian',
-  stepfun: 'StepFun',
-  doubao: 'Volcengine',
-  baidu_cloud: 'Baidu Cloud',
-  siliconflow: 'SiliconFlow',
-  modelscope: 'ModelScope',
-  xirang: 'Xirang',
-  mimo: 'Xiaomi MiMo',
 }
 
 /** Get the logo URL for a provider type. Returns undefined if no logo exists. */

@@ -31,7 +31,7 @@ import { FetchModelsDialog } from './fetch-models-dialog'
 import { AddModelDialog } from './add-model-dialog'
 import { EditModelDialog } from './edit-model-dialog'
 import { BUILTIN_PROVIDERS } from './constants'
-import { isSupportedFetchProvider, requiresApiKeyForFetch } from './constants'
+import { hasCredential, isSupportedFetchProvider, requiresApiKey } from './constants'
 import { useModelStore } from '@/stores/modelStore'
 
 export function ProviderSettingsDialog({
@@ -100,6 +100,7 @@ export function ProviderSettingsDialog({
       : 'custom_openai'
     : selectedProvider.id
   const effectiveApiStyle = isCustom && compatibilityType === 'openai' ? apiStyle : undefined
+  const [signedIn, setSignedIn] = React.useState(false)
 
   const hasChanges =
     models.filter((m) => !m.isExisting).length > 0 ||
@@ -115,7 +116,7 @@ export function ProviderSettingsDialog({
         existingProvider.name !== (isCustom ? providerName : selectedProvider.name) ||
         existingProvider.provider_type !== effectiveProviderType ||
         existingProvider.api_style !== effectiveApiStyle)) ||
-    (!existingProvider && (isCustom || apiKey.trim().length > 0))
+    (!existingProvider && (isCustom || hasCredential(effectiveProviderType, apiKey, signedIn)))
 
   const appliedFocusRef = React.useRef<string | null>(null)
   const autoOpenedModelsRef = React.useRef<string | null>(null)
@@ -177,7 +178,7 @@ export function ProviderSettingsDialog({
       return
     }
     if (!isSupportedFetchProvider(provider.provider_type)) return
-    if (requiresApiKeyForFetch(provider.provider_type) && !apiKey.trim()) return
+    if (requiresApiKey(provider.provider_type) && !apiKey.trim()) return
     if (isCustomProviderType(provider.provider_type) && !apiBaseUrl.trim()) return
     autoOpenedModelsRef.current = initialProviderId
     handleOpenFetchModal()
@@ -275,6 +276,7 @@ export function ProviderSettingsDialog({
                   compatibilityType={compatibilityType}
                   onCompatibilityTypeChange={setCompatibilityType}
                   models={models}
+                  onSignedInChange={setSignedIn}
                 />
 
                 <ModelsTable
@@ -299,7 +301,7 @@ export function ProviderSettingsDialog({
               <Button
                 onClick={handleSave}
                 disabled={
-                  isSaving || !hasChanges || (selectedProvider.id !== 'ollama' && !apiKey.trim())
+                  isSaving || !hasChanges || !hasCredential(effectiveProviderType, apiKey, signedIn)
                 }
               >
                 {isSaving ? (

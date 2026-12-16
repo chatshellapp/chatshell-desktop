@@ -290,6 +290,9 @@ mod tests {
             decide_search_needed("what time is it", "openai", "gpt-4o-mini", None, None, None)
                 .await
                 .unwrap_err();
-        assert!(err.to_string().contains("API key required"));
+        assert!(
+            err.to_string().contains("API key is required for OpenAI"),
+            "{err}"
+        );
     }
 }

@@ -7,54 +7,17 @@ pub use crate::llm::models::ModelInfo;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-#[tauri::command]
-pub async fn fetch_openai_models(
-    api_key: String,
-    base_url: Option<String>,
-) -> Result<Vec<ModelInfo>, String> {
-    llm::models::fetch_openai_models(api_key, base_url)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fetch_openrouter_models(
-    api_key: String,
-    base_url: Option<String>,
-) -> Result<Vec<ModelInfo>, String> {
-    llm::models::fetch_openrouter_models(api_key, base_url)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fetch_ollama_models(base_url: String) -> Result<Vec<ModelInfo>, String> {
-    llm::models::fetch_ollama_models(base_url)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Model fetch for Anthropic and custom Anthropic-compatible providers.
-#[tauri::command]
-pub async fn fetch_anthropic_models(
-    api_key: String,
-    base_url: Option<String>,
-) -> Result<Vec<ModelInfo>, String> {
-    llm::models::fetch_anthropic_models(api_key, base_url)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Generic model fetch for providers with OpenAI-compatible /models endpoint.
-/// Supports: deepseek, groq, together, xai, moonshot, perplexity, hyperbolic, mistral, mira,
-/// galadriel, cohere
+/// Fetch the chat models a provider offers, for any provider type in the
+/// shared core table. `api_style` matters only for `openai` and
+/// `custom_openai`.
 #[tauri::command]
 pub async fn fetch_provider_models(
     provider_type: String,
-    api_key: String,
-    base_url: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    api_style: Option<String>,
 ) -> Result<Vec<ModelInfo>, String> {
-    llm::models::fetch_openai_compatible_models(api_key, base_url, &provider_type)
+    llm::models::fetch_models(&provider_type, api_key, base_url, api_style)
         .await
         .map_err(|e| e.to_string())
 }
@@ -88,6 +51,7 @@ pub async fn check_provider_api(
         api_style.as_deref(),
         &config,
     )
+    .await
     .map_err(|e| e.to_string())?;
 
     let prompt = build_user_message("hi", &[], &[]);

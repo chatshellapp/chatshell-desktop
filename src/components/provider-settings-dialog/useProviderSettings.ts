@@ -8,7 +8,12 @@ import { useModelList } from './useModelList'
 import { useFetchModels } from './useFetchModels'
 import { useModelFiltering } from './useModelFiltering'
 import { useProviderSave } from './useProviderSave'
-import { isSupportedFetchProvider, requiresApiKeyForFetch } from './constants'
+import {
+  CUSTOM_PROVIDER,
+  isSupportedFetchProvider,
+  requiresApiKey,
+  resolveProviderType,
+} from './constants'
 
 /**
  * Main hook that composes all provider settings functionality
@@ -59,6 +64,7 @@ export function useProviderSettings(
     selectedProvider: formState.selectedProvider,
     apiKey: formState.apiKey,
     apiBaseUrl: formState.apiBaseUrl,
+    apiStyle: formState.apiStyle,
     compatibilityType: formState.compatibilityType,
   })
 
@@ -82,12 +88,10 @@ export function useProviderSettings(
   const handleSavedWithoutModels = React.useCallback(() => {
     const provider = formState.selectedProvider
     const providerType = provider.isCustom
-      ? formState.compatibilityType === 'anthropic'
-        ? 'custom_anthropic'
-        : 'custom_openai'
+      ? resolveProviderType(CUSTOM_PROVIDER.id, formState.compatibilityType)
       : provider.id
     if (!isSupportedFetchProvider(providerType)) return
-    if (requiresApiKeyForFetch(providerType) && !formState.apiKey.trim()) return
+    if (requiresApiKey(providerType) && !formState.apiKey.trim()) return
     fetchModels.handleOpenFetchModal()
   }, [
     formState.selectedProvider,

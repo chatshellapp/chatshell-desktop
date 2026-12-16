@@ -10,6 +10,8 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import type { LLMProvider, ModelItem } from './types'
 import { isCustomProvider } from './types'
+import { requiresApiKey, requiresSignIn, resolveProviderType } from './constants'
+import { ProviderSignIn } from './provider-sign-in'
 
 type CheckStatus = 'idle' | 'checking' | 'success' | 'failed'
 
@@ -39,6 +41,8 @@ interface ProviderFormProps {
   compatibilityType: string
   onCompatibilityTypeChange: (type: string) => void
   models: ModelItem[]
+  /** Reports a stored sign-in for sign-in providers (ChatGPT, Copilot). */
+  onSignedInChange?: (signedIn: boolean) => void
 }
 
 export function ProviderForm({
@@ -56,9 +60,15 @@ export function ProviderForm({
   compatibilityType,
   onCompatibilityTypeChange,
   models,
+  onSignedInChange,
 }: ProviderFormProps) {
   const { t } = useTranslation('providers')
   const isCustom = isCustomProvider(selectedProvider)
+  const providerType = isCustom
+    ? resolveProviderType('custom', compatibilityType)
+    : selectedProvider.id
+  const signIn = requiresSignIn(providerType)
+  const keyRequired = requiresApiKey(providerType)
 
   const [checkStatus, setCheckStatus] = React.useState<CheckStatus>('idle')
   const [checkError, setCheckError] = React.useState<string | null>(null)
@@ -78,12 +88,6 @@ export function ProviderForm({
   }, [])
 
   const handleCheckApi = React.useCallback(async () => {
-    const providerType = isCustom
-      ? compatibilityType === 'anthropic'
-        ? 'custom_anthropic'
-        : 'custom_openai'
-      : selectedProvider.id
-
     const testModelId = getTestModelId(models)
     if (!testModelId) {
       setCheckStatus('failed')
@@ -101,8 +105,8 @@ export function ProviderForm({
       const result = await invoke<CheckApiResult>('check_provider_api', {
         providerType,
         modelId: testModelId,
-        apiKey: apiKey || null,
-        baseUrl: apiBaseUrl || null,
+        apiKey: signIn ? null : apiKey || null,
+        baseUrl: signIn ? null : apiBaseUrl || null,
         apiStyle: isCustom && compatibilityType === 'openai' ? apiStyle : null,
       })
 
@@ -121,7 +125,7 @@ export function ProviderForm({
       setCheckStatus('failed')
       setCheckError(e instanceof Error ? e.message : String(e))
     }
-  }, [selectedProvider, isCustom, compatibilityType, apiKey, apiBaseUrl, apiStyle, models])
+  }, [providerType, isCustom, compatibilityType, apiKey, apiBaseUrl, apiStyle, models, t])
 
   return (
     <div className="space-y-4">
@@ -184,32 +188,43 @@ export function ProviderForm({
       )}
 
       <div className="space-y-2">
-        <Label htmlFor="api-key">{t('apiKey')}</Label>
+        <Label htmlFor={signIn ? undefined : 'api-key'}>
+          {signIn ? t('account') : t('apiKey')}
+        </Label>
         <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Input
-              id="api-key"
-              type={showApiKey ? 'text' : 'password'}
-              placeholder={t('apiKeyPlaceholder')}
-              value={apiKey}
-              onChange={(e) => onApiKeyChange(e.target.value)}
-              className="pr-10"
-              disabled={selectedProvider.id === 'ollama'}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
-              onClick={() => onShowApiKeyChange(!showApiKey)}
-            >
-              {showApiKey ? (
-                <EyeOff className="size-4 text-muted-foreground" />
-              ) : (
-                <Eye className="size-4 text-muted-foreground" />
-              )}
-            </Button>
-          </div>
+          {signIn ? (
+            <div className="flex-1">
+              <ProviderSignIn
+                providerType={providerType}
+                providerName={selectedProvider.name}
+                onSignedInChange={onSignedInChange}
+              />
+            </div>
+          ) : (
+            <div className="relative flex-1">
+              <Input
+                id="api-key"
+                type={showApiKey ? 'text' : 'password'}
+                placeholder={t('apiKeyPlaceholder')}
+                value={apiKey}
+                onChange={(e) => onApiKeyChange(e.target.value)}
+                className="pr-10"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
+                onClick={() => onShowApiKeyChange(!showApiKey)}
+              >
+                {showApiKey ? (
+                  <EyeOff className="size-4 text-muted-foreground" />
+                ) : (
+                  <Eye className="size-4 text-muted-foreground" />
+                )}
+              </Button>
+            </div>
+          )}
           <Button
             type="button"
             variant={
@@ -222,7 +237,7 @@ export function ProviderForm({
             size="sm"
             className="h-9 shrink-0"
             onClick={handleCheckApi}
-            disabled={checkStatus === 'checking' || (!apiKey && selectedProvider.id !== 'ollama')}
+            disabled={checkStatus === 'checking' || (keyRequired && !apiKey)}
           >
             {checkStatus === 'checking' ? (
               <Loader2 className="size-4 animate-spin" />
@@ -255,44 +270,48 @@ export function ProviderForm({
           <p className="text-xs text-success">{t('connectionSuccessful')}</p>
         )}
         {checkStatus !== 'failed' && checkStatus !== 'success' && (
-          <p className="text-xs text-muted-foreground">{t('yourApiKeyWillBeStored')}</p>
+          <p className="text-xs text-muted-foreground">
+            {signIn ? t('signInStoredInKeychain') : t('yourApiKeyWillBeStored')}
+          </p>
         )}
       </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="api-base-url">
-          {t('apiBaseUrl')}
-          {isCustom && <span className="text-destructive ml-0.5">*</span>}
-        </Label>
-        <Input
-          id="api-base-url"
-          type="url"
-          placeholder="https://api.example.com/v1"
-          value={apiBaseUrl}
-          onChange={(e) => onApiBaseUrlChange(e.target.value)}
-        />
-        <p className="text-xs text-muted-foreground">
-          {isCustom ? (
-            t('apiBaseUrlRequired')
-          ) : (
-            <>
-              {t('apiBaseUrlOptional')}
-              {apiBaseUrl !== selectedProvider.baseUrl && (
-                <>
-                  {' · '}
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => onApiBaseUrlChange(selectedProvider.baseUrl)}
-                  >
-                    {t('restoreDefault')}
-                  </button>
-                </>
-              )}
-            </>
-          )}
-        </p>
-      </div>
+      {!signIn && (
+        <div className="space-y-2">
+          <Label htmlFor="api-base-url">
+            {t('apiBaseUrl')}
+            {isCustom && <span className="text-destructive ml-0.5">*</span>}
+          </Label>
+          <Input
+            id="api-base-url"
+            type="url"
+            placeholder="https://api.example.com/v1"
+            value={apiBaseUrl}
+            onChange={(e) => onApiBaseUrlChange(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {isCustom ? (
+              t('apiBaseUrlRequired')
+            ) : (
+              <>
+                {t('apiBaseUrlOptional')}
+                {apiBaseUrl !== selectedProvider.baseUrl && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="text-primary hover:underline"
+                      onClick={() => onApiBaseUrlChange(selectedProvider.baseUrl)}
+                    >
+                      {t('restoreDefault')}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </p>
+        </div>
+      )}
     </div>
   )
 }

@@ -20,7 +20,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { ModelItem, LLMProvider } from './types'
-import { isSupportedFetchProvider } from './constants'
+import { isSupportedFetchProvider, requiresApiKey } from './constants'
 
 interface ModelsTableProps {
   models: ModelItem[]
@@ -61,7 +61,7 @@ export function ModelsTable({
             onClick={onOpenFetchModal}
             disabled={
               !isSupportedFetchProvider(selectedProvider.id) ||
-              (selectedProvider.id !== 'ollama' && !apiKey)
+              (requiresApiKey(selectedProvider.id) && !apiKey)
             }
           >
             <ListChecks className="size-4 mr-2" />

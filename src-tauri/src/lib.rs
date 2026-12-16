@@ -112,6 +112,9 @@ pub fn run() {
                 &crate::skills::user_root(&app_data_dir),
             );
 
+            // ChatGPT / GitHub Copilot sign-ins live in the OS keychain.
+            commands::register_credential_vault();
+
             // Initialize logger first
             let log_dir = app_data_dir.join("logs");
             if let Err(e) = logger::init_logger(log_dir) {
@@ -589,11 +592,12 @@ pub fn run() {
             commands::import_keypair,
             commands::is_keychain_available,
             // Model fetching commands
-            commands::fetch_openai_models,
-            commands::fetch_openrouter_models,
-            commands::fetch_ollama_models,
-            commands::fetch_anthropic_models,
             commands::fetch_provider_models,
+            // Provider catalog and sign-in (shared core)
+            commands::sign_in_provider,
+            commands::cancel_provider_sign_in,
+            commands::sign_out_provider,
+            commands::provider_sign_in_status,
             commands::check_provider_api,
             // Chat commands
             commands::send_message,

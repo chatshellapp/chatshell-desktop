@@ -136,7 +136,12 @@ describe('useSettingsStore', () => {
 
       await useSettingsStore.getState().fetchModels('openai', 'sk-test-key')
 
-      expect(mockInvoke).toHaveBeenCalledWith('fetch_openai_models', { apiKey: 'sk-test-key' })
+      expect(mockInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+        providerType: 'openai',
+        apiKey: 'sk-test-key',
+        baseUrl: null,
+        apiStyle: null,
+      })
       expect(useSettingsStore.getState().models['openai']).toEqual(mockModels)
     })
 
@@ -146,20 +151,26 @@ describe('useSettingsStore', () => {
 
       await useSettingsStore.getState().fetchModels('openrouter', 'sk-or-test-key')
 
-      expect(mockInvoke).toHaveBeenCalledWith('fetch_openrouter_models', {
+      expect(mockInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+        providerType: 'openrouter',
         apiKey: 'sk-or-test-key',
+        baseUrl: null,
+        apiStyle: null,
       })
       expect(useSettingsStore.getState().models['openrouter']).toEqual(mockModels)
     })
 
-    it('should fetch Ollama models with default URL', async () => {
+    it('should fetch Ollama models with the core default URL', async () => {
       const mockModels = [{ id: 'llama2', name: 'Llama 2' }]
       mockInvoke.mockResolvedValue(mockModels)
 
       await useSettingsStore.getState().fetchModels('ollama')
 
-      expect(mockInvoke).toHaveBeenCalledWith('fetch_ollama_models', {
-        baseUrl: 'http://localhost:11434',
+      expect(mockInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+        providerType: 'ollama',
+        apiKey: null,
+        baseUrl: null,
+        apiStyle: null,
       })
       expect(useSettingsStore.getState().models['ollama']).toEqual(mockModels)
     })
@@ -170,8 +181,11 @@ describe('useSettingsStore', () => {
 
       await useSettingsStore.getState().fetchModels('ollama', 'http://custom:11434')
 
-      expect(mockInvoke).toHaveBeenCalledWith('fetch_ollama_models', {
+      expect(mockInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+        providerType: 'ollama',
+        apiKey: null,
         baseUrl: 'http://custom:11434',
+        apiStyle: null,
       })
     })
 

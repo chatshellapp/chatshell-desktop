@@ -113,20 +113,21 @@ impl Database {
             .clone()
             .unwrap_or_else(|| "http://localhost:11434".to_string());
 
-        let ollama_models = match crate::llm::models::fetch_ollama_models(base_url).await {
-            Ok(models) if !models.is_empty() => {
-                tracing::info!("✅ [db] Found {} local Ollama models", models.len());
-                models
-            }
-            Ok(_) => {
-                tracing::warn!("⚠️  [db] No models found in local Ollama");
-                vec![]
-            }
-            Err(e) => {
-                tracing::warn!("⚠️  [db] Could not connect to local Ollama: {}", e);
-                vec![]
-            }
-        };
+        let ollama_models =
+            match crate::llm::models::fetch_models("ollama", None, Some(base_url), None).await {
+                Ok(models) if !models.is_empty() => {
+                    tracing::info!("✅ [db] Found {} local Ollama models", models.len());
+                    models
+                }
+                Ok(_) => {
+                    tracing::warn!("⚠️  [db] No models found in local Ollama");
+                    vec![]
+                }
+                Err(e) => {
+                    tracing::warn!("⚠️  [db] Could not connect to local Ollama: {}", e);
+                    vec![]
+                }
+            };
 
         if !ollama_models.is_empty() {
             tracing::info!("🌱 [db] Creating models from local Ollama...");

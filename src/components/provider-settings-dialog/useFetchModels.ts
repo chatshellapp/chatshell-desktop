@@ -1,6 +1,12 @@
 import * as React from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { LLMProvider, ModelInfo } from './types'
+import { isCustomProviderType, type LLMProvider, type ModelInfo } from './types'
+import {
+  isSupportedFetchProvider,
+  requiresApiKey,
+  requiresBaseUrl,
+  resolveProviderType,
+} from './constants'
 import { logger } from '@/lib/logger'
 import i18n from '@/lib/i18n'
 
@@ -20,25 +26,20 @@ interface UseFetchModelsParams {
   selectedProvider: LLMProvider
   apiKey: string
   apiBaseUrl: string
+  apiStyle?: string
   compatibilityType: string
 }
 
-// Providers that use the original dedicated fetch commands
-const DEDICATED_FETCH_PROVIDERS = new Set(['openai', 'openrouter', 'ollama', 'anthropic'])
-
-// Local providers that don't require API keys for model fetching
-const LOCAL_PROVIDERS = new Set(['lmstudio', 'gpustack', 'ovms'])
-
 /**
- * Handles fetching models from provider APIs.
- * Uses dedicated commands for OpenAI/OpenRouter/Ollama and Anthropic
- * (including Anthropic-compatible custom providers),
- * and a generic OpenAI-compatible command for all other providers.
+ * Fetches a provider's chat models. The shared Rust core lists models for
+ * every provider type (`fetch_provider_models`); this hook only checks the
+ * form holds what that provider needs so the error names the missing field.
  */
 export function useFetchModels({
   selectedProvider,
   apiKey,
   apiBaseUrl,
+  apiStyle,
   compatibilityType,
 }: UseFetchModelsParams): UseFetchModelsReturn {
   const [availableModels, setAvailableModels] = React.useState<ModelInfo[]>([])
@@ -53,93 +54,36 @@ export function useFetchModels({
     setAvailableModels([])
 
     try {
-      const providerId = selectedProvider.id
-      let fetchedModels: ModelInfo[] = []
-
-      if (providerId === 'openai') {
-        if (!apiKey) {
-          throw new Error(i18n.t('fetchModels.openaiApiKeyRequired'))
-        }
-        const baseUrl = apiBaseUrl || undefined
-        fetchedModels = await invoke<ModelInfo[]>('fetch_openai_models', { apiKey, baseUrl })
-      } else if (providerId === 'openrouter') {
-        if (!apiKey) {
-          throw new Error(i18n.t('fetchModels.openrouterApiKeyRequired'))
-        }
-        const baseUrl = apiBaseUrl || undefined
-        fetchedModels = await invoke<ModelInfo[]>('fetch_openrouter_models', { apiKey, baseUrl })
-      } else if (providerId === 'ollama') {
-        const baseUrl = apiBaseUrl || 'http://localhost:11434'
-        fetchedModels = await invoke<ModelInfo[]>('fetch_ollama_models', { baseUrl })
-      } else if (
-        providerId === 'custom_openai' ||
-        (providerId === 'custom' && compatibilityType === 'openai')
-      ) {
-        if (!apiKey) {
-          throw new Error(i18n.t('fetchModels.apiKeyRequired'))
-        }
-        if (!apiBaseUrl) {
-          throw new Error(i18n.t('fetchModels.baseUrlRequiredCustom'))
-        }
-        fetchedModels = await invoke<ModelInfo[]>('fetch_provider_models', {
-          providerType: 'openai',
-          apiKey,
-          baseUrl: apiBaseUrl,
-        })
-      } else if (providerId === 'anthropic') {
-        if (!apiKey) {
-          throw new Error(
-            i18n.t('fetchModels.apiKeyRequiredForProvider', { provider: selectedProvider.name })
-          )
-        }
-        const baseUrl = apiBaseUrl || selectedProvider.baseUrl || undefined
-        fetchedModels = await invoke<ModelInfo[]>('fetch_anthropic_models', { apiKey, baseUrl })
-      } else if (providerId === 'custom_anthropic' || providerId === 'custom') {
-        if (!apiKey) {
-          throw new Error(i18n.t('fetchModels.apiKeyRequired'))
-        }
-        if (!apiBaseUrl) {
-          throw new Error(i18n.t('fetchModels.baseUrlRequiredCustom'))
-        }
-        fetchedModels = await invoke<ModelInfo[]>('fetch_anthropic_models', {
-          apiKey,
-          baseUrl: apiBaseUrl,
-        })
-      } else if (LOCAL_PROVIDERS.has(providerId)) {
-        const baseUrl = apiBaseUrl || selectedProvider.baseUrl
-        if (!baseUrl) {
-          throw new Error(
-            i18n.t('fetchModels.baseUrlRequired', { provider: selectedProvider.name })
-          )
-        }
-        fetchedModels = await invoke<ModelInfo[]>('fetch_provider_models', {
-          providerType: providerId,
-          apiKey: apiKey || 'no-key',
-          baseUrl,
-        })
-      } else if (!DEDICATED_FETCH_PROVIDERS.has(providerId)) {
-        if (!apiKey) {
-          throw new Error(
-            i18n.t('fetchModels.apiKeyRequiredForProvider', { provider: selectedProvider.name })
-          )
-        }
-        const baseUrl = apiBaseUrl || selectedProvider.baseUrl
-        if (!baseUrl) {
-          throw new Error(
-            i18n.t('fetchModels.baseUrlRequired', { provider: selectedProvider.name })
-          )
-        }
-        fetchedModels = await invoke<ModelInfo[]>('fetch_provider_models', {
-          providerType: providerId,
-          apiKey,
-          baseUrl,
-        })
-      } else {
+      const providerType = resolveProviderType(selectedProvider.id, compatibilityType)
+      const isCustom = isCustomProviderType(providerType)
+      if (!isSupportedFetchProvider(providerType)) {
         throw new Error(
           i18n.t('fetchModels.modelFetchingNotSupported', { provider: selectedProvider.name })
         )
       }
+      const key = apiKey.trim()
+      if (requiresApiKey(providerType) && !key) {
+        throw new Error(
+          isCustom
+            ? i18n.t('fetchModels.apiKeyRequired')
+            : i18n.t('fetchModels.apiKeyRequiredForProvider', { provider: selectedProvider.name })
+        )
+      }
+      const baseUrl = apiBaseUrl.trim()
+      if (requiresBaseUrl(providerType) && !baseUrl) {
+        throw new Error(
+          isCustom
+            ? i18n.t('fetchModels.baseUrlRequiredCustom')
+            : i18n.t('fetchModels.baseUrlRequired', { provider: selectedProvider.name })
+        )
+      }
 
+      const fetchedModels = await invoke<ModelInfo[]>('fetch_provider_models', {
+        providerType,
+        apiKey: key || null,
+        baseUrl: baseUrl || null,
+        apiStyle: providerType === 'custom_openai' && apiStyle ? apiStyle : null,
+      })
       setAvailableModels(fetchedModels)
     } catch (error) {
       logger.error('Error fetching models:', error)
@@ -147,7 +91,7 @@ export function useFetchModels({
     } finally {
       setIsLoading(false)
     }
-  }, [selectedProvider, apiKey, apiBaseUrl, compatibilityType])
+  }, [selectedProvider, apiKey, apiBaseUrl, apiStyle, compatibilityType])
 
   const handleOpenFetchModal = React.useCallback(() => {
     setModelSearchQuery('')

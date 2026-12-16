@@ -1012,7 +1012,9 @@ pub(crate) async fn handle_agent_streaming(
         base_url.as_deref(),
         api_style.as_deref(),
         &config,
-    ) {
+    )
+    .await
+    {
         Ok(a) => a,
         Err(e) => {
             tracing::error!("❌ [agent_streaming] Failed to create agent: {}", e);

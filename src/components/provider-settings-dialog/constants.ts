@@ -1,129 +1,70 @@
 import type { LLMProvider } from './types'
+import {
+  BUILTIN_PROVIDER_TEMPLATES,
+  CUSTOM_PROVIDER_TEMPLATE,
+  PROVIDER_TRAITS,
+  type ProviderTraits,
+} from '@/types/generated/providerCatalog'
+
+// The provider list and what each provider needs come from the shared Rust
+// core table (`chatshell_agent_core::provider_catalog`), the one every
+// platform reads. Do not hard-code providers here.
 
 export const CUSTOM_PROVIDER: LLMProvider = {
-  id: 'custom',
-  name: 'Custom Provider',
+  id: CUSTOM_PROVIDER_TEMPLATE.id,
+  name: CUSTOM_PROVIDER_TEMPLATE.name,
   baseUrl: '',
   isCustom: true,
 }
 
-export const BUILTIN_PROVIDERS: LLMProvider[] = [
-  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-  { id: 'anthropic', name: 'Anthropic', baseUrl: 'https://api.anthropic.com' },
-  {
-    id: 'gemini',
-    name: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com',
-  },
-  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
-  { id: 'azure', name: 'Azure OpenAI', baseUrl: '' },
-  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com' },
-  { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1' },
-  { id: 'mistral', name: 'Mistral', baseUrl: 'https://api.mistral.ai' },
-  { id: 'perplexity', name: 'Perplexity', baseUrl: 'https://api.perplexity.ai' },
-  { id: 'together', name: 'Together AI', baseUrl: 'https://api.together.xyz' },
-  { id: 'xai', name: 'xAI', baseUrl: 'https://api.x.ai' },
-  { id: 'cohere', name: 'Cohere', baseUrl: 'https://api.cohere.ai' },
-  { id: 'moonshot', name: 'Moonshot', baseUrl: 'https://api.moonshot.cn/v1' },
-  { id: 'hyperbolic', name: 'Hyperbolic', baseUrl: 'https://api.hyperbolic.xyz' },
-  { id: 'galadriel', name: 'Galadriel', baseUrl: 'https://api.galadriel.com/v1/verified' },
-  { id: 'minimax', name: 'MiniMax', baseUrl: 'https://api.minimax.io/v1' },
-  { id: 'minimax_cn', name: 'MiniMax CN', baseUrl: 'https://api.minimaxi.com/v1' },
-  { id: 'mira', name: 'Mira', baseUrl: 'https://api.mira.network' },
-  // International
-  { id: 'github_models', name: 'GitHub Models', baseUrl: 'https://models.inference.ai.azure.com' },
-  { id: 'fireworks', name: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1' },
-  { id: 'nvidia', name: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1' },
-  { id: 'huggingface', name: 'Hugging Face', baseUrl: 'https://api-inference.huggingface.co/v1' },
-  { id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1' },
-  { id: 'zenmux', name: 'ZenMux', baseUrl: 'https://zenmux.ai/api/v1' },
-  // Chinese AI
-  { id: 'zai', name: 'Z.ai', baseUrl: 'https://api.z.ai/api/paas/v4' },
-  { id: 'zhipu', name: 'Zhipu AI', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
-  { id: 'yi', name: '01.AI', baseUrl: 'https://api.lingyiwanwu.com/v1' },
-  { id: 'baichuan', name: 'Baichuan', baseUrl: 'https://api.baichuan-ai.com/v1' },
-  {
-    id: 'dashscope',
-    name: 'Alibaba Cloud Bailian',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  },
-  { id: 'stepfun', name: 'StepFun', baseUrl: 'https://api.stepfun.com/v1' },
-  { id: 'doubao', name: 'Volcengine', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-  {
-    id: 'tokenhub',
-    name: 'Tencent Cloud TokenHub',
-    baseUrl: 'https://tokenhub.tencentmaas.com/v1',
-  },
-  { id: 'baidu_cloud', name: 'Baidu Cloud', baseUrl: 'https://qianfan.baidubce.com/v2' },
-  { id: 'siliconflow', name: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1' },
-  { id: 'modelscope', name: 'ModelScope', baseUrl: 'https://api-inference.modelscope.cn/v1' },
-  { id: 'xirang', name: 'Xirang', baseUrl: 'https://wishub-x1.ctyun.cn/v1' },
-  { id: 'mimo', name: 'Xiaomi MiMo', baseUrl: 'https://api.xiaomimimo.com/v1' },
-  // Local
-  { id: 'ollama', name: 'Ollama', baseUrl: 'http://localhost:11434' },
-  { id: 'lmstudio', name: 'LM Studio', baseUrl: 'http://localhost:1234/v1' },
-  { id: 'gpustack', name: 'GPUStack', baseUrl: 'http://localhost:80/v1' },
-  { id: 'ovms', name: 'OVMS', baseUrl: 'http://localhost:8000/v1' },
-]
+export const BUILTIN_PROVIDERS: LLMProvider[] = BUILTIN_PROVIDER_TEMPLATES.map((template) => ({
+  id: template.id,
+  name: template.name,
+  baseUrl: template.default_base_url,
+}))
 
 export const LLM_PROVIDERS: LLMProvider[] = [...BUILTIN_PROVIDERS]
 
-// Providers that support auto-fetching models via API
-const FETCH_SUPPORTED_PROVIDERS = new Set([
-  'openai',
-  'openrouter',
-  'ollama',
-  'deepseek',
-  'groq',
-  'together',
-  'xai',
-  'moonshot',
-  'perplexity',
-  'hyperbolic',
-  'mistral',
-  'minimax',
-  'minimax_cn',
-  'mira',
-  'galadriel',
-  'cohere',
-  'anthropic',
-  'custom',
-  'custom_anthropic',
-  'custom_openai',
-  // International
-  'github_models',
-  'fireworks',
-  'nvidia',
-  'huggingface',
-  'cerebras',
-  'zenmux',
-  // Chinese AI
-  'zai',
-  'zhipu',
-  'yi',
-  'baichuan',
-  'dashscope',
-  'stepfun',
-  'doubao',
-  'tokenhub',
-  'baidu_cloud',
-  'siliconflow',
-  'modelscope',
-  'xirang',
-  'mimo',
-  // Local
-  'lmstudio',
-  'gpustack',
-  'ovms',
-])
-
-export function isSupportedFetchProvider(id: string): boolean {
-  return FETCH_SUPPORTED_PROVIDERS.has(id)
+/**
+ * The stored provider type a request goes to. The custom sentinel picks the
+ * OpenAI- or Anthropic-compatible custom type by its compatibility setting.
+ */
+export function resolveProviderType(id: string, compatibilityType?: string): string {
+  if (id === CUSTOM_PROVIDER.id) {
+    return compatibilityType === 'anthropic' ? 'custom_anthropic' : 'custom_openai'
+  }
+  return id
 }
 
-// Providers whose model list can be fetched without an API key.
-const NO_KEY_FETCH_PROVIDERS = new Set(['ollama', 'lmstudio', 'gpustack', 'ovms'])
+function traitsOf(id: string): ProviderTraits | undefined {
+  return PROVIDER_TRAITS[resolveProviderType(id)]
+}
 
-export function requiresApiKeyForFetch(id: string): boolean {
-  return !NO_KEY_FETCH_PROVIDERS.has(id)
+/** Whether the provider's model list can be fetched. */
+export function isSupportedFetchProvider(id: string): boolean {
+  return traitsOf(id)?.supportsModelFetch ?? false
+}
+
+/** Whether the provider needs an API key (sign-in and local ones do not). */
+export function requiresApiKey(id: string): boolean {
+  return traitsOf(id)?.keyRequired ?? true
+}
+
+/** Whether the provider is used by signing in (ChatGPT, GitHub Copilot). */
+export function requiresSignIn(id: string): boolean {
+  return traitsOf(id)?.signIn ?? false
+}
+
+/**
+ * Whether the form holds the credential the provider needs: a stored sign-in
+ * for sign-in providers, an API key for keyed ones, nothing for local ones.
+ */
+export function hasCredential(providerType: string, apiKey: string, signedIn: boolean): boolean {
+  if (requiresSignIn(providerType)) return signedIn
+  return !requiresApiKey(providerType) || apiKey.trim().length > 0
+}
+
+/** Whether the provider has no default endpoint, so the user must set one. */
+export function requiresBaseUrl(id: string): boolean {
+  return traitsOf(id)?.baseUrlRequired ?? false
 }

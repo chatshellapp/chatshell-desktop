@@ -387,6 +387,7 @@ async fn provider_smoke_agent_tool_loop() {
         config.api_style.as_deref(),
         &agent_config,
     )
+    .await
     .expect("agent construction must succeed");
 
     let prompt = rig::completion::Message::User {

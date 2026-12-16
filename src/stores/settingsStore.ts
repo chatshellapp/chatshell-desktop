@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from '@/lib/logger'
+import { PROVIDER_TRAITS } from '@/types/generated/providerCatalog'
 import type {
   Setting,
   ModelInfo,
@@ -113,22 +114,14 @@ export const useSettingsStore = create<SettingsStore>()(
         draft.error = null
       })
       try {
-        let models: ModelInfo[] = []
-
-        if (provider === 'openai' && apiKeyOrUrl) {
-          models = await invoke<ModelInfo[]>('fetch_openai_models', {
-            apiKey: apiKeyOrUrl,
-          })
-        } else if (provider === 'openrouter' && apiKeyOrUrl) {
-          models = await invoke<ModelInfo[]>('fetch_openrouter_models', {
-            apiKey: apiKeyOrUrl,
-          })
-        } else if (provider === 'ollama') {
-          const baseUrl = apiKeyOrUrl || 'http://localhost:11434'
-          models = await invoke<ModelInfo[]>('fetch_ollama_models', {
-            baseUrl,
-          })
-        }
+        // Keyless (local) providers take a base URL here; the rest an API key.
+        const keyless = PROVIDER_TRAITS[provider]?.keyRequired === false
+        const models = await invoke<ModelInfo[]>('fetch_provider_models', {
+          providerType: provider,
+          apiKey: keyless ? null : (apiKeyOrUrl ?? null),
+          baseUrl: keyless ? (apiKeyOrUrl ?? null) : null,
+          apiStyle: null,
+        })
 
         set((draft) => {
           draft.models[provider] = models

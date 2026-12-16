@@ -47,7 +47,6 @@ function mockBackend({ models, providers }: { models: Model[]; providers: Provid
       case 'list_providers':
         return [...providers]
       case 'fetch_provider_models':
-      case 'fetch_anthropic_models':
         return [{ id: 'acme-1', name: 'Acme One' }]
       case 'is_keychain_available':
         return true
@@ -93,9 +92,10 @@ describe('ProviderSettingsDialog deep link', () => {
 
     expect(await screen.findByText('Available Models')).toBeInTheDocument()
     expect(mockedInvoke).toHaveBeenCalledWith('fetch_provider_models', {
-      providerType: 'openai',
+      providerType: 'custom_openai',
       apiKey: 'sk-test',
       baseUrl: provider.base_url,
+      apiStyle: 'chat_completions',
     })
   })
 
@@ -115,21 +115,19 @@ describe('ProviderSettingsDialog deep link', () => {
     expect(fetched).toBe(false)
   })
 
-  it('does not auto-fetch for Anthropic-compatible custom providers', async () => {
+  it('lists Anthropic-compatible custom providers through the core', async () => {
     const anthropic: Provider = { ...provider, provider_type: 'custom_anthropic' }
     mockBackend({ models: [], providers: [anthropic] })
 
     renderDialog(anthropic.id)
 
-    await waitFor(() => {
-      expect(screen.getAllByText('Acme').length).toBeGreaterThan(0)
+    expect(await screen.findByText('Available Models')).toBeInTheDocument()
+    expect(mockedInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+      providerType: 'custom_anthropic',
+      apiKey: 'sk-test',
+      baseUrl: anthropic.base_url,
+      apiStyle: null,
     })
-    await waitFor(() => {
-      expect(mockedInvoke).toHaveBeenCalledWith('list_providers')
-    })
-
-    const fetched = mockedInvoke.mock.calls.some(([cmd]) => cmd === 'fetch_provider_models')
-    expect(fetched).toBe(false)
   })
 
   it('enables Save once a new provider has a key, even without models', async () => {
@@ -207,9 +205,11 @@ describe.each(['dialog', 'settings'] as const)('Add Provider in %s', (entryPoint
 
     // Saved with zero models: the Anthropic model fetch opens right away.
     await waitFor(() =>
-      expect(mockedInvoke).toHaveBeenCalledWith('fetch_anthropic_models', {
+      expect(mockedInvoke).toHaveBeenCalledWith('fetch_provider_models', {
+        providerType: 'custom_anthropic',
         apiKey: provider.api_key,
         baseUrl: provider.base_url,
+        apiStyle: null,
       })
     )
     expect(mockedInvoke).toHaveBeenCalledWith('create_provider', expect.anything())
