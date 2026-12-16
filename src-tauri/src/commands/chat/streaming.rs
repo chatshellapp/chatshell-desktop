@@ -335,8 +335,7 @@ pub(crate) async fn handle_agent_streaming(
     // Check model capabilities and strip unsupported features
     let capabilities = state_clone
         .capabilities_cache
-        .resolve(&provider_type, &model_id)
-        .await;
+        .resolve(&provider_type, &model_id);
 
     if capabilities.supports_tool_use == Some(false) {
         if !all_enabled_tool_ids.is_empty() || !skill_entries.is_empty() {

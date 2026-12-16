@@ -311,25 +311,28 @@ pub fn run() {
             // refresh takes precedence over the copy bundled with the app.
             let capabilities_cache = {
                 let persisted_path = app_data_dir.join("models_dev.json");
-                let resource_path = app
+                let bundled = app
                     .path()
                     .resolve(
-                        "resources/models_dev.json",
+                        "resources/model-capabilities.json",
                         tauri::path::BaseDirectory::Resource,
                     )
-                    .expect("FATAL: Failed to resolve bundled models_dev.json path");
-                rt.block_on(async {
-                    match CapabilitiesCache::load_preferred(&persisted_path, &resource_path).await {
-                        Ok(cache) => Arc::new(cache),
+                    .ok()
+                    .and_then(|path| match std::fs::read(&path) {
+                        Ok(data) => Some(data),
                         Err(e) => {
                             tracing::warn!(
-                                "No usable model capabilities snapshot ({}). Using empty cache.",
+                                "Bundled model capabilities unreadable at {}: {}",
+                                path.display(),
                                 e
                             );
-                            Arc::new(CapabilitiesCache::new())
+                            None
                         }
-                    }
-                })
+                    });
+                Arc::new(CapabilitiesCache::load_preferred(
+                    &persisted_path,
+                    bundled.as_deref(),
+                ))
             };
 
             // Republish the master key into the iCloud-synchronizable

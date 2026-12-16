@@ -9,17 +9,14 @@ pub async fn get_model_capabilities(
     provider_type: String,
     model_id: String,
 ) -> Result<ModelCapabilities, String> {
-    Ok(state
-        .capabilities_cache
-        .resolve(&provider_type, &model_id)
-        .await)
+    Ok(state.capabilities_cache.resolve(&provider_type, &model_id))
 }
 
 #[tauri::command]
 pub async fn get_capabilities_cache_info(
     state: State<'_, AppState>,
 ) -> Result<CapabilitiesCacheInfo, String> {
-    Ok(state.capabilities_cache.info().await)
+    Ok(state.capabilities_cache.info())
 }
 
 #[tauri::command]
@@ -34,7 +31,7 @@ pub async fn refresh_capabilities_cache(
         .join("models_dev.json");
     let count = state
         .capabilities_cache
-        .refresh_from_url_persisted(MODELS_DEV_URL, &persist_path)
+        .refresh_from_url(MODELS_DEV_URL, &persist_path)
         .await
         .map_err(|e| format!("Failed to refresh capabilities: {}", e))?;
     tracing::info!(

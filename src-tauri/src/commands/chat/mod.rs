@@ -528,7 +528,6 @@ async fn enabled_tool_ids(
     if state
         .capabilities_cache
         .resolve(provider, model)
-        .await
         .supports_tool_use
         == Some(false)
     {
