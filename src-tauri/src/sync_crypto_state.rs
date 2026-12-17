@@ -52,11 +52,9 @@ pub struct SyncSettings {
     pub folder_path: Option<PathBuf>,
 }
 
-/// Wrong-passphrase unlock budget (ADR 04 §3 rule 3): at most this many
-/// attempts per rolling [`UNLOCK_WINDOW_SECS`] window. Argon2id raises the
-/// per-attempt cost; this bounds automated in-app hammering on top.
-const MAX_UNLOCK_ATTEMPTS: u32 = 5;
-const UNLOCK_WINDOW_SECS: i64 = 10 * 60;
+use chatshell_agent_core::sync_key::{self, KeyLadder, UnlockAttempts};
+#[cfg(test)]
+use chatshell_agent_core::sync_key::{MAX_UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 
 const SETTINGS_FILE: &str = "sync-settings.json";
 const CHAIN_CACHE: &str = "sync-ck-chain.bin";
@@ -88,17 +86,7 @@ pub fn artifact_path(cloud_dir: &Path) -> PathBuf {
 }
 
 /// What the acquisition ladder found for this device right now.
-#[derive(Debug)]
-pub enum CkResolution {
-    /// A usable crypto state — ready to construct the engine.
-    Ready(SyncCrypto),
-    /// No artifact and no key anywhere: the sync group must be bootstrapped
-    /// (onboarding owns the passphrase step, even on Apple).
-    NeedBootstrap,
-    /// An artifact exists but no rung produced a key: surface the
-    /// non-blocking passphrase banner.
-    NeedPassphrase,
-}
+pub use chatshell_agent_core::sync_key::KeyResolution as CkResolution;
 
 #[cfg(target_os = "macos")]
 fn keychain_content_key() -> Option<String> {
@@ -143,79 +131,13 @@ fn resolve_content_key_with_item(
     settings: &SyncSettings,
     keychain_item: Option<&str>,
 ) -> CkResolution {
-    let has_artifact = artifact_path(cloud_dir).is_file();
-    if settings.needs_unlock {
-        return if has_artifact {
-            CkResolution::NeedPassphrase
-        } else {
-            // No artifact left (cloud data deleted): a fresh bootstrap is
-            // the only coherent next step.
-            CkResolution::NeedBootstrap
-        };
-    }
-
-    // Before the first artifact exists, the Keychain rung is inert: a
-    // keys-only state can neither pull (nothing there) nor publish (no
-    // slot to adopt, and nothing to adopt one from). The full-state cache
-    // written at bootstrap is the only state that can mint the FIRST
-    // artifact, so it wins while the cloud is empty — otherwise the
-    // bootstrap device starves on "no wrapped slot on this device" and
-    // never ships a single artifact (real-device finding 2026-08-28).
-    if !has_artifact
-        && let Ok(bytes) = std::fs::read(chain_cache_path(app_data_dir))
-        && let Ok(mut crypto) = SyncCrypto::decode_state(&bytes)
-    {
-        adopt_remote_slot(&mut crypto, cloud_dir);
-        return CkResolution::Ready(crypto);
-    }
-
-    // Rung 1: iCloud Keychain synchronizable item (Apple platforms). The
-    // item carries the CK (`v1:<b64>`); adoption is format-gated — legacy
-    // bare-base64 and rotation-era versions never parse. A stale-but-v1
-    // item (key from a dead group) installs a wrong-key engine whose first
-    // pull fails Auth and re-enters this ladder at the passphrase rung.
-    if let Some(ck) =
-        keychain_item.and_then(chatshell_agent_core::sync_crypto::parse_synchronizable_item)
-    {
-        let mut crypto = match SyncCrypto::from_keys(ck, None, true) {
-            Ok(crypto) => crypto,
-            Err(_) => return CkResolution::NeedPassphrase,
-        };
-        adopt_remote_slot(&mut crypto, cloud_dir);
-        return CkResolution::Ready(crypto);
-    }
-
-    // Rung 2: locally cached full state (CK AND wrapped slot — the
-    // bootstrap device needs its slot to publish the FIRST artifact, when
-    // no artifact exists to adopt one from; real-device finding
-    // 2026-08-27). A cache holding the wrong key fails the same Auth path
-    // as rung 1 and re-enters at the passphrase rung.
-    if let Ok(bytes) = std::fs::read(chain_cache_path(app_data_dir))
-        && let Ok(mut crypto) = SyncCrypto::decode_state(&bytes)
-    {
-        adopt_remote_slot(&mut crypto, cloud_dir);
-        return CkResolution::Ready(crypto);
-    }
-
-    // Rung 3 is time: the sync tick re-runs this ladder silently (backoff),
-    // because Keychain propagation delay is normal. Rung 4 is the banner.
-    if has_artifact {
-        CkResolution::NeedPassphrase
-    } else {
-        CkResolution::NeedBootstrap
-    }
-}
-
-/// Adopt the wrapped slot from the live artifact's header, when one exists
-/// and this state holds no slot yet. Slots are public ciphertext: every
-/// publish carries them forward so passphrase-only peers keep their
-/// fallback (ADR 04 §4).
-fn adopt_remote_slot(crypto: &mut SyncCrypto, cloud_dir: &Path) {
-    if let Ok(header) =
-        chatshell_agent_core::sync_crypto::read_artifact_header(&artifact_path(cloud_dir))
-    {
-        crypto.adopt_slot_from(&header);
-    }
+    let cached = std::fs::read(chain_cache_path(app_data_dir)).ok();
+    sync_key::resolve_content_key(KeyLadder {
+        needs_unlock: settings.needs_unlock,
+        artifact_path: &artifact_path(cloud_dir),
+        keychain_item,
+        cached_state: cached.as_deref(),
+    })
 }
 
 /// Persist the full crypto state (keys AND wrapped slots) into the
@@ -399,36 +321,33 @@ fn delete_keychain_content_key() {
 #[cfg(not(target_os = "macos"))]
 fn delete_keychain_content_key() {}
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn unlock_attempts(settings: &SyncSettings) -> UnlockAttempts {
+    UnlockAttempts {
+        attempts: settings.unlock_attempts,
+        window_start: settings.unlock_window_start,
+    }
+}
+
 /// Returns the number of seconds the caller must wait when the unlock
 /// budget is exhausted; `None` when an attempt is allowed.
 pub fn unlock_retry_after(app_data_dir: &Path) -> Option<i64> {
-    let settings = load_settings(app_data_dir);
-    if settings.unlock_attempts < MAX_UNLOCK_ATTEMPTS {
-        return None;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let elapsed = now.saturating_sub(settings.unlock_window_start);
-    (elapsed < UNLOCK_WINDOW_SECS).then(|| UNLOCK_WINDOW_SECS - elapsed)
+    unlock_attempts(&load_settings(app_data_dir)).retry_after(unix_now())
 }
 
 /// Record one failed unlock attempt (window-aware).
 fn record_unlock_failure(app_data_dir: &Path) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
     let mut settings = load_settings(app_data_dir);
-    // A window that already expired restarts the count from this attempt.
-    if now.saturating_sub(settings.unlock_window_start) >= UNLOCK_WINDOW_SECS {
-        settings.unlock_attempts = 0;
-        settings.unlock_window_start = now;
-    } else if settings.unlock_attempts == 0 {
-        settings.unlock_window_start = now;
-    }
-    settings.unlock_attempts += 1;
+    let mut attempts = unlock_attempts(&settings);
+    attempts.record_failure(unix_now());
+    settings.unlock_attempts = attempts.attempts;
+    settings.unlock_window_start = attempts.window_start;
     if let Err(err) = save_settings(app_data_dir, &settings) {
         tracing::warn!("Failed to record the unlock attempt: {err}");
     }

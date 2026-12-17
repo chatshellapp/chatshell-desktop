@@ -199,7 +199,10 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
     Ok(SyncSetupState {
         enabled: settings.enabled,
         onboarded: settings.onboarded,
-        needs_onboarding: !settings.onboarded && settings.declined_count < 2,
+        needs_onboarding: chatshell_agent_core::sync_key::needs_onboarding(
+            settings.onboarded,
+            settings.declined_count,
+        ),
         needs_passphrase,
         provider: crate::sync::SyncProvider::current(),
         sync_folder: match crate::sync::SyncProvider::current() {
