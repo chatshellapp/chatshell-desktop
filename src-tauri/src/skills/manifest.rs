@@ -107,19 +107,7 @@ fn is_executable(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Digest of a whole manifest: the skill's content hash. Any added,
-/// removed, renamed, edited or chmod-ed file changes it.
-pub fn manifest_hash(files: &[SkillFile]) -> String {
-    let mut hasher = blake3::Hasher::new();
-    for f in files {
-        hasher.update(f.path.as_bytes());
-        hasher.update(&[0]);
-        hasher.update(f.hash.as_bytes());
-        hasher.update(&[if f.executable { 1 } else { 0 }]);
-        hasher.update(&[0]);
-    }
-    hasher.finalize().to_hex().to_string()
-}
+pub use chatshell_agent_core::skill_document::manifest_hash;
 
 /// Resolve a manifest path below `dir`, refusing anything that could escape
 /// it (absolute paths, `..`, prefixes). Manifests arrive from peers, so this
