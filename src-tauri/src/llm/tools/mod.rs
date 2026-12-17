@@ -32,10 +32,9 @@ pub use chatshell_agent_core::tools::{
     McpProgressNotifier, McpResourceReadTool, McpSchemaTool, McpToolUseTool, SharedBashSession,
     SkillCatalogEntry, SkillTool, TempFileList, UrlByteFetcher,
 };
-mod image_question;
 mod web_fetch;
 mod web_search;
 
-pub use image_question::VisionQuestionResponder;
+pub use chatshell_agent_core::tools::image_question::VisionModelResponder;
 pub use web_fetch::{HttpUrlByteFetcher, WebFetchArgs, WebFetchTool};
 pub use web_search::{WebSearchArgs, WebSearchTool};

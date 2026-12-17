@@ -88,7 +88,7 @@
 
 use anyhow::{Context, Result, anyhow};
 
-use super::tools::VisionQuestionResponder;
+use super::tools::VisionModelResponder;
 use super::{ChatMessage, call_provider};
 use chatshell_agent_core::tools::ImageQuestionResponder as _;
 use chatshell_agent_core::tools::image_question::ImageInput;
@@ -255,12 +255,14 @@ async fn provider_smoke_vision_question() {
         config.provider, config.model, config.base_url
     );
 
-    let responder = VisionQuestionResponder::new(
-        config.provider.clone(),
+    let responder = VisionModelResponder::new(
+        chatshell_agent_core::ProviderConfig {
+            provider_type: config.provider.clone(),
+            api_key: Some(config.api_key.clone()),
+            base_url: Some(config.base_url.clone()),
+            api_style: config.api_style.clone(),
+        },
         config.model.clone(),
-        Some(config.api_key.clone()),
-        Some(config.base_url.clone()),
-        config.api_style.clone(),
     );
 
     let answer = responder

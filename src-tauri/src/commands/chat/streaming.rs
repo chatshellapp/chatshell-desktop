@@ -6,9 +6,7 @@ use super::aux_models::ConversationModel;
 use crate::llm::ChatMessage;
 use crate::llm::agent_builder::{AgentConfig, build_user_message, create_provider_agent};
 use crate::llm::tools::{BashTool, TempFileList};
-use crate::llm::tools::{
-    HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
-};
+use crate::llm::tools::{HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionModelResponder};
 use crate::models::{CreateFileAttachmentRequest, ModelParameters};
 use crate::prompts;
 use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
@@ -459,12 +457,14 @@ pub(crate) async fn handle_agent_streaming(
         };
         if let Some(aux) = super::aux_models::resolve_aux_vision(&state_clone, &conversation).await
         {
-            config = config.with_read_image_question(Arc::new(VisionQuestionResponder::new(
-                aux.provider_type,
+            config = config.with_read_image_question(Arc::new(VisionModelResponder::new(
+                chatshell_agent_core::ProviderConfig {
+                    provider_type: aux.provider_type,
+                    api_key: aux.api_key,
+                    base_url: aux.base_url,
+                    api_style: aux.api_style,
+                },
                 aux.model_id,
-                aux.api_key,
-                aux.base_url,
-                aux.api_style,
             )));
         } else {
             tracing::info!(
