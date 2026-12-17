@@ -1,4 +1,3 @@
-mod attachment_gc;
 pub mod blob_sync;
 pub mod commands;
 mod crypto;
@@ -272,7 +271,11 @@ pub fn run() {
             if let Ok(attachments_dir) = storage::get_attachments_dir(app.handle()) {
                 let gc_db = db.clone();
                 tauri::async_runtime::spawn(async move {
-                    attachment_gc::run(&gc_db, &attachments_dir).await;
+                    chatshell_agent_core::store::attachment_gc::run(
+                        &gc_db,
+                        &attachments_dir.join("files"),
+                    )
+                    .await;
                 });
             }
 
