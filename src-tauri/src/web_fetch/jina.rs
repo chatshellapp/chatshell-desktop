@@ -2,8 +2,8 @@ use chrono::Utc;
 
 use chatshell_agent_core::web_fetch as core_fetch;
 
-use super::extractors::extract_favicon_url;
 use super::types::{FetchedWebResource, WebFetchMetadata};
+use chatshell_agent_core::web_fetch::extract::extract_favicon_url;
 
 /// Fetch webpage content using the Jina Reader API.
 ///

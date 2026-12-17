@@ -2,8 +2,8 @@ use anyhow::Result;
 use headless_chrome::{Browser, LaunchOptions};
 use std::time::Duration;
 
-use super::processors::process_browser_html;
 use super::types::{FetchedWebResource, STEALTH_JS};
+use chatshell_agent_core::web_fetch::process::process_browser_html;
 
 /// Whether a Chromium-family browser (Chrome/Chromium/Edge) is installed.
 /// Uses the exact same discovery the launch path uses (`CHROME` env, PATH

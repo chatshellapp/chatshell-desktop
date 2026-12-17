@@ -3,19 +3,15 @@ use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::mpsc;
 use url::Url;
 
-use super::extractors::{extract_favicon_url, truncate_by_chars};
 use super::headless::fetch_with_headless_fallback;
 use super::jina::fetch_with_jina;
 use super::obscura;
-use super::processors::{
-    process_browser_html, process_html_with_readability, process_json_content,
-    process_text_content, process_xml_content,
-};
-use super::spa_detect::{has_low_quality_text, looks_like_js_shell};
 use super::types::{FetchedWebResource, HTTP_CLIENT, WebFetchMetadata};
 use super::webview_fetch;
 
 use chatshell_agent_core::web_fetch::decode_body_bytes;
+use chatshell_agent_core::web_fetch::extract::truncate_by_chars;
+use chatshell_agent_core::web_fetch::process::{ProcessedBody, process_body, process_browser_html};
 
 /// Fetch mode from settings
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -138,106 +134,31 @@ pub async fn fetch_web_resource(url: &str, max_chars: Option<usize>) -> FetchedW
     };
     let body = decode_body_bytes(&raw, &content_type);
 
-    // Handle different content types
-    match mime_type.clone().as_str() {
-        // HTML content - use Readability algorithm for extraction
-        "text/html" | "application/xhtml+xml" => {
-            // Extract favicon from HTML content
-            let favicon_url = extract_favicon_url(url, Some(&body));
-            let resource =
-                process_html_with_readability(url, &body, mime_type, max_chars, favicon_url)
-                    .with_tier("http");
-            escalate_if_js_shell(url, &body, max_chars, resource).await
-        }
-
-        // Markdown - return directly (no favicon for non-HTML)
-        "text/markdown" | "text/x-markdown" => {
-            process_text_content(url, &body, "text/markdown".to_string(), max_chars, None)
-                .with_tier("http")
-        }
-
-        // Plain text - return directly (no favicon for non-HTML)
-        "text/plain" => {
-            process_text_content(url, &body, mime_type, max_chars, None).with_tier("http")
-        }
-
-        // JSON - format as code block (no favicon for non-HTML)
-        "application/json" => process_json_content(url, &body, max_chars, None).with_tier("http"),
-
-        // XML - treat as text with code block (no favicon for non-HTML)
-        "application/xml" | "text/xml" => {
-            process_xml_content(url, &body, mime_type, max_chars).with_tier("http")
-        }
-
-        // Unsupported binary types (no favicon for binary content)
-        mime if mime.starts_with("image/")
-            || mime.starts_with("audio/")
-            || mime.starts_with("video/")
-            || mime == "application/pdf"
-            || mime == "application/octet-stream" =>
-        {
-            FetchedWebResource::error(
-                url,
-                mime_type,
-                format!(
-                    "Unsupported content type: {}. Binary content cannot be processed.",
-                    mime
-                ),
-                None,
-            )
-        }
-
-        // Unknown types - try to parse as HTML (many sites don't set content-type correctly)
-        _ => {
-            // Check if it looks like HTML
-            let trimmed = body.trim();
-            if trimmed.starts_with("<!DOCTYPE")
-                || trimmed.starts_with("<!doctype")
-                || trimmed.starts_with("<html")
-                || trimmed.starts_with("<HTML")
-            {
-                let favicon_url = extract_favicon_url(url, Some(&body));
-                escalate_if_js_shell(
-                    url,
-                    &body,
-                    max_chars,
-                    process_html_with_readability(
-                        url,
-                        &body,
-                        "text/html".to_string(),
-                        max_chars,
-                        favicon_url,
-                    )
-                    .with_tier("http"),
-                )
-                .await
-            } else {
-                // Treat as plain text (no favicon for non-HTML)
-                process_text_content(url, &body, mime_type, max_chars, None).with_tier("http")
-            }
-        }
-    }
+    // Process by content type; a JS shell escalates to the browser tier.
+    escalate_if_js_shell(
+        url,
+        max_chars,
+        process_body(url, &body, &mime_type, max_chars),
+    )
+    .await
 }
 
 /// Third fallback trigger: a 200 HTML response whose structure says the real
 /// content is built client-side, or whose extracted text reads like a JS-gate
-/// page or navigation shell (output-content checks; see `spa_detect`).
+/// page or navigation shell (`needs_browser`, the core's `spa_detect`).
 /// Re-fetches through the browser tier; keeps the HTTP result if every
 /// browser tier fails (partial content beats an error). Only called from the
 /// HTTP-success path, so there is no retry loop.
 async fn escalate_if_js_shell(
     url: &str,
-    body: &str,
     max_chars: Option<usize>,
-    http_result: FetchedWebResource,
+    processed: ProcessedBody,
 ) -> FetchedWebResource {
-    let extracted_chars = http_result.metadata.original_length.unwrap_or(0);
-    if http_result.extraction_error.is_some()
-        || (!looks_like_js_shell(body, extracted_chars)
-            && !has_low_quality_text(&http_result.content))
-    {
+    let http_result = processed.resource;
+    if !processed.needs_browser {
         return http_result;
     }
+    let extracted_chars = http_result.metadata.original_length.unwrap_or(0);
     tracing::info!(
         "🔄 [fetcher] JS-shell signals (extracted {} chars), escalating to browser tier: {}",
         extracted_chars,
@@ -345,56 +266,8 @@ async fn fetch_with_http_only(url: &str, max_chars: Option<usize>) -> FetchedWeb
     };
     let body = decode_body_bytes(&raw, &content_type);
 
-    // Handle different content types (same as fetch_web_resource)
-    let resource = match mime_type.clone().as_str() {
-        "text/html" | "application/xhtml+xml" => {
-            let favicon_url = extract_favicon_url(url, Some(&body));
-            process_html_with_readability(url, &body, mime_type, max_chars, favicon_url)
-        }
-        "text/markdown" | "text/x-markdown" => {
-            process_text_content(url, &body, "text/markdown".to_string(), max_chars, None)
-        }
-        "text/plain" => process_text_content(url, &body, mime_type, max_chars, None),
-        "application/json" => process_json_content(url, &body, max_chars, None),
-        "application/xml" | "text/xml" => process_xml_content(url, &body, mime_type, max_chars),
-        mime if mime.starts_with("image/")
-            || mime.starts_with("audio/")
-            || mime.starts_with("video/")
-            || mime == "application/pdf"
-            || mime == "application/octet-stream" =>
-        {
-            FetchedWebResource::error(
-                url,
-                mime_type,
-                format!(
-                    "Unsupported content type: {}. Binary content cannot be processed.",
-                    mime
-                ),
-                None,
-            )
-        }
-        _ => {
-            let trimmed = body.trim();
-            if trimmed.starts_with("<!DOCTYPE")
-                || trimmed.starts_with("<!doctype")
-                || trimmed.starts_with("<html")
-                || trimmed.starts_with("<HTML")
-            {
-                let favicon_url = extract_favicon_url(url, Some(&body));
-                process_html_with_readability(
-                    url,
-                    &body,
-                    "text/html".to_string(),
-                    max_chars,
-                    favicon_url,
-                )
-            } else {
-                process_text_content(url, &body, mime_type, max_chars, None)
-            }
-        }
-    };
-
-    resource.with_tier("http")
+    // Same processing as fetch_web_resource, without escalation.
+    process_body(url, &body, &mime_type, max_chars).resource
 }
 
 /// Plain HTTP with no extraction and no browser escalation. Returns the
@@ -1112,39 +985,32 @@ mod tests {
 
     #[tokio::test]
     async fn escalate_keeps_error_resources_without_escalating() {
-        let url = "http://127.0.0.1:1/shell";
+        // An unparsable URL fails extraction of a page that is otherwise a
+        // JS shell ...
+        let url = "not a url";
         let shell_html =
             r#"<html><body><div id="root"></div><script src="/app.js"></script></body></html>"#;
-        // Shell signals are present ...
-        assert!(looks_like_js_shell(shell_html, 40));
+        let processed = process_body(url, shell_html, "text/html", None);
+        assert!(processed.resource.extraction_error.is_some());
 
-        let http_result =
-            FetchedWebResource::error(url, "text/html".to_string(), "boom".to_string(), None);
-        let result = escalate_if_js_shell(url, shell_html, None, http_result).await;
-
-        // ... but the extraction error short-circuits before any browser tier.
-        assert_eq!(result.extraction_error.as_deref(), Some("boom"));
+        // ... and the extraction error short-circuits before any browser tier.
+        assert!(!processed.needs_browser);
+        let result = escalate_if_js_shell(url, None, processed).await;
+        assert!(result.extraction_error.is_some());
         assert!(!result.metadata.escalated);
         assert!(!result.metadata.partial);
-        assert_eq!(result.metadata.tier, None);
     }
 
     #[tokio::test]
     async fn escalate_keeps_healthy_http_results_without_escalating() {
         let url = "http://127.0.0.1:1/article";
         let html = article_html();
-        let prose = "Substantive article prose that runs far past the gate threshold. ".repeat(20);
-        let http_result = process_text_content(&url, &prose, "text/plain".to_string(), None, None)
-            .with_tier("http");
 
         // Neither escalation signal fires ...
-        assert!(!looks_like_js_shell(
-            &html,
-            http_result.metadata.original_length.unwrap()
-        ));
-        assert!(!has_low_quality_text(&http_result.content));
+        let processed = process_body(url, &html, "text/html", None);
+        assert!(!processed.needs_browser);
 
-        let result = escalate_if_js_shell(&url, &html, None, http_result).await;
+        let result = escalate_if_js_shell(url, None, processed).await;
 
         // ... so the HTTP result comes back untouched.
         assert_eq!(result.extraction_error, None);
@@ -1248,7 +1114,13 @@ mod tests {
     // ---- build_llm_content_with_attachments ----
 
     fn text_resource(url: &str, content: &str) -> FetchedWebResource {
-        process_text_content(url, content, "text/plain".to_string(), None, None)
+        chatshell_agent_core::web_fetch::process::process_text_content(
+            url,
+            content,
+            "text/plain".to_string(),
+            None,
+            None,
+        )
     }
 
     #[test]

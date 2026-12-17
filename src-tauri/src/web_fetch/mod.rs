@@ -1,10 +1,7 @@
-mod extractors;
 mod fetcher;
 mod headless;
 mod jina;
 mod obscura;
-mod processors;
-mod spa_detect;
 mod types;
 mod webview_fetch;
 #[cfg(target_os = "macos")]
