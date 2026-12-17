@@ -2605,6 +2605,138 @@ mod tests {
         assert!(blocks[0].display_order >= 1);
     }
 
+    /// Live: a real tool-calling model drives one desktop chat turn through
+    /// `run_agent_stream` and the core `Session` — bash really runs, the
+    /// Tauri events fire, and the reply plus its tool call land in the DB.
+    ///
+    /// ```sh
+    /// CHATSHELL_SMOKE_PROVIDER=ollama \
+    /// CHATSHELL_SMOKE_MODEL=gemma4:e4b-mlx \
+    /// CHATSHELL_SMOKE_BASE_URL=http://localhost:11434 \
+    /// cargo test --lib live_tool_turn_runs_through_the_session -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "live model: set CHATSHELL_SMOKE_PROVIDER/MODEL/BASE_URL (and API_KEY if remote)"]
+    async fn live_tool_turn_runs_through_the_session() {
+        use crate::llm::agent_builder::{AgentConfig, create_provider_agent};
+
+        let (Ok(provider), Ok(model), Ok(base_url)) = (
+            std::env::var("CHATSHELL_SMOKE_PROVIDER"),
+            std::env::var("CHATSHELL_SMOKE_MODEL"),
+            std::env::var("CHATSHELL_SMOKE_BASE_URL"),
+        ) else {
+            println!("skipping: set CHATSHELL_SMOKE_PROVIDER/MODEL/BASE_URL");
+            return;
+        };
+        let api_key = std::env::var("CHATSHELL_SMOKE_API_KEY").ok();
+        let api_style = std::env::var("CHATSHELL_SMOKE_API_STYLE").ok();
+
+        let app = tauri::test::mock_app();
+        let log = record_events(&app);
+        let (state, conv_id, _dir) = pipeline_state().await;
+        let workdir = tempfile::tempdir().unwrap();
+        let token = format!("chatshell-e2e-{:016x}", rand::random::<u64>());
+        let prompt = format!(
+            "Use the bash tool to run exactly this command: echo {token} > marker.txt. \
+             After it succeeds, reply with just the token and nothing else."
+        );
+
+        let workdir_path = workdir.path().to_string_lossy().to_string();
+        let build: AgentBuild = Box::new(move |progress| {
+            Box::pin(async move {
+                let config = AgentConfig::new()
+                    .with_bash()
+                    .with_bash_working_directory(workdir_path)
+                    .with_tool_progress(progress);
+                create_provider_agent(
+                    &provider,
+                    &model,
+                    api_key.as_deref(),
+                    Some(base_url.as_str()),
+                    api_style.as_deref(),
+                    &config,
+                )
+                .await
+                .map_err(|e| {
+                    chatshell_agent_core::types::AgentError::Provider(format!(
+                        "Failed to create agent: {e}"
+                    ))
+                })
+            })
+        });
+
+        let mut ctx = base_ctx(&state, &conv_id).await;
+        ctx.content = prompt.clone();
+        let cancel = TestCancellationToken::new();
+        state
+            .generation_tasks
+            .write()
+            .await
+            .insert(ctx.conversation_id.clone(), cancel.clone());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(180),
+            run_agent_stream(
+                app.handle(),
+                &state,
+                build,
+                vec![user_message(&prompt)],
+                cancel,
+                ctx,
+            ),
+        )
+        .await
+        .expect("the turn must finish within the timeout");
+
+        let log = log.lock().unwrap();
+        let sequence = names(&log);
+        let mut collapsed = sequence.clone();
+        collapsed.dedup();
+        println!("events (repeats collapsed): {collapsed:?}");
+        assert!(
+            !sequence.iter().any(|n| n == "chat-error"),
+            "turn failed: {:?}",
+            log.iter().find(|e| e.name == "chat-error")
+        );
+        assert!(sequence.iter().any(|n| n == "tool-call-started"));
+        assert!(sequence.iter().any(|n| n == "tool-call-completed"));
+        assert_eq!(sequence.last().map(String::as_str), Some("chat-complete"));
+
+        let marker = std::fs::read_to_string(workdir.path().join("marker.txt")).unwrap_or_default();
+        assert_eq!(marker.trim(), token, "bash must have really executed");
+
+        let complete = &log.last().unwrap().payload;
+        let message_id = complete["message"]["id"].as_str().unwrap().to_string();
+        let tool_calls = state
+            .db
+            .get_tool_calls_by_message(&message_id)
+            .await
+            .unwrap();
+        println!(
+            "saved tool calls: {:?}",
+            tool_calls
+                .iter()
+                .map(|c| (&c.tool_name, &c.status))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            tool_calls
+                .iter()
+                .any(|c| c.tool_name == "bash" && c.status == "success")
+        );
+        let blocks = state
+            .db
+            .get_content_blocks_by_message(&message_id)
+            .await
+            .unwrap();
+        let reply: String = blocks.iter().map(|b| b.content.as_str()).collect();
+        println!("saved reply: {reply}");
+        assert!(
+            reply.contains(&token),
+            "the model must read the tool result back"
+        );
+        assert!(state.generation_tasks.read().await.is_empty());
+    }
+
     #[tokio::test]
     async fn think_tags_in_content_blocks_split_into_thinking_steps() {
         let app = tauri::test::mock_app();

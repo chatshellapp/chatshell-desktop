@@ -68,7 +68,16 @@
 //! ```
 //!
 //! The loop needs a model that actually issues tool calls, so the zero-config
-//! httpcan default skips it; run it against a real provider.
+//! httpcan default skips it; run it against a real provider or a local
+//! tool-calling model:
+//!
+//! ```sh
+//! # Local Ollama (native API, no key)
+//! CHATSHELL_SMOKE_PROVIDER=ollama \
+//! CHATSHELL_SMOKE_MODEL=gemma4:e4b-mlx \
+//! CHATSHELL_SMOKE_BASE_URL=http://localhost:11434 \
+//! cargo test --lib provider_smoke_agent_tool_loop -- --ignored --nocapture
+//! ```
 //!
 //! Env contract:
 //! - `CHATSHELL_SMOKE_PROVIDER`   provider_type string (default `custom_openai`)
@@ -349,12 +358,11 @@ async fn provider_smoke_agent_tool_loop() {
     use super::agent_builder::{AgentConfig, create_provider_agent};
 
     let config = SmokeConfig::from_env().expect("smoke config");
-    if config.base_url.starts_with("http://127.0.0.1")
-        || config.base_url.starts_with("http://localhost")
-    {
+    if config.base_url.contains(":18080/llm/") {
         println!(
-            "skipping agent-loop smoke: the local mock cannot issue tool calls; \
-             point CHATSHELL_SMOKE_* at a real provider to exercise the loop"
+            "skipping agent-loop smoke: the httpcan mock cannot issue tool calls; \
+             point CHATSHELL_SMOKE_* at a tool-calling model (e.g. local Ollama) to \
+             exercise the loop"
         );
         return;
     }
