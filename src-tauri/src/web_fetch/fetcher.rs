@@ -18,8 +18,6 @@ use super::headless::fetch_with_headless_browser;
 use super::types::FetchedWebResource;
 use super::webview_fetch;
 
-pub use chatshell_agent_core::web_fetch::fetch_raw_http;
-
 /// Fetch mode from settings
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum FetchMode {
@@ -123,8 +121,19 @@ fn chain_for(config: &FetchConfig, max_chars: Option<usize>) -> (FetchOptions, V
     }
 }
 
+/// The `web_fetch` tool for an agent turn: core's tool over the chain the
+/// user's settings select.
+pub fn agent_tool(config: &FetchConfig) -> chatshell_agent_core::tools::web::WebFetchTool {
+    let (options, tiers) = chain_for(config, None);
+    chatshell_agent_core::tools::web::WebFetchTool::with_renderers(
+        options,
+        tiers.into_iter().map(|(_, renderer)| renderer).collect(),
+    )
+}
+
 /// Fetch one page with the user's settings.
-pub async fn fetch_web_resource_with_config(
+#[cfg(test)]
+async fn fetch_web_resource_with_config(
     url: &str,
     max_chars: Option<usize>,
     config: &FetchConfig,

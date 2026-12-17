@@ -52,6 +52,16 @@ fn response(
     }
 }
 
+/// The `web_search` tool for an agent turn: core's tool over this app's
+/// page tiers, starting from the user's engine.
+pub fn agent_tool(provider: SearchProvider) -> chatshell_agent_core::tools::web::WebSearchTool {
+    chatshell_agent_core::tools::web::WebSearchTool::with_tiers(
+        provider.into(),
+        options(chatshell_agent_core::tools::web::DEFAULT_SEARCH_RESULTS),
+        browser::page_tiers(),
+    )
+}
+
 /// Search one engine, without falling back to another.
 pub async fn search(
     provider: SearchProvider,

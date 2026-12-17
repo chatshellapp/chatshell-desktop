@@ -26,7 +26,8 @@
 mod tests {
     use rig::tool::{Tool, ToolContext};
 
-    use crate::llm::tools::{WebFetchArgs, WebFetchTool, WebSearchArgs, WebSearchTool};
+    use crate::web_fetch::FetchConfig;
+    use crate::web_search::SearchProvider;
 
     #[tokio::test]
     #[ignore = "real-network E2E: set CHATSHELL_WEB_E2E_FETCH_URL to enable (e.g. https://example.com)"]
@@ -40,19 +41,12 @@ mod tests {
         };
         println!("web_fetch E2E target: {url}");
 
-        let tool = WebFetchTool::new();
+        let tool = crate::web_fetch::agent_tool(&FetchConfig::default());
         let mut context = ToolContext::new();
         let is_example = url.contains("example.com");
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(90),
-            tool.call(
-                &mut context,
-                WebFetchArgs {
-                    url,
-                    max_chars: None,
-                    mode: None,
-                },
-            ),
+            tool.call(&mut context, serde_json::json!({ "url": url })),
         )
         .await
         .expect("fetch must finish within the timeout")
@@ -96,17 +90,13 @@ mod tests {
             provider.as_deref().unwrap_or("<fallback chain>")
         );
 
-        let tool = WebSearchTool::new();
+        let tool = crate::web_search::agent_tool(SearchProvider::default());
         let mut context = ToolContext::new();
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(180),
             tool.call(
                 &mut context,
-                WebSearchArgs {
-                    query,
-                    max_results: 5,
-                    provider,
-                },
+                serde_json::json!({ "query": query, "max_results": 5, "provider": provider }),
             ),
         )
         .await

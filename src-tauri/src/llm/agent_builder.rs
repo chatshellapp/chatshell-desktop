@@ -19,7 +19,7 @@ use crate::llm::agent_streaming;
 use crate::llm::common::build_user_content;
 use crate::llm::tools::{
     AskUserTool, ImageQuestionResponder, McpSchemaTool, McpToolUseTool, SharedBashSession,
-    SkillTool, TempFileList, UrlByteFetcher, WebFetchTool, WebSearchTool,
+    SkillTool, TempFileList, UrlByteFetcher,
 };
 use crate::models::ModelParameters;
 use crate::web_search::SearchProvider;
@@ -488,15 +488,13 @@ fn finish_agent(
 fn turn_tools(config: &AgentConfig) -> Vec<DynamicTool> {
     let mut tools = Vec::new();
     if config.enable_web_search {
-        tools.push(dynamic_tool(WebSearchTool::with_provider(
+        tools.push(dynamic_tool(crate::web_search::agent_tool(
             config.search_provider,
         )));
     }
     if config.enable_web_fetch {
-        tools.push(dynamic_tool(match &config.fetch_config {
-            Some(fetch_config) => WebFetchTool::with_config(fetch_config.clone()),
-            None => WebFetchTool::new(),
-        }));
+        let fetch_config = config.fetch_config.clone().unwrap_or_default();
+        tools.push(dynamic_tool(crate::web_fetch::agent_tool(&fetch_config)));
     }
     tools.extend(local_tools(&config.local_tools()));
     if let Some(tool) = &config.mcp_schema_tool {
