@@ -1114,11 +1114,18 @@ async fn run_agent_stream<R: tauri::Runtime>(
                 arguments_json,
             }) => {
                 let (actual_tool_name, _, display_input) =
-                    resolve_tool_display(&name, &arguments_json, &server_names);
+                    chatshell_agent_core::process_model::resolve_tool_display(
+                        &name,
+                        &arguments_json,
+                        &server_names,
+                    );
                 RequestEvent::Turn(CoreTurnEvent::ToolCallQueued {
                     id,
                     call_id,
-                    name: mcp_display_name_from_stored(&actual_tool_name, &server_names),
+                    name: chatshell_agent_core::process_model::mcp_display_name_from_stored(
+                        &actual_tool_name,
+                        &server_names,
+                    ),
                     arguments_json: display_input,
                 })
             }
@@ -1522,7 +1529,7 @@ fn mcp_progress_notifier<R: tauri::Runtime>(
                 "conversation_id": conversation_id,
                 "server_name": server,
                 // Same key the tool-call card is rendered under.
-                "tool_name": format!("mcp__{}__{}", sanitize_server_name(server), tool),
+                "tool_name": chatshell_agent_core::process_model::mcp_tool_name(server, tool),
                 "progress": update.progress,
                 "total": update.total,
                 "message": update.message,
@@ -1609,46 +1616,6 @@ async fn load_mcp_tools_by_ids(
         super::preparing::emit_preparing(app, conversation_id, None);
     }
     loaded
-}
-
-/// Build a display-friendly tool name: prefix MCP tools with `mcp__{server_name}__`.
-/// Built-in tools are returned as-is.
-fn mcp_display_name(original_name: &str, server_name_map: &HashMap<String, String>) -> String {
-    match server_name_map.get(original_name) {
-        Some(server_name) => {
-            let sanitized = sanitize_server_name(server_name);
-            format!("mcp__{}__{}", sanitized, original_name)
-        }
-        None => original_name.to_string(),
-    }
-}
-
-/// Build display name from a stored tool key (composite "server/tool" in lazy-load, or plain name).
-fn mcp_display_name_from_stored(
-    stored_key: &str,
-    server_name_map: &HashMap<String, String>,
-) -> String {
-    if let Some((server, tool)) = stored_key.split_once('/') {
-        format!("mcp__{}__{}", sanitize_server_name(server), tool)
-    } else {
-        mcp_display_name(stored_key, server_name_map)
-    }
-}
-
-/// Sanitize an MCP server name for use in the `mcp__<name>__` prefix.
-/// Keeps alphanumeric chars and hyphens; replaces everything else with hyphens.
-fn sanitize_server_name(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    s.trim_matches('-').to_string()
 }
 
 /// Map the compile-time OS constant onto the label used in the environment
@@ -1740,41 +1707,6 @@ fn collect_mcp_server_ids(all_enabled_tool_ids: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Resolve an incoming tool call into its (actual tool name, display name,
-/// display input), unpacking the `mcp_tool_use` meta-tool envelope.
-/// The actual name is the composite `server/tool` key used for auth lookup.
-fn resolve_tool_display(
-    tool_name: &str,
-    tool_input: &str,
-    server_name_map: &HashMap<String, String>,
-) -> (String, String, String) {
-    if tool_name == "mcp_tool_use" {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(tool_input) {
-            let server_name = parsed["server"].as_str().unwrap_or("unknown").to_string();
-            let real_name = parsed["tool"]
-                .as_str()
-                .unwrap_or("mcp_tool_use")
-                .to_string();
-            let inner_args = parsed
-                .get("arguments")
-                .map(|a| a.to_string())
-                .unwrap_or_else(|| "{}".to_string());
-            // Store composite key for auth lookup; build display name directly
-            let composite_key = format!("{}/{}", server_name, real_name);
-            let display = format!("mcp__{}__{}", sanitize_server_name(&server_name), real_name);
-            (composite_key, display, inner_args)
-        } else {
-            let fallback_name = tool_name.to_string();
-            let display = mcp_display_name(&fallback_name, server_name_map);
-            (fallback_name, display, tool_input.to_string())
-        }
-    } else {
-        let name = tool_name.to_string();
-        let display = mcp_display_name(&name, server_name_map);
-        (name, display, tool_input.to_string())
-    }
-}
-
 /// Why parsing a generated-image data URL failed.
 #[derive(Debug)]
 enum ImageDataUrlError {
@@ -1820,55 +1752,6 @@ mod tests {
     use tokio::sync::RwLock;
 
     // ---- Tier 0: already-pure helpers ----
-
-    #[test]
-    fn sanitize_server_name_keeps_alnum_and_hyphens() {
-        assert_eq!(sanitize_server_name("My Server"), "My-Server");
-        assert_eq!(sanitize_server_name("already-clean"), "already-clean");
-        assert_eq!(sanitize_server_name("a b_c!d"), "a-b-c-d");
-        // Leading/trailing hyphens (from replaced edge chars) are trimmed
-        assert_eq!(sanitize_server_name("-edges-"), "edges");
-        assert_eq!(sanitize_server_name("  spaced  "), "spaced");
-        // Non-ASCII chars are replaced, not passed through
-        assert_eq!(sanitize_server_name("café"), "caf");
-        assert_eq!(sanitize_server_name("!!!"), "");
-        assert_eq!(sanitize_server_name(""), "");
-    }
-
-    #[test]
-    fn mcp_display_name_prefixes_mapped_tools() {
-        let mut map = HashMap::new();
-        map.insert("search".to_string(), "My Server!".to_string());
-        assert_eq!(mcp_display_name("search", &map), "mcp__My-Server__search");
-        // Unmapped (built-in) tools pass through unchanged
-        assert_eq!(mcp_display_name("read", &map), "read");
-    }
-
-    #[test]
-    fn mcp_display_name_from_stored_handles_composite_and_plain_keys() {
-        let mut map = HashMap::new();
-        map.insert("search".to_string(), "My Server".to_string());
-
-        // Composite "server/tool" keys bypass the map entirely
-        assert_eq!(
-            mcp_display_name_from_stored("fs/read_file", &map),
-            "mcp__fs__read_file"
-        );
-        // Server part of a composite key is sanitized too
-        assert_eq!(
-            mcp_display_name_from_stored("My Server/tool", &map),
-            "mcp__My-Server__tool"
-        );
-        // Only the first '/' splits: the rest stays in the tool name
-        assert_eq!(mcp_display_name_from_stored("a/b/c", &map), "mcp__a__b/c");
-
-        // Plain keys fall back to the map lookup
-        assert_eq!(
-            mcp_display_name_from_stored("search", &map),
-            "mcp__My-Server__search"
-        );
-        assert_eq!(mcp_display_name_from_stored("read", &map), "read");
-    }
 
     #[test]
     fn bash_temp_file_guard_drop_removes_tracked_files() {
@@ -1992,61 +1875,6 @@ mod tests {
             vec!["mcp-filesystem".to_string(), "mcp-github".to_string()]
         );
         assert!(collect_mcp_server_ids(&[]).is_empty());
-    }
-
-    #[test]
-    fn resolve_tool_display_unwraps_mcp_meta_tool_envelope() {
-        let map = HashMap::new();
-        let input = r#"{"server":"My Server!","tool":"search","arguments":{"q":"hi"}}"#;
-        let (actual, display, args) = resolve_tool_display("mcp_tool_use", input, &map);
-        assert_eq!(actual, "My Server!/search");
-        assert_eq!(display, "mcp__My-Server__search");
-        assert_eq!(args, r#"{"q":"hi"}"#);
-    }
-
-    #[test]
-    fn resolve_tool_display_defaults_missing_envelope_fields() {
-        let map = HashMap::new();
-        // Missing server/tool fall back to placeholders; missing arguments -> "{}"
-        let (actual, display, args) = resolve_tool_display("mcp_tool_use", r#"{}"#, &map);
-        assert_eq!(actual, "unknown/mcp_tool_use");
-        assert_eq!(display, "mcp__unknown__mcp_tool_use");
-        assert_eq!(args, "{}");
-
-        // Non-string server field also falls back to the placeholder
-        let (actual, _, args) =
-            resolve_tool_display("mcp_tool_use", r#"{"server":42,"tool":"t"}"#, &map);
-        assert_eq!(actual, "unknown/t");
-        assert_eq!(args, "{}");
-    }
-
-    #[test]
-    fn resolve_tool_display_falls_back_on_malformed_envelope_json() {
-        let mut map = HashMap::new();
-        map.insert("mcp_tool_use".to_string(), "Fallback Server".to_string());
-
-        let (actual, display, input) = resolve_tool_display("mcp_tool_use", "{not json", &map);
-        assert_eq!(actual, "mcp_tool_use");
-        assert_eq!(display, "mcp__Fallback-Server__mcp_tool_use");
-        assert_eq!(input, "{not json");
-    }
-
-    #[test]
-    fn resolve_tool_display_passes_non_mcp_tools_through() {
-        let mut map = HashMap::new();
-        map.insert("read".to_string(), "File Server".to_string());
-
-        // Mapped MCP-routed tool gets the mcp__ prefix
-        let (actual, display, input) = resolve_tool_display("read", "{\"path\":\"/x\"}", &map);
-        assert_eq!(actual, "read");
-        assert_eq!(display, "mcp__File-Server__read");
-        assert_eq!(input, "{\"path\":\"/x\"}");
-
-        // Unmapped built-in tool is unchanged
-        let (actual, display, input) = resolve_tool_display("bash", "ls", &map);
-        assert_eq!(actual, "bash");
-        assert_eq!(display, "bash");
-        assert_eq!(input, "ls");
     }
 
     #[test]
