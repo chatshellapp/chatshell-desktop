@@ -24,27 +24,6 @@ pub struct WebSearchResponse {
     pub provider: SearchProvider,
 }
 
-/// Response from DuckDuckGo search (legacy, for backwards compatibility)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DuckDuckGoSearchResponse {
-    pub query: String,
-    pub results: Vec<SearchResultItem>,
-    pub total_results: usize,
-    pub searched_at: String,
-}
-
-impl From<DuckDuckGoSearchResponse> for WebSearchResponse {
-    fn from(response: DuckDuckGoSearchResponse) -> Self {
-        WebSearchResponse {
-            query: response.query,
-            results: response.results,
-            total_results: response.total_results,
-            searched_at: response.searched_at,
-            provider: SearchProvider::DuckDuckGo,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,35 +192,5 @@ mod tests {
         // Missing required field is an error.
         let missing = r#"{"query": "q", "results": [], "total_results": 0, "searched_at": "t"}"#;
         assert!(serde_json::from_str::<WebSearchResponse>(missing).is_err());
-    }
-
-    #[test]
-    fn duckduckgo_response_converts_with_duckduckgo_provider() {
-        let legacy = DuckDuckGoSearchResponse {
-            query: "legacy".to_string(),
-            results: vec![sample_item()],
-            total_results: 1,
-            searched_at: "2026-10-20T00:00:00Z".to_string(),
-        };
-        let converted: WebSearchResponse = legacy.into();
-        assert_eq!(converted.query, "legacy");
-        assert_eq!(converted.total_results, 1);
-        assert_eq!(converted.searched_at, "2026-10-20T00:00:00Z");
-        assert_eq!(converted.provider, SearchProvider::DuckDuckGo);
-        assert_eq!(converted.results[0].title, "Rust");
-    }
-
-    #[test]
-    fn duckduckgo_response_serde_roundtrip() {
-        let legacy = DuckDuckGoSearchResponse {
-            query: "q".to_string(),
-            results: vec![],
-            total_results: 0,
-            searched_at: "t".to_string(),
-        };
-        let parsed: DuckDuckGoSearchResponse =
-            serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
-        assert_eq!(parsed.query, "q");
-        assert!(parsed.results.is_empty());
     }
 }

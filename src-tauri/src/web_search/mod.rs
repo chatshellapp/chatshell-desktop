@@ -1,171 +1,113 @@
-//! Web search module
+//! Web search on desktop: core's `web_search_chain` with this app's
+//! browsers.
 //!
-//! This module provides web search functionality with support for multiple providers.
-//! Supported providers:
-//! - DuckDuckGo (default)
-//! - Yahoo
-//! - Bing (the default in mainland-China timezones)
-//!
-//! Providers scrape result pages through a fetch tier chain: plain HTTP
-//! first, then Obscura when the binary is installed (see
-//! `web_fetch::obscura`), then the system WebView, falling back to headless
-//! Chrome. An engine that does not answer the plain-HTTP request in time is
-//! unreachable, so the remaining tiers are skipped instead of timing out one
-//! after another.
+//! Engines (DuckDuckGo, the default; Yahoo; Bing, the default in
+//! mainland-China timezones), results URLs, parsing, engine fallback and
+//! the plain-HTTP first tier are core's, shared with the mobile apps.
+//! Desktop supplies the page tiers tried after HTTP, in order: Obscura when
+//! the binary is installed, the system WebView, then headless Chrome. An
+//! engine that does not answer the plain-HTTP request in time is
+//! unreachable, so its browser tiers are skipped.
 
-mod bing;
-mod duckduckgo;
+mod browser;
 mod types;
 mod utils;
-mod yahoo;
 
 use anyhow::Result;
+use chatshell_agent_core::web_search_chain::{
+    self as chain, ResultsPageLoader, SearchEngine, SearchError, SearchOptions,
+};
+use chrono::Utc;
 
-// Re-export types
-pub use types::{SearchProvider, WebSearchResponse};
-
-// Re-export utils functions
+pub use types::{SearchProvider, SearchResultItem, WebSearchResponse};
 pub use utils::extract_search_keywords;
 
-// Re-export individual search functions
-pub use bing::search_bing;
-pub use duckduckgo::search_duckduckgo;
-pub use yahoo::search_yahoo;
+fn options(max_results: usize) -> SearchOptions {
+    SearchOptions {
+        max_results,
+        http_first: true,
+        ..SearchOptions::default()
+    }
+}
 
-/// Perform web search using the specified provider
-///
-/// # Arguments
-/// * `provider` - The search provider to use
-/// * `query` - The search query string
-/// * `max_results` - Maximum number of results to return
-///
-/// # Returns
-/// A `WebSearchResponse` containing the search results
+fn response(
+    query: &str,
+    provider: SearchProvider,
+    results: Vec<chatshell_agent_core::SearchResult>,
+) -> WebSearchResponse {
+    let results: Vec<SearchResultItem> = results
+        .into_iter()
+        .map(|r| SearchResultItem {
+            title: r.title,
+            url: r.url,
+            snippet: r.snippet,
+        })
+        .collect();
+    WebSearchResponse {
+        query: query.to_string(),
+        total_results: results.len(),
+        results,
+        searched_at: Utc::now().to_rfc3339(),
+        provider,
+    }
+}
+
+/// Search one engine, without falling back to another.
 pub async fn search(
     provider: SearchProvider,
     query: &str,
     max_results: usize,
 ) -> Result<WebSearchResponse> {
-    match provider {
-        SearchProvider::DuckDuckGo => {
-            let response = search_duckduckgo(query, max_results).await?;
-            Ok(response.into())
-        }
-        SearchProvider::Yahoo => search_yahoo(query, max_results).await,
-        SearchProvider::Bing => search_bing(query, max_results).await,
-    }
+    let tiers = browser::page_tiers();
+    let loaders: Vec<&dyn ResultsPageLoader> = tiers.iter().map(|t| t.as_ref()).collect();
+    let results =
+        chain::search_engine_with_tiers(provider.into(), query, &options(max_results), &loaders)
+            .await
+            .map_err(anyhow::Error::msg)?;
+    Ok(response(query, provider, results))
 }
 
 /// Result of a search that may have degraded to another engine.
 #[derive(Debug, Clone)]
 pub struct SearchWithFallback {
     /// The response that won — the first provider returning at least one
-    /// result, or the last non-error response when every engine came back
-    /// empty.
+    /// result, or the last one that came back empty when every engine did.
     pub response: WebSearchResponse,
     /// Attempts before the winner: `(provider, reason)`. Empty when the
     /// preferred provider worked on the first try.
     pub failures: Vec<(SearchProvider, String)>,
 }
 
-/// Engine order for one query: the preferred provider first, then the rest.
-/// Pure so the fallback policy is testable without network access.
-pub fn provider_order(preferred: SearchProvider) -> Vec<SearchProvider> {
-    let mut order = vec![preferred];
-    order.extend(
-        SearchProvider::all()
-            .into_iter()
-            .filter(|provider| *provider != preferred),
-    );
-    order
-}
-
-/// Search with engine fallback. A provider that errors (blocked, layout
-/// change, tier failure) or returns zero results is retried on the next
-/// engine, so an empty list means every engine agreed there was nothing —
-/// a fact the model can act on.
+/// Search with engine fallback (core's policy): a provider that errors or
+/// returns zero results is retried on the next engine, so an empty list
+/// means every engine agreed there was nothing.
 pub async fn search_with_fallback(
     preferred: SearchProvider,
     query: &str,
     max_results: usize,
 ) -> Result<SearchWithFallback> {
-    let mut failures: Vec<(SearchProvider, String)> = Vec::new();
-    let mut last_empty: Option<WebSearchResponse> = None;
-    let mut last_error: Option<anyhow::Error> = None;
-
-    for provider in provider_order(preferred) {
-        match search(provider, query, max_results).await {
-            Ok(response) if !response.results.is_empty() => {
-                return Ok(SearchWithFallback { response, failures });
-            }
-            Ok(response) => {
-                failures.push((provider, "no results".to_string()));
-                last_empty = Some(response);
-            }
-            Err(error) => {
-                failures.push((provider, error.to_string()));
-                last_error = Some(error);
-            }
-        }
-    }
-
-    match last_empty {
-        Some(response) => Ok(SearchWithFallback { response, failures }),
-        None => Err(last_error.unwrap_or_else(|| anyhow::anyhow!("All search providers failed"))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_order_starts_with_preferred_and_covers_all() {
-        for preferred in SearchProvider::all() {
-            let order = provider_order(preferred);
-            assert_eq!(order.first(), Some(&preferred));
-            assert_eq!(order.len(), SearchProvider::all().len());
-            let mut unique = order.clone();
-            unique.sort_by_key(|p| p.id());
-            unique.dedup();
-            assert_eq!(unique.len(), order.len(), "duplicate provider in order");
-        }
-    }
-
-    #[test]
-    fn provider_order_keeps_preferred_when_it_is_last_in_all() {
-        let order = provider_order(SearchProvider::Bing);
-        assert_eq!(
-            order,
-            vec![
-                SearchProvider::Bing,
-                SearchProvider::DuckDuckGo,
-                SearchProvider::Yahoo
-            ]
-        );
-    }
-
-    #[test]
-    fn test_provider_order_duckduckgo_preferred() {
-        assert_eq!(
-            provider_order(SearchProvider::DuckDuckGo),
-            vec![
-                SearchProvider::DuckDuckGo,
-                SearchProvider::Yahoo,
-                SearchProvider::Bing
-            ]
-        );
-    }
-
-    #[test]
-    fn test_provider_order_yahoo_preferred() {
-        assert_eq!(
-            provider_order(SearchProvider::Yahoo),
-            vec![
-                SearchProvider::Yahoo,
-                SearchProvider::DuckDuckGo,
-                SearchProvider::Bing
-            ]
-        );
-    }
+    let tiers = browser::page_tiers();
+    let loaders: Vec<&dyn ResultsPageLoader> = tiers.iter().map(|t| t.as_ref()).collect();
+    let preferred: SearchEngine = preferred.into();
+    let outcome = chain::search_with_tiers(query, preferred, &options(max_results), &loaders)
+        .await
+        .map_err(|error| match error {
+            SearchError::InvalidQuery => anyhow::anyhow!("The search query is empty"),
+            SearchError::AllEnginesFailed(failures) => anyhow::anyhow!(
+                "All search providers failed: {}",
+                failures
+                    .iter()
+                    .map(|f| f.reason.clone())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        })?;
+    Ok(SearchWithFallback {
+        response: response(query, outcome.engine.into(), outcome.results),
+        failures: outcome
+            .failures
+            .into_iter()
+            .map(|f| (f.engine.into(), f.reason))
+            .collect(),
+    })
 }
