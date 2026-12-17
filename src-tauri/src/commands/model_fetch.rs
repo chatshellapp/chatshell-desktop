@@ -1,9 +1,9 @@
 use crate::llm;
-use crate::llm::StreamChunkType;
 use crate::llm::agent_builder::{
     AgentConfig, build_user_message, create_provider_agent, stream_chat_with_agent,
 };
 pub use crate::llm::models::ModelInfo;
+use chatshell_agent_core::conversation::TurnEvent;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -65,10 +65,10 @@ pub async fn check_provider_api(
             prompt,
             vec![],
             cancel_token,
-            move |_chunk, chunk_type| {
+            move |event| {
                 if matches!(
-                    chunk_type,
-                    StreamChunkType::Text | StreamChunkType::Reasoning
+                    event,
+                    TurnEvent::TextDelta { .. } | TurnEvent::ReasoningDelta { .. }
                 ) {
                     cancel_clone.cancel();
                 }

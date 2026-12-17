@@ -2,7 +2,7 @@
 //!
 //! The loop itself (cancellation, reasoning correlation, error recovery,
 //! thinking extraction) lives in `chatshell_agent_core::conversation`; this
-//! module maps its events onto desktop's `StreamChunkType` callback and its
+//! module maps its events onto desktop's ``TurnEvent` callback and its
 //! result onto [`ChatResponse`].
 
 use anyhow::Result;
@@ -12,7 +12,6 @@ use rig::completion::Message;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
-use crate::llm::common::{StreamChunkType, ToolCallInfo, ToolResultInfo};
 
 pub use chatshell_agent_core::conversation::StreamErrors;
 #[cfg(test)]
@@ -30,7 +29,7 @@ pub async fn stream_agent(
     prompt: Message,
     chat_history: Vec<Message>,
     cancel_token: CancellationToken,
-    callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    callback: impl FnMut(TurnEvent) -> bool + Send,
     log_prefix: &str,
 ) -> Result<ChatResponse> {
     stream_agent_with(
@@ -45,51 +44,18 @@ pub async fn stream_agent(
     .await
 }
 
-/// Map one shared-loop event onto desktop's callback shape.
-fn to_chunk(event: TurnEvent) -> (String, StreamChunkType) {
-    match event {
-        TurnEvent::TextDelta { text } => (text, StreamChunkType::Text),
-        TurnEvent::ReasoningDelta { text } => (text, StreamChunkType::Reasoning),
-        TurnEvent::ToolCallQueued {
-            id,
-            call_id,
-            name,
-            arguments_json,
-        } => (
-            String::new(),
-            StreamChunkType::ToolCall(ToolCallInfo {
-                id,
-                call_id,
-                tool_name: name,
-                tool_input: arguments_json,
-            }),
-        ),
-        TurnEvent::ToolCallCompleted { id, output } => (
-            String::new(),
-            StreamChunkType::ToolResult(ToolResultInfo {
-                id,
-                tool_output: output,
-            }),
-        ),
-        TurnEvent::Image { data_url } => (data_url.clone(), StreamChunkType::Image(data_url)),
-    }
-}
-
 /// [`stream_agent`] with the error reporting chosen by the caller.
 pub async fn stream_agent_with(
     agent: Agent,
     prompt: Message,
     chat_history: Vec<Message>,
     cancel_token: CancellationToken,
-    mut callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    mut callback: impl FnMut(TurnEvent) -> bool + Send,
     log_prefix: &str,
     errors: StreamErrors,
 ) -> Result<ChatResponse> {
     let options = TurnOptions::new(conversation::MAX_TURNS, log_prefix).with_errors(errors);
-    let mut sink = |event: TurnEvent| {
-        let (payload, kind) = to_chunk(event);
-        callback(payload, kind)
-    };
+    let mut sink = |event: TurnEvent| callback(event);
     let result = conversation::run_turn(
         agent,
         prompt,
@@ -166,21 +132,23 @@ mod tests {
         Image(String),
     }
 
-    fn normalize(payload: &str, kind: &StreamChunkType) -> Chunk {
-        match kind {
-            StreamChunkType::Text => Chunk::Text(payload.to_string()),
-            StreamChunkType::Reasoning => Chunk::Reasoning(payload.to_string()),
-            StreamChunkType::ToolCall(info) => Chunk::ToolCall {
-                id: info.id.clone(),
-                call_id: info.call_id.clone(),
-                name: info.tool_name.clone(),
-                input: info.tool_input.clone(),
+    fn normalize(event: TurnEvent) -> Chunk {
+        match event {
+            TurnEvent::TextDelta { text } => Chunk::Text(text),
+            TurnEvent::ReasoningDelta { text } => Chunk::Reasoning(text),
+            TurnEvent::ToolCallQueued {
+                id,
+                call_id,
+                name,
+                arguments_json,
+            } => Chunk::ToolCall {
+                id,
+                call_id,
+                name,
+                input: arguments_json,
             },
-            StreamChunkType::ToolResult(info) => Chunk::ToolResult {
-                id: info.id.clone(),
-                output: info.tool_output.clone(),
-            },
-            StreamChunkType::Image(url) => Chunk::Image(url.clone()),
+            TurnEvent::ToolCallCompleted { id, output } => Chunk::ToolResult { id, output },
+            TurnEvent::Image { data_url } => Chunk::Image(data_url),
         }
     }
 
@@ -196,8 +164,8 @@ mod tests {
             Message::user("test prompt"),
             Vec::new(),
             CancellationToken::new(),
-            |payload, kind| {
-                chunks.push(normalize(&payload, &kind));
+            |event| {
+                chunks.push(normalize(event));
                 true
             },
             "test",
@@ -242,8 +210,8 @@ mod tests {
             Message::user("test prompt"),
             Vec::new(),
             CancellationToken::new(),
-            |payload, kind| {
-                chunks.push(normalize(&payload, &kind));
+            |event| {
+                chunks.push(normalize(event));
                 true
             },
             "test",
@@ -268,7 +236,7 @@ mod tests {
     /// before that release, in execution order.
     #[tokio::test]
     async fn tool_progress_hook_reports_each_call_before_the_batch_results() {
-        use crate::llm::tool_progress::{ToolProgressEvent, ToolProgressHook};
+        use chatshell_agent_core::conversation::progress::{ToolProgressEvent, ToolProgressHook};
 
         let timeline: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let hook_timeline = timeline.clone();
@@ -300,8 +268,8 @@ mod tests {
             Message::user("test prompt"),
             Vec::new(),
             CancellationToken::new(),
-            |payload, kind| {
-                let entry = match normalize(&payload, &kind) {
+            |event| {
+                let entry = match normalize(event) {
                     Chunk::ToolCall { id, .. } => format!("call {id}"),
                     Chunk::ToolResult { id, .. } => format!("result {id}"),
                     _ => return true,
@@ -794,8 +762,8 @@ mod tests {
             Message::user("test prompt"),
             Vec::new(),
             token,
-            |payload, kind| {
-                chunks.push(normalize(&payload, &kind));
+            |event| {
+                chunks.push(normalize(event));
                 cancel.cancel();
                 true
             },
@@ -818,8 +786,8 @@ mod tests {
             Message::user("test prompt"),
             Vec::new(),
             CancellationToken::new(),
-            |payload, kind| {
-                chunks.push(normalize(&payload, &kind));
+            |event| {
+                chunks.push(normalize(event));
                 false
             },
             "test",

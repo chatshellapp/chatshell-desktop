@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
 use crate::llm::agent_streaming;
-use crate::llm::common::{StreamChunkType, build_user_content};
+use crate::llm::common::build_user_content;
 use crate::llm::tools::{
     AskUserTool, ImageQuestionResponder, McpSchemaTool, McpToolUseTool, SharedBashSession,
     SkillTool, TempFileList, UrlByteFetcher, WebFetchTool, WebSearchTool,
@@ -527,7 +527,7 @@ pub async fn stream_chat_with_agent(
     prompt: Message,
     chat_history: Vec<Message>,
     cancel_token: CancellationToken,
-    callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    callback: impl FnMut(chatshell_agent_core::conversation::TurnEvent) -> bool + Send,
     log_prefix: &str,
 ) -> Result<ChatResponse> {
     agent_streaming::stream_agent(
@@ -554,7 +554,7 @@ pub async fn stream_chat_reporting_errors(
         prompt,
         Vec::new(),
         cancel_token,
-        |_, _| true,
+        |_| true,
         log_prefix,
         agent_streaming::StreamErrors::Caller,
     )

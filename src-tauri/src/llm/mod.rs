@@ -20,8 +20,6 @@ pub mod tools;
 #[cfg(test)]
 mod web_e2e_eval;
 
-pub use common::StreamChunkType;
-
 // Re-export native tools for public API
 // These are currently unused internally but are part of the public API
 #[allow(unused_imports)]
@@ -200,7 +198,7 @@ pub async fn call_provider(
         prompt,
         chat_history,
         cancel_token,
-        |_, _| true,
+        |_| true,
         provider,
     )
     .await

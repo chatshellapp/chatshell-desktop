@@ -1003,9 +1003,7 @@ mod tests {
             bash_session_manager: Arc::new(BashSessionManager::new()),
             capabilities_cache: Arc::new(CapabilitiesCache::new()),
             sync_engine: Arc::new(std::sync::Mutex::new(None)),
-            gate: std::sync::Arc::new(
-                chatshell_agent_core::conversation::permission::SessionGate::new(),
-            ),
+            session: crate::commands::new_session(),
         };
         (state, conv.id, dir)
     }

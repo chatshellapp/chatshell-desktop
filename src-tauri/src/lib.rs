@@ -17,7 +17,6 @@ pub mod sync_crypto_state;
 #[cfg(target_os = "macos")]
 pub mod sync_keychain;
 pub mod sync_scheduler;
-mod thinking_parser;
 mod tokenizer;
 mod tool_outputs;
 #[cfg(debug_assertions)]
@@ -379,9 +378,7 @@ pub fn run() {
                 bash_session_manager: Arc::new(BashSessionManager::new()),
                 capabilities_cache,
                 sync_engine: sync_engine.clone(),
-                gate: std::sync::Arc::new(
-                    chatshell_agent_core::conversation::permission::SessionGate::new(),
-                ),
+                session: crate::commands::new_session(),
             };
 
             // Snapshot sync scheduling: a startup pass, the 5-minute

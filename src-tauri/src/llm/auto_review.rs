@@ -581,7 +581,7 @@ mod tests {
             bash_session_manager: Arc::new(crate::llm::tools::BashSessionManager::new()),
             capabilities_cache: Arc::new(crate::llm::capabilities::CapabilitiesCache::new()),
             sync_engine: Arc::new(std::sync::Mutex::new(None)),
-            gate: Arc::new(chatshell_agent_core::conversation::permission::SessionGate::new()),
+            session: crate::commands::new_session(),
         };
         (state, dir)
     }

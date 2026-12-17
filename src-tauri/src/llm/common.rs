@@ -9,38 +9,6 @@ use crate::llm::{FileData, ImageData};
 // (OpenRouter) + the explicit Content-Type that rig's streaming path does
 // not set on its own (without it, providers like Anthropic reject requests).
 
-/// Tool call information for streaming callback
-#[derive(Debug, Clone)]
-pub struct ToolCallInfo {
-    /// Tool call item id (function-call id from the LLM).
-    pub id: String,
-    /// OpenAI Responses API `call_id`, when available.
-    pub call_id: Option<String>,
-    /// Name of the tool being called
-    pub tool_name: String,
-    /// Input arguments as JSON string
-    pub tool_input: String,
-}
-
-/// Tool result information for streaming callback
-#[derive(Debug, Clone)]
-pub struct ToolResultInfo {
-    /// Tool call ID this result is for
-    pub id: String,
-    /// Output content from the tool
-    pub tool_output: String,
-}
-
-/// Type of streamed chunk for callback
-#[derive(Debug, Clone)]
-pub enum StreamChunkType {
-    Text,
-    Reasoning,
-    ToolCall(ToolCallInfo),
-    ToolResult(ToolResultInfo),
-    Image(String),
-}
-
 /// Convert MIME type string to rig's ImageMediaType
 pub fn mime_to_image_media_type(mime: &str) -> Option<ImageMediaType> {
     match mime.to_lowercase().as_str() {
@@ -288,62 +256,5 @@ mod tests {
         assert_eq!(format_model_display_name("llama2-chat"), "Llama2 Chat");
         // Parts that start with digits get processed
         assert_eq!(format_model_display_name("3b-model"), "3b Model");
-    }
-
-    #[test]
-    fn test_tool_call_info_creation() {
-        let info = ToolCallInfo {
-            id: "call-123".to_string(),
-            call_id: Some("call_abc".to_string()),
-            tool_name: "web_search".to_string(),
-            tool_input: r#"{"query": "test"}"#.to_string(),
-        };
-        assert_eq!(info.id, "call-123");
-        assert_eq!(info.call_id.as_deref(), Some("call_abc"));
-        assert_eq!(info.tool_name, "web_search");
-    }
-
-    #[test]
-    fn test_tool_result_info_creation() {
-        let info = ToolResultInfo {
-            id: "call-123".to_string(),
-            tool_output: "Search results...".to_string(),
-        };
-        assert_eq!(info.id, "call-123");
-        assert_eq!(info.tool_output, "Search results...");
-    }
-
-    #[test]
-    fn test_stream_chunk_type_variants() {
-        let text_chunk = StreamChunkType::Text;
-        let reasoning_chunk = StreamChunkType::Reasoning;
-        let tool_call_chunk = StreamChunkType::ToolCall(ToolCallInfo {
-            id: "1".to_string(),
-            call_id: None,
-            tool_name: "test".to_string(),
-            tool_input: "{}".to_string(),
-        });
-        let tool_result_chunk = StreamChunkType::ToolResult(ToolResultInfo {
-            id: "1".to_string(),
-            tool_output: "result".to_string(),
-        });
-
-        // Just verify they can be constructed
-        match text_chunk {
-            StreamChunkType::Text => {}
-            _ => panic!("Expected Text variant"),
-        }
-        match reasoning_chunk {
-            StreamChunkType::Reasoning => {}
-            _ => panic!("Expected Reasoning variant"),
-        }
-        match tool_call_chunk {
-            StreamChunkType::ToolCall(_) => {}
-            _ => panic!("Expected ToolCall variant"),
-        }
-        match tool_result_chunk {
-            StreamChunkType::ToolResult(_) => {}
-            _ => panic!("Expected ToolResult variant"),
-        }
     }
 }

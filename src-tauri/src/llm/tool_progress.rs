@@ -3,4 +3,4 @@
 //! The hook lives in `chatshell_agent_core::conversation::progress` so every
 //! host reports tool timing the same way; re-exported here for desktop.
 
-pub use chatshell_agent_core::conversation::progress::{ToolProgressEvent, ToolProgressHook};
+pub use chatshell_agent_core::conversation::progress::ToolProgressHook;
