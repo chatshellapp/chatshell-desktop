@@ -1,7 +1,5 @@
 mod fetcher;
 mod headless;
-mod jina;
-mod obscura;
 mod types;
 mod webview_fetch;
 #[cfg(target_os = "macos")]
@@ -21,8 +19,10 @@ pub use headless::create_new_browser;
 /// Browser tier shared with settings UI: Chromium-family browser presence.
 pub use headless::is_chrome_available as chrome_is_available;
 
-/// Browser tier shared with `web_search`: Obscura CLI runner (desktop only).
-pub use obscura::{fetch_html as obscura_fetch_html, is_configured as obscura_is_configured};
+/// Browser tier shared with `web_search`: Obscura CLI runner (core, desktop only).
+pub use chatshell_agent_core::web_fetch::obscura::{
+    fetch_html as obscura_fetch_html, is_configured as obscura_is_configured,
+};
 
 /// Browser tier shared with `web_search`: system-WebView fetcher.
 pub use webview_fetch::{

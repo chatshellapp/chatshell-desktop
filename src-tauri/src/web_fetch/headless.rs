@@ -2,8 +2,7 @@ use anyhow::Result;
 use headless_chrome::{Browser, LaunchOptions};
 use std::time::Duration;
 
-use super::types::{FetchedWebResource, STEALTH_JS};
-use chatshell_agent_core::web_fetch::process::process_browser_html;
+use super::types::STEALTH_JS;
 
 /// Whether a Chromium-family browser (Chrome/Chromium/Edge) is installed.
 /// Uses the exact same discovery the launch path uses (`CHROME` env, PATH
@@ -109,39 +108,4 @@ pub fn fetch_with_headless_browser(url: &str) -> Result<String> {
     tracing::info!("✅ [headless] Successfully fetched {} bytes", html.len());
 
     Ok(html)
-}
-
-/// Async wrapper for headless browser fallback
-/// Runs the blocking headless browser operation in a separate thread
-pub async fn fetch_with_headless_fallback(
-    url: &str,
-    max_chars: Option<usize>,
-) -> FetchedWebResource {
-    let url_owned = url.to_string();
-
-    // Run headless browser in blocking thread to avoid blocking async runtime
-    let html_result =
-        tokio::task::spawn_blocking(move || fetch_with_headless_browser(&url_owned)).await;
-
-    match html_result {
-        Ok(Ok(html)) => process_browser_html(url, &html, max_chars).with_tier("chrome"),
-        Ok(Err(e)) => {
-            // Headless browser fetch failed
-            FetchedWebResource::error(
-                url,
-                "text/html".to_string(),
-                format!("Headless browser fetch failed: {}", e),
-                None,
-            )
-        }
-        Err(e) => {
-            // Task join error
-            FetchedWebResource::error(
-                url,
-                "text/html".to_string(),
-                format!("Headless browser task failed: {}", e),
-                None,
-            )
-        }
-    }
 }

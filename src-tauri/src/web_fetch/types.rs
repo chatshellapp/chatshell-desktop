@@ -1,18 +1,13 @@
 use lazy_static::lazy_static;
-use reqwest::Client;
-use std::time::Duration;
+use std::sync::LazyLock;
 
 pub use chatshell_agent_core::web_fetch::{FetchedWebResource, WebFetchMetadata};
 
-lazy_static! {
-    /// Shared HTTP client with connection pooling
-    pub static ref HTTP_CLIENT: Client = Client::builder()
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent("Mozilla/5.0 (compatible; ChatShell/1.0)")
-        .build()
-        .expect("Failed to create HTTP client");
+/// Core's pooled fetch client (a clone shares its connection pool).
+pub static HTTP_CLIENT: LazyLock<reqwest::Client> =
+    LazyLock::new(|| chatshell_agent_core::web_fetch::http_client().clone());
 
+lazy_static! {
     /// Stealth JavaScript to hide headless browser detection
     pub static ref STEALTH_JS: String = r#"
         // Override webdriver property

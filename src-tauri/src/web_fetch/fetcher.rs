@@ -1,17 +1,24 @@
-use chrono::Utc;
-use futures::stream::{FuturesUnordered, StreamExt};
-use tokio::sync::mpsc;
-use url::Url;
+//! Desktop's web fetch: the user's fetch settings and the browser tiers
+//! this app owns (the system WebView and headless Chrome). Which tier
+//! runs, escalation of JavaScript shells and partial results are decided
+//! by core's `web_fetch_chain`, the same chain the mobile apps run.
 
-use super::headless::fetch_with_headless_fallback;
-use super::jina::fetch_with_jina;
-use super::obscura;
-use super::types::{FetchedWebResource, HTTP_CLIENT, WebFetchMetadata};
+use std::sync::Arc;
+
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use tokio::sync::mpsc;
+
+use chatshell_agent_core::web_fetch_chain::{
+    FetchMode as CoreMode, FetchOptions, HtmlRenderer, PageRenderer, fetch_resource,
+    fetch_resources_unordered, obscura_renderer,
+};
+
+use super::headless::fetch_with_headless_browser;
+use super::types::FetchedWebResource;
 use super::webview_fetch;
 
-use chatshell_agent_core::web_fetch::decode_body_bytes;
-use chatshell_agent_core::web_fetch::extract::truncate_by_chars;
-use chatshell_agent_core::web_fetch::process::{ProcessedBody, process_body, process_browser_html};
+pub use chatshell_agent_core::web_fetch::fetch_raw_http;
 
 /// Fetch mode from settings
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -52,375 +59,83 @@ pub struct FetchConfig {
 /// bodies.
 pub(crate) const MAX_REMOTE_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 
-/// Fetch and parse a web resource using Mozilla's Readability algorithm for HTML.
-/// max_chars: None = no truncation, Some(n) = truncate to n characters
-/// Falls back to the browser tier (Obscura when configured, then the system
-/// WebView, then headless Chrome) when direct HTTP fails with a network error
-/// or non-2xx status, or when a 200 HTML response shows JS-shell signals
-/// (see `spa_detect`).
-pub async fn fetch_web_resource(url: &str, max_chars: Option<usize>) -> FetchedWebResource {
-    tracing::info!("📡 [fetcher] Starting fetch for: {}", url);
+type Tier = (&'static str, Arc<dyn PageRenderer>);
 
-    // Validate URL first
-    if Url::parse(url).is_err() {
-        return FetchedWebResource::error(
-            url,
-            String::new(),
-            format!("Invalid URL: {}", url),
-            None,
-        );
-    }
+/// The system WebView, when the app has registered its handle.
+fn webview_tier() -> Option<Tier> {
+    webview_fetch::is_available().then(|| {
+        let renderer = HtmlRenderer::new("webview", |url: String| {
+            Box::pin(async move {
+                webview_fetch::fetch_html(&url)
+                    .await
+                    .map_err(|e| format!("System webview fetch failed: {e}"))
+            }) as BoxFuture<'static, Result<String, String>>
+        });
+        ("webview", Arc::new(renderer) as Arc<dyn PageRenderer>)
+    })
+}
 
-    tracing::info!("📨 [fetcher] Sending HTTP request...");
+/// Headless Chrome, the last browser tier; it runs on a blocking thread.
+fn chrome_tier() -> Tier {
+    let renderer = HtmlRenderer::new("chrome", |url: String| {
+        Box::pin(async move {
+            match tokio::task::spawn_blocking(move || fetch_with_headless_browser(&url)).await {
+                Ok(Ok(html)) => Ok(html),
+                Ok(Err(e)) => Err(format!("Headless browser fetch failed: {e}")),
+                Err(e) => Err(format!("Headless browser task failed: {e}")),
+            }
+        }) as BoxFuture<'static, Result<String, String>>
+    });
+    ("chrome", Arc::new(renderer))
+}
 
-    let response = match HTTP_CLIENT
-        .get(url)
-        .header("Accept", "text/markdown, text/html, */*")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            // Network error - try headless browser fallback
-            tracing::info!(
-                "⚠️ [fetcher] HTTP request failed: {}, trying headless browser...",
-                e
-            );
-            return fetch_with_browser_tier(url, max_chars).await;
-        }
-    };
+fn obscura_tier() -> Option<Tier> {
+    obscura_renderer().map(|renderer| ("obscura", renderer))
+}
 
-    tracing::info!("📥 [fetcher] Got response, status: {}", response.status());
-
-    // If non-200 status, try headless browser fallback
-    if !response.status().is_success() {
-        tracing::info!(
-            "⚠️ [fetcher] HTTP error {}, trying headless browser fallback...",
-            response.status()
-        );
-        return fetch_with_browser_tier(url, max_chars).await;
-    }
-
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
-
-    let mime_type = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    // Direct images are not downloaded; the read tool fetches image URLs
-    // through its own in-memory path. Drop the body without reading it.
-    if mime_type.starts_with("image/") {
-        return FetchedWebResource::image(url, mime_type);
-    }
-
-    let raw = match response.bytes().await {
-        Ok(c) => c,
-        Err(e) => {
-            return FetchedWebResource::error(
-                url,
-                mime_type,
-                format!("Failed to read response body: {}", e),
-                None,
-            );
-        }
-    };
-    let body = decode_body_bytes(&raw, &content_type);
-
-    // Process by content type; a JS shell escalates to the browser tier.
-    escalate_if_js_shell(
-        url,
+/// The core chain options and browser tiers for the user's settings.
+/// Jina is used only when the user picked the API mode.
+fn chain_for(config: &FetchConfig, max_chars: Option<usize>) -> (FetchOptions, Vec<Tier>) {
+    let options = |mode, jina_api_key| FetchOptions {
+        mode,
         max_chars,
-        process_body(url, &body, &mime_type, max_chars),
-    )
-    .await
+        jina_api_key,
+    };
+    let from_webview = || webview_tier().into_iter().chain([chrome_tier()]);
+    let from_obscura = || obscura_tier().into_iter().chain(from_webview()).collect();
+    match (&config.mode, &config.local_method) {
+        (FetchMode::Api, _) => (
+            options(CoreMode::JinaOnly, config.jina_api_key.clone()),
+            vec![],
+        ),
+        (FetchMode::Local, LocalMethod::Auto) => (options(CoreMode::Auto, None), from_obscura()),
+        (FetchMode::Local, LocalMethod::FetchOnly) => (options(CoreMode::HttpOnly, None), vec![]),
+        (FetchMode::Local, LocalMethod::ObscuraOnly) => {
+            (options(CoreMode::RendererOnly, None), from_obscura())
+        }
+        (FetchMode::Local, LocalMethod::WebViewOnly) => (
+            options(CoreMode::RendererOnly, None),
+            from_webview().collect(),
+        ),
+        (FetchMode::Local, LocalMethod::ChromeOnly) => {
+            (options(CoreMode::RendererOnly, None), vec![chrome_tier()])
+        }
+    }
 }
 
-/// Third fallback trigger: a 200 HTML response whose structure says the real
-/// content is built client-side, or whose extracted text reads like a JS-gate
-/// page or navigation shell (`needs_browser`, the core's `spa_detect`).
-/// Re-fetches through the browser tier; keeps the HTTP result if every
-/// browser tier fails (partial content beats an error). Only called from the
-/// HTTP-success path, so there is no retry loop.
-async fn escalate_if_js_shell(
-    url: &str,
-    max_chars: Option<usize>,
-    processed: ProcessedBody,
-) -> FetchedWebResource {
-    let http_result = processed.resource;
-    if !processed.needs_browser {
-        return http_result;
-    }
-    let extracted_chars = http_result.metadata.original_length.unwrap_or(0);
-    tracing::info!(
-        "🔄 [fetcher] JS-shell signals (extracted {} chars), escalating to browser tier: {}",
-        extracted_chars,
-        url
-    );
-    let browser_result = fetch_with_browser_tier(url, max_chars).await;
-    if browser_result.extraction_error.is_none() {
-        return browser_result.mark_escalated();
-    }
-    tracing::warn!(
-        "⚠️ [fetcher] Browser escalation failed ({}), keeping HTTP result for: {}",
-        browser_result.extraction_error.unwrap_or_default(),
-        url
-    );
-    http_result.mark_partial()
-}
-
-/// Fetch web resource with configuration
+/// Fetch one page with the user's settings.
 pub async fn fetch_web_resource_with_config(
     url: &str,
     max_chars: Option<usize>,
     config: &FetchConfig,
 ) -> FetchedWebResource {
-    match config.mode {
-        FetchMode::Api => fetch_with_jina(url, config.jina_api_key.as_deref()).await,
-        FetchMode::Local => match config.local_method {
-            LocalMethod::Auto => fetch_web_resource(url, max_chars).await,
-            LocalMethod::FetchOnly => fetch_with_http_only(url, max_chars).await,
-            LocalMethod::ObscuraOnly => fetch_with_browser_tier(url, max_chars).await,
-            LocalMethod::WebViewOnly => fetch_with_webview_tier(url, max_chars).await,
-            LocalMethod::ChromeOnly => fetch_with_headless_fallback(url, max_chars).await,
-        },
-    }
+    let (options, tiers) = chain_for(config, max_chars);
+    let renderers: Vec<&dyn PageRenderer> = tiers.iter().map(|(_, r)| r.as_ref()).collect();
+    fetch_resource(url, &options, &renderers).await
 }
 
-/// Fetch using HTTP only (no headless fallback)
-async fn fetch_with_http_only(url: &str, max_chars: Option<usize>) -> FetchedWebResource {
-    tracing::info!("📡 [fetcher] Starting HTTP-only fetch for: {}", url);
-
-    // Validate URL first
-    if Url::parse(url).is_err() {
-        return FetchedWebResource::error(
-            url,
-            String::new(),
-            format!("Invalid URL: {}", url),
-            None,
-        );
-    }
-
-    let response = match HTTP_CLIENT
-        .get(url)
-        .header("Accept", "text/markdown, text/html, */*")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return FetchedWebResource::error(
-                url,
-                String::new(),
-                format!("HTTP request failed: {}", e),
-                None,
-            );
-        }
-    };
-
-    if !response.status().is_success() {
-        return FetchedWebResource::error(
-            url,
-            String::new(),
-            format!("HTTP error: {}", response.status()),
-            None,
-        );
-    }
-
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
-
-    let mime_type = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    // Direct images are not downloaded; steer to the read tool instead.
-    if mime_type.starts_with("image/") {
-        return FetchedWebResource::image(url, mime_type);
-    }
-
-    let raw = match response.bytes().await {
-        Ok(c) => c,
-        Err(e) => {
-            return FetchedWebResource::error(
-                url,
-                mime_type,
-                format!("Failed to read response body: {}", e),
-                None,
-            );
-        }
-    };
-    let body = decode_body_bytes(&raw, &content_type);
-
-    // Same processing as fetch_web_resource, without escalation.
-    process_body(url, &body, &mime_type, max_chars).resource
-}
-
-/// Plain HTTP with no extraction and no browser escalation. Returns the
-/// response body as decoded text, capped by `max_chars`.
-///
-/// The escape hatch for the `web_fetch` tool's `raw` mode: readability can
-/// pick the wrong container, and a browser-rendered page can differ from what
-/// the server sent. This path reports exactly what HTTP returned.
-pub async fn fetch_raw_http(url: &str, max_chars: Option<usize>) -> FetchedWebResource {
-    tracing::info!("📡 [fetcher] Starting raw HTTP fetch for: {}", url);
-
-    if Url::parse(url).is_err() {
-        return FetchedWebResource::error(
-            url,
-            String::new(),
-            format!("Invalid URL: {}", url),
-            None,
-        );
-    }
-
-    let response = match HTTP_CLIENT.get(url).header("Accept", "*/*").send().await {
-        Ok(response) => response,
-        Err(error) => {
-            return FetchedWebResource::error(
-                url,
-                String::new(),
-                format!("HTTP request failed: {}", error),
-                None,
-            );
-        }
-    };
-
-    if !response.status().is_success() {
-        return FetchedWebResource::error(
-            url,
-            String::new(),
-            format!("HTTP error: {}", response.status()),
-            None,
-        );
-    }
-
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
-    let mime_type = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    // Direct images still belong to the read tool's in-memory path.
-    if mime_type.starts_with("image/") {
-        return FetchedWebResource::image(url, mime_type);
-    }
-
-    let raw = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return FetchedWebResource::error(
-                url,
-                mime_type,
-                format!("Failed to read response body: {}", error),
-                None,
-            );
-        }
-    };
-    let body = decode_body_bytes(&raw, &content_type);
-    let original_length = body.chars().count();
-    let (content, truncated) = match max_chars {
-        Some(limit) => truncate_by_chars(&body, limit),
-        None => (body, false),
-    };
-
-    let content_format = if mime_type.is_empty() {
-        "text/plain".to_string()
-    } else {
-        mime_type.clone()
-    };
-
-    FetchedWebResource {
-        url: url.to_string(),
-        title: None,
-        description: None,
-        mime_type,
-        content_format,
-        content,
-        extraction_error: None,
-        metadata: WebFetchMetadata {
-            keywords: None,
-            headings: vec![],
-            fetched_at: Utc::now().to_rfc3339(),
-            original_length: Some(original_length),
-            truncated,
-            favicon_url: None,
-            tier: Some("http".to_string()),
-            escalated: false,
-            partial: false,
-        },
-    }
-}
-
-/// One obscura attempt; `None` means unavailable or failed, continue the chain.
-async fn try_obscura(url: &str, max_chars: Option<usize>) -> Option<FetchedWebResource> {
-    if !obscura::is_configured() {
-        return None;
-    }
-    tracing::info!("🔄 [fetcher] Trying obscura browser tier for: {}", url);
-    match obscura::fetch_html(url).await {
-        Ok(html) => Some(process_browser_html(url, &html, max_chars).with_tier("obscura")),
-        Err(e) => {
-            tracing::warn!("⚠️ [fetcher] Obscura fetch failed: {}", e);
-            None
-        }
-    }
-}
-
-/// One system-WebView attempt; `None` means unavailable or failed.
-async fn try_webview(url: &str, max_chars: Option<usize>) -> Option<FetchedWebResource> {
-    if !webview_fetch::is_available() {
-        return None;
-    }
-    tracing::info!("🔄 [fetcher] Trying system webview tier for: {}", url);
-    match webview_fetch::fetch_html(url).await {
-        Ok(html) => Some(process_browser_html(url, &html, max_chars).with_tier("webview")),
-        Err(e) => {
-            tracing::warn!("⚠️ [fetcher] System webview fetch failed: {}", e);
-            None
-        }
-    }
-}
-
-/// Full browser chain: Obscura (when installed) → system WebView → headless
-/// Chrome. The Auto-mode fallback and the ObscuraOnly local method.
-async fn fetch_with_browser_tier(url: &str, max_chars: Option<usize>) -> FetchedWebResource {
-    if let Some(res) = try_obscura(url, max_chars).await {
-        return res;
-    }
-    fetch_with_webview_tier(url, max_chars).await
-}
-
-/// System WebView first, degrading to headless Chrome.
-async fn fetch_with_webview_tier(url: &str, max_chars: Option<usize>) -> FetchedWebResource {
-    if let Some(res) = try_webview(url, max_chars).await {
-        return res;
-    }
-    fetch_with_headless_fallback(url, max_chars).await
-}
-
-/// Fetch multiple URLs in parallel with configuration
+/// Fetch several pages at once, sending each result through the channel as
+/// it completes so the UI can show them as they arrive.
 pub async fn fetch_urls_with_config(
     urls: &[String],
     max_chars: Option<usize>,
@@ -430,102 +145,22 @@ pub async fn fetch_urls_with_config(
     tokio::task::JoinHandle<()>,
 ) {
     let (tx, rx) = mpsc::channel(urls.len().max(1));
-
-    if urls.is_empty() {
-        drop(tx);
-        return (rx, tokio::spawn(async {}));
-    }
-
-    tracing::info!(
-        "🌐 [fetcher] Processing {} URLs in parallel with config (streaming)",
-        urls.len()
-    );
-
-    let urls_owned: Vec<String> = urls.to_vec();
-
+    let (options, tiers) = chain_for(&config, max_chars);
+    let renderers = tiers.into_iter().map(|(_, r)| r).collect();
+    let mut pages = fetch_resources_unordered(urls.to_vec(), options, renderers, urls.len());
+    tracing::info!("🌐 [fetcher] Fetching {} URLs (streaming)", urls.len());
     let handle = tokio::spawn(async move {
-        let mut futures: FuturesUnordered<_> = urls_owned
-            .iter()
-            .map(|url| {
-                let url = url.clone();
-                let cfg = config.clone();
-                async move {
-                    tracing::info!("🔗 [fetcher] Fetching with config: {}", url);
-                    let result = fetch_web_resource_with_config(&url, max_chars, &cfg).await;
-                    tracing::info!(
-                        "✅ [fetcher] Completed: {} (error: {:?})",
-                        url,
-                        result.extraction_error
-                    );
-                    result
-                }
-            })
-            .collect();
-
-        while let Some(result) = futures.next().await {
-            if tx.send(result).await.is_err() {
+        while let Some(page) = pages.next().await {
+            tracing::info!(
+                "✅ [fetcher] Completed: {} (error: {:?})",
+                page.url,
+                page.extraction_error
+            );
+            if tx.send(page).await.is_err() {
                 break; // Receiver dropped
             }
         }
-
-        tracing::info!("📦 [fetcher] All URLs processed with config (streaming)");
     });
-
-    (rx, handle)
-}
-
-/// Fetch multiple URLs in parallel, sending results through a channel as they complete.
-/// Returns a receiver for streaming results and a join handle for the fetch task.
-/// Results are sent one by one as each URL completes, enabling real-time UI updates.
-#[allow(dead_code)]
-pub async fn fetch_urls_with_channel(
-    urls: &[String],
-    max_chars: Option<usize>,
-) -> (
-    mpsc::Receiver<FetchedWebResource>,
-    tokio::task::JoinHandle<()>,
-) {
-    let (tx, rx) = mpsc::channel(urls.len().max(1));
-
-    if urls.is_empty() {
-        drop(tx);
-        return (rx, tokio::spawn(async {}));
-    }
-
-    tracing::info!(
-        "🌐 [fetcher] Processing {} URLs in parallel (streaming)",
-        urls.len()
-    );
-
-    let urls_owned: Vec<String> = urls.to_vec();
-
-    let handle = tokio::spawn(async move {
-        let mut futures: FuturesUnordered<_> = urls_owned
-            .iter()
-            .map(|url| {
-                let url = url.clone();
-                async move {
-                    tracing::info!("🔗 [fetcher] Fetching: {}", url);
-                    let result = fetch_web_resource(&url, max_chars).await;
-                    tracing::info!(
-                        "✅ [fetcher] Completed: {} (error: {:?})",
-                        url,
-                        result.extraction_error
-                    );
-                    result
-                }
-            })
-            .collect();
-
-        while let Some(result) = futures.next().await {
-            if tx.send(result).await.is_err() {
-                break; // Receiver dropped
-            }
-        }
-
-        tracing::info!("📦 [fetcher] All URLs processed (streaming)");
-    });
-
     (rx, handle)
 }
 
@@ -605,17 +240,6 @@ mod tests {
         serve_raw_response("200 OK", Some(content_type), body, declared_len).await
     }
 
-    /// Accept one connection, then close the socket without answering.
-    async fn serve_immediate_close() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            drop(socket);
-        });
-        format!("http://{}/resource", address)
-    }
-
     /// Loopback URL with nothing listening: connects are refused outright.
     fn dead_loopback_url() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -632,409 +256,54 @@ mod tests {
         }
     }
 
-    /// Static, shell-free article page shared by the HTML-path tests.
-    fn article_html() -> String {
-        let paragraphs: String = (0..6)
-            .map(|i| {
-                format!(
-                    "<p>Paragraph {i} of the brewing journal covers kettle souring and \
-                     hop scheduling with repeatable, substantial detail for readability \
-                     scoring.</p>\n"
-                )
-            })
-            .collect();
-        format!(
-            "<!DOCTYPE html>\n<html>\n<head>\n<title>Modern Brewing Guide</title>\n\
-             <meta name=\"description\" content=\"A test page description\">\n\
-             <link rel=\"icon\" href=\"/favicon.ico\">\n</head>\n<body>\n\
-             <article>\n<h1>Modern Brewing Guide</h1>\n{paragraphs}</article>\n\
-             </body>\n</html>\n"
-        )
-    }
-
-    // ---- fetch_raw_http ----
-
-    #[tokio::test]
-    async fn raw_http_returns_body_as_is_with_http_tier() {
-        let body = b"hello raw body".to_vec();
-        let url = serve_one_response("text/plain", body.clone(), body.len() as u64).await;
-
-        let result = fetch_raw_http(&url, None).await;
-
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.content, "hello raw body");
-        assert_eq!(result.mime_type, "text/plain");
-        assert_eq!(result.content_format, "text/plain");
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-        assert_eq!(result.metadata.original_length, Some(14));
-        assert!(!result.metadata.truncated);
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-    }
-
-    #[tokio::test]
-    async fn raw_http_truncates_by_chars_with_marker() {
-        let body = b"hello world".to_vec();
-        let url = serve_one_response("text/plain", body.clone(), body.len() as u64).await;
-
-        let result = fetch_raw_http(&url, Some(5)).await;
-
-        assert_eq!(
-            result.content,
-            "hello\n\n[Content truncated - original length: 11 characters]"
-        );
-        assert!(result.metadata.truncated);
-        assert_eq!(result.metadata.original_length, Some(11));
-    }
-
-    #[tokio::test]
-    async fn raw_http_defaults_missing_content_type_to_text_plain() {
-        let body = b"no content type header".to_vec();
-        let url = serve_raw_response("200 OK", None, body.clone(), body.len() as u64).await;
-
-        let result = fetch_raw_http(&url, None).await;
-
-        assert_eq!(result.mime_type, "");
-        assert_eq!(result.content_format, "text/plain");
-        assert_eq!(result.content, "no content type header");
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn raw_http_maps_non_2xx_to_error_resource() {
-        let body = b"missing".to_vec();
-        let url = serve_raw_response(
-            "404 Not Found",
-            Some("text/plain"),
-            body.clone(),
-            body.len() as u64,
-        )
-        .await;
-
-        let result = fetch_raw_http(&url, None).await;
-
-        assert_eq!(
-            result.extraction_error.as_deref(),
-            Some("HTTP error: 404 Not Found")
-        );
-        assert_eq!(result.content, "");
-        assert_eq!(result.metadata.tier, None);
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-    }
-
-    #[tokio::test]
-    async fn raw_http_connection_refused_is_an_http_request_error() {
-        let result = fetch_raw_http(&dead_loopback_url(), None).await;
-
-        assert!(
-            result
-                .extraction_error
-                .as_deref()
-                .unwrap()
-                .starts_with("HTTP request failed:")
-        );
-        assert_eq!(result.metadata.tier, None);
-    }
-
-    #[tokio::test]
-    async fn raw_http_immediate_close_is_an_http_request_error() {
-        let url = serve_immediate_close().await;
-
-        let result = fetch_raw_http(&url, None).await;
-
-        assert!(
-            result
-                .extraction_error
-                .as_deref()
-                .unwrap()
-                .starts_with("HTTP request failed:")
-        );
-    }
-
-    #[tokio::test]
-    async fn raw_http_invalid_url_errors_before_any_request() {
-        let result = fetch_raw_http("not a url", None).await;
-
-        assert_eq!(
-            result.extraction_error.as_deref(),
-            Some("Invalid URL: not a url")
-        );
-    }
-
-    // ---- fetch_web_resource_with_config (Local + FetchOnly) ----
-
-    #[tokio::test]
-    async fn fetch_only_extracts_html_with_readability_and_favicon() {
-        let body = article_html().into_bytes();
-        let url = serve_one_response("text/html", body.clone(), body.len() as u64).await;
-        let expected_favicon = Url::parse(&url)
-            .unwrap()
-            .join("/favicon.ico")
-            .unwrap()
-            .to_string();
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.title.as_deref(), Some("Modern Brewing Guide"));
-        assert_eq!(
-            result.description.as_deref(),
-            Some("A test page description")
-        );
-        assert_eq!(
-            result.metadata.favicon_url.as_deref(),
-            Some(expected_favicon.as_str())
-        );
-        assert_eq!(result.mime_type, "text/html");
-        assert_eq!(result.content_format, "text/markdown");
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-        assert!(result.content.contains("kettle souring"));
-        assert!(
-            result
-                .metadata
-                .headings
-                .iter()
-                .any(|h| h.contains("Modern Brewing Guide"))
-        );
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-    }
-
-    #[tokio::test]
-    async fn fetch_only_passes_markdown_and_text_through() {
-        let markdown = b"# Heading\n\nParagraph text.".to_vec();
-        let url =
-            serve_one_response("text/markdown", markdown.clone(), markdown.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.content, "# Heading\n\nParagraph text.");
-        assert_eq!(result.mime_type, "text/markdown");
-        assert_eq!(result.content_format, "text/markdown");
-        assert_eq!(result.title, None);
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-
-        let text = b"plain text body".to_vec();
-        let url = serve_one_response("text/plain", text.clone(), text.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(result.content, "plain text body");
-        assert_eq!(result.mime_type, "text/plain");
-        assert_eq!(result.content_format, "text/plain");
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn fetch_only_formats_json_as_code_block() {
-        let body = br#"{"a": 1}"#.to_vec();
-        let url = serve_one_response("application/json", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        let expected = "```json\n{\n  \"a\": 1\n}\n```";
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.content, expected);
-        assert_eq!(result.mime_type, "application/json");
-        assert_eq!(result.content_format, "text/markdown");
-        assert_eq!(result.description.as_deref(), Some("JSON data"));
-        assert_eq!(
-            result.metadata.original_length,
-            Some(expected.chars().count())
-        );
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn fetch_only_formats_xml_as_code_block() {
-        let body = b"<root><item>value</item></root>".to_vec();
-        let url = serve_one_response("text/xml", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(
-            result.content,
-            "```xml\n<root><item>value</item></root>\n```"
-        );
-        assert_eq!(result.mime_type, "text/xml");
-        assert_eq!(result.content_format, "text/markdown");
-        assert_eq!(result.description.as_deref(), Some("XML data"));
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn fetch_only_short_circuits_images_to_image_resource() {
-        let body = b"\x89PNG-not-a-real-image".to_vec();
-        let url = serve_one_response("image/png", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.mime_type, "image/png");
-        assert_eq!(result.content_format, "image/png");
-        assert!(result.content.starts_with("This URL is a direct image"));
-        assert_eq!(result.metadata.original_length, None);
-        // The image path returns before the HTTP tier is tagged.
-        assert_eq!(result.metadata.tier, None);
-    }
-
-    #[tokio::test]
-    async fn fetch_only_rejects_octet_stream_as_binary() {
-        let body = vec![0u8, 1, 2, 3];
-        let url =
-            serve_one_response("application/octet-stream", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(
-            result.extraction_error.as_deref(),
-            Some(
-                "Unsupported content type: application/octet-stream. Binary content cannot be processed."
-            )
-        );
-        assert_eq!(result.mime_type, "application/octet-stream");
-        // The error is produced by the HTTP path itself, so it keeps the tier.
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn fetch_only_routes_html_body_with_unknown_mime_through_readability() {
-        let body = article_html().into_bytes();
-        let url =
-            serve_one_response("application/x-unknown", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(result.extraction_error, None);
-        // The sniffed HTML path normalizes the mime type.
-        assert_eq!(result.mime_type, "text/html");
-        assert_eq!(result.content_format, "text/markdown");
-        assert_eq!(result.title.as_deref(), Some("Modern Brewing Guide"));
-        assert!(result.content.contains("kettle souring"));
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-    }
-
-    #[tokio::test]
-    async fn fetch_only_invalid_url_errors_without_a_request() {
-        let result = fetch_web_resource_with_config("not a url", None, &fetch_only_config()).await;
-
-        assert_eq!(
-            result.extraction_error.as_deref(),
-            Some("Invalid URL: not a url")
-        );
-        assert_eq!(result.mime_type, "");
-        assert_eq!(result.metadata.tier, None);
-    }
-
-    #[tokio::test]
-    async fn fetch_only_maps_non_2xx_to_error_resource() {
-        let body = b"missing".to_vec();
-        let url = serve_raw_response(
-            "500 Internal Server Error",
-            Some("text/plain"),
-            body.clone(),
-            body.len() as u64,
-        )
-        .await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        assert_eq!(
-            result.extraction_error.as_deref(),
-            Some("HTTP error: 500 Internal Server Error")
-        );
-        assert_eq!(result.metadata.tier, None);
-    }
-
-    #[tokio::test]
-    async fn fetch_only_connection_refused_stays_a_plain_http_error() {
-        let result =
-            fetch_web_resource_with_config(&dead_loopback_url(), None, &fetch_only_config()).await;
-
-        assert!(
-            result
-                .extraction_error
-                .as_deref()
-                .unwrap()
-                .starts_with("HTTP request failed:")
-        );
-        // FetchOnly never escalates to a browser tier, unlike Auto.
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-        assert_eq!(result.metadata.tier, None);
-    }
-
-    // ---- JS-shell escalation (offline-deterministic surface only) ----
+    // ---- desktop tiers ----
     //
-    // escalate_if_js_shell's escalation branch re-fetches through the
-    // browser tier (obscura -> WebView -> headless Chrome). Developer
-    // machines routinely have obscura on PATH and Chrome installed (this
-    // one does), so the escalated outcome and even whether a tier engages
-    // are machine-dependent. What is deterministic offline:
-    // - both early-return predicates below, called directly;
-    // - FetchOnly returning a JS-shell page unmarked (test further down);
-    // - Auto keeping the HTTP result for healthy pages (dispatch test).
+    // The chain itself (escalation, partial results, tier order) is tested
+    // in core's `web_fetch_chain`. Whether obscura or Chrome is installed
+    // depends on the developer machine, so only the offline-deterministic
+    // desktop wiring is pinned here.
+
+    #[test]
+    fn tier_lists_follow_the_local_method() {
+        let tiers = |local_method| {
+            let config = FetchConfig {
+                local_method,
+                ..fetch_only_config()
+            };
+            chain_for(&config, None)
+                .1
+                .iter()
+                .map(|(tier, _)| *tier)
+                .collect::<Vec<_>>()
+        };
+        // No WebView in the test binary; obscura depends on the machine.
+        let obscura = chatshell_agent_core::web_fetch::obscura::is_configured();
+        let with_obscura = |rest: &[&'static str]| {
+            let mut list = if obscura { vec!["obscura"] } else { vec![] };
+            list.extend_from_slice(rest);
+            list
+        };
+        assert_eq!(tiers(LocalMethod::Auto), with_obscura(&["chrome"]));
+        assert_eq!(tiers(LocalMethod::ObscuraOnly), with_obscura(&["chrome"]));
+        assert_eq!(tiers(LocalMethod::WebViewOnly), vec!["chrome"]);
+        assert_eq!(tiers(LocalMethod::ChromeOnly), vec!["chrome"]);
+        assert!(tiers(LocalMethod::FetchOnly).is_empty());
+
+        let api = FetchConfig {
+            mode: FetchMode::Api,
+            local_method: LocalMethod::Auto,
+            jina_api_key: Some("key".into()),
+        };
+        let (options, renderers) = chain_for(&api, Some(10));
+        assert_eq!(options.mode, CoreMode::JinaOnly);
+        assert_eq!(options.jina_api_key.as_deref(), Some("key"));
+        assert!(renderers.is_empty());
+    }
 
     #[test]
     fn webview_tier_cannot_engage_in_the_test_binary() {
         // set_app_handle runs only from the Tauri app setup in lib.rs.
         assert!(!webview_fetch::is_available());
-    }
-
-    #[tokio::test]
-    async fn escalate_keeps_error_resources_without_escalating() {
-        // An unparsable URL fails extraction of a page that is otherwise a
-        // JS shell ...
-        let url = "not a url";
-        let shell_html =
-            r#"<html><body><div id="root"></div><script src="/app.js"></script></body></html>"#;
-        let processed = process_body(url, shell_html, "text/html", None);
-        assert!(processed.resource.extraction_error.is_some());
-
-        // ... and the extraction error short-circuits before any browser tier.
-        assert!(!processed.needs_browser);
-        let result = escalate_if_js_shell(url, None, processed).await;
-        assert!(result.extraction_error.is_some());
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-    }
-
-    #[tokio::test]
-    async fn escalate_keeps_healthy_http_results_without_escalating() {
-        let url = "http://127.0.0.1:1/article";
-        let html = article_html();
-
-        // Neither escalation signal fires ...
-        let processed = process_body(url, &html, "text/html", None);
-        assert!(!processed.needs_browser);
-
-        let result = escalate_if_js_shell(url, None, processed).await;
-
-        // ... so the HTTP result comes back untouched.
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-    }
-
-    #[tokio::test]
-    async fn fetch_only_returns_a_js_shell_page_unmarked() {
-        let body = br#"<!DOCTYPE html><html><head><title>Shell App</title></head><body><div id="root"></div><noscript>Please enable JavaScript</noscript><p>Loading...</p><script src="/app.js"></script></body></html>"#
-            .to_vec();
-        let url = serve_one_response("text/html", body.clone(), body.len() as u64).await;
-
-        let result = fetch_web_resource_with_config(&url, None, &fetch_only_config()).await;
-
-        // The empty root mount would make Auto escalate; FetchOnly returns
-        // the plain HTTP result with no marks either way.
-        assert_eq!(result.extraction_error, None);
-        assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-        assert!(!result.metadata.escalated);
-        assert!(!result.metadata.partial);
-        assert_eq!(result.title.as_deref(), Some("Shell App"));
-        assert!(result.content.contains("Loading"));
     }
 
     // ---- config dispatch ----
