@@ -393,23 +393,22 @@ pub async fn set_all_tools_enabled(
 
 /// Test connection to an MCP server via HTTP endpoint
 #[tauri::command]
-pub async fn test_mcp_connection(
-    state: State<'_, AppState>,
-    endpoint: String,
-) -> Result<Vec<McpToolInfo>, String> {
-    tracing::info!("🧪 Testing HTTP MCP connection to: {}", endpoint);
-
-    let tools = state
-        .mcp_manager
-        .test_http_connection(&endpoint)
+pub async fn test_mcp_connection(endpoint: String) -> Result<Vec<McpToolInfo>, String> {
+    let config = chatshell_agent_core::mcp::McpHttpConfig {
+        endpoint,
+        auth_token: None,
+        custom_headers: Default::default(),
+        protocol: chatshell_agent_core::mcp::McpProtocolMode::Legacy,
+    };
+    let tools = chatshell_agent_core::mcp::test_http_server(&config)
         .await
         .map_err(|e| format!("{:#}", e))?;
 
     Ok(tools
         .into_iter()
         .map(|t| McpToolInfo {
-            name: t.name.to_string(),
-            description: t.description.map(|d| d.to_string()),
+            name: t.name,
+            description: t.description,
         })
         .collect())
 }
