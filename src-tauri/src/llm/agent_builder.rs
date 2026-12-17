@@ -7,18 +7,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
+use chatshell_agent_core::tool_registry::{LocalTools, dynamic_tool, local_tools};
 use rig::agent::{Agent, AgentBuilder};
 use rig::completion::Message;
 use rig::message::{AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName};
+use rig::tool::DynamicTool;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::ChatResponse;
 use crate::llm::agent_streaming;
-use crate::llm::common::{StreamChunkType, build_user_content};
+use crate::llm::common::build_user_content;
 use crate::llm::tools::{
-    AskUserTool, BashTool, EditTool, GlobTool, GrepTool, ImageQuestionResponder, KillShellTool,
-    McpSchemaTool, McpToolUseTool, ReadTool, SharedBashSession, SkillTool, TempFileList,
-    UrlByteFetcher, WebFetchTool, WebSearchTool, WriteTool,
+    AskUserTool, ImageQuestionResponder, McpSchemaTool, McpToolUseTool, SharedBashSession,
+    SkillTool, TempFileList, UrlByteFetcher, WebFetchTool, WebSearchTool,
 };
 use crate::models::ModelParameters;
 use crate::web_search::SearchProvider;
@@ -112,6 +113,35 @@ pub struct AgentConfig {
 }
 
 impl AgentConfig {
+    /// The local tools' settings, for core `local_tools`.
+    pub fn local_tools(&self) -> LocalTools {
+        LocalTools {
+            bash: self.enable_bash,
+            kill_shell: self.enable_kill_shell,
+            read: self.enable_read,
+            edit: self.enable_edit,
+            write: self.enable_write,
+            grep: self.enable_grep,
+            glob: self.enable_glob,
+            project_root: self.project_root.clone(),
+            bash_working_directory: self.bash_working_directory.clone(),
+            bash_session: self.bash_session.clone(),
+            bash_abort_notify: self.bash_abort_notify.clone(),
+            bash_temp_files: self.bash_temp_files.clone(),
+            bash_env_passthrough: self.bash_env_passthrough.clone(),
+            bash_spill_target: self.bash_spill_target.clone(),
+            bash_sandbox: self.bash_sandbox.clone(),
+            bash_shell: self.bash_shell.clone(),
+            read_image_question: self.read_image_question.clone(),
+            read_main_model_vision: self.read_main_model_vision,
+            read_url_fetcher: self.read_url_fetcher.clone(),
+            read_references: self.read_references.clone(),
+            grep_working_directory: self.grep_working_directory.clone(),
+            glob_working_directory: self.glob_working_directory.clone(),
+            file_history: self.file_history.clone(),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -407,355 +437,87 @@ pub async fn create_provider_agent(
         api_style: api_style.map(str::to_string),
     };
     let built = chatshell_agent_core::completion_model(&provider, model_id).await?;
-
-    let params = &config.model_params;
-    let sampling = chatshell_agent_core::SamplingParameters {
-        temperature: params.temperature,
-        max_tokens: params.max_tokens.map(|tokens| tokens.max(0) as u64),
-        additional_params_json: params
-            .additional_params
-            .as_ref()
-            .map(|value| value.to_string()),
-    };
-    let sampling = built.parameters(model_id, &sampling, has_tools(config))?;
-    let mut config = config.clone();
-    config.model_params.max_tokens = sampling.max_tokens.map(|tokens| tokens as i64);
-    config.model_params.additional_params = sampling
-        .additional_params_json
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let sampling = built.parameters(
+        model_id,
+        &sampling_of(&config.model_params),
+        has_tools(config),
+    )?;
 
     let mut builder = AgentBuilder::new(built.model);
     if built.move_tool_images {
         builder =
             builder.add_hook(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent);
     }
-    Ok(build_agent(builder, &config))
+    finish_agent(builder, config, &sampling)
 }
 
-/// Helper function to apply common configuration to any agent builder
-fn build_agent(mut builder: AgentBuilder, config: &AgentConfig) -> Agent {
-    // Set first: `options` replaces every generation option.
-    builder = builder.options(chatshell_agent_core::generation_options(
-        config.model_params.additional_params.as_ref(),
-    ));
-
-    // Apply system prompt (preamble)
-    if let Some(ref preamble) = config.system_prompt {
-        builder = builder.preamble(preamble);
+/// Desktop's model parameters as core sampling settings.
+fn sampling_of(params: &ModelParameters) -> chatshell_agent_core::SamplingParameters {
+    chatshell_agent_core::SamplingParameters {
+        temperature: params.temperature,
+        max_tokens: params.max_tokens.map(|tokens| tokens.max(0) as u64),
+        additional_params_json: params
+            .additional_params
+            .as_ref()
+            .map(|value| value.to_string()),
     }
-
-    // Apply model parameters
-    let params = &config.model_params;
-
-    // Apply temperature
-    if let Some(temp) = params.temperature {
-        builder = builder.temperature(temp);
-    }
-
-    // Apply max tokens (convert from i64 to u64)
-    if let Some(tokens) = params.max_tokens {
-        builder = builder.max_tokens(tokens as u64);
-    }
-
-    // Apply additional params
-    if let Some(ref additional) = params.additional_params {
-        builder = builder.additional_params(additional.clone());
-    }
-
-    // Attach the permission gate hook before any tool registration; the
-    // hook intercepts every tool call regardless of the typestate phase.
-    if let Some(gate) = &config.permission_gate {
-        builder = builder.add_hook(crate::llm::permission::PermissionHook::new(gate.clone()));
-    }
-    // After the gate: a call's progress starts once it is allowed to run.
-    if let Some(progress) = &config.tool_progress {
-        builder = builder.add_hook(progress.clone());
-    }
-
-    // Check if we need to add any native tools or MCP tools
-    // Note: .tool() transforms AgentBuilder into AgentBuilderSimple,
-    // so we need to handle the transition carefully
-    let has_tools = config.enable_web_search
-        || config.enable_web_fetch
-        || config.enable_bash
-        || config.enable_read
-        || config.enable_edit
-        || config.enable_write
-        || config.enable_grep
-        || config.enable_glob
-        || config.mcp_schema_tool.is_some()
-        || config.mcp_tool_use.is_some()
-        || config.skill_tool.is_some()
-        || config.ask_user.is_some();
-
-    if has_tools {
-        return build_agent_with_tools(builder, config);
-    }
-
-    builder.build()
 }
 
-/// Build agent with native tools and/or MCP tools.
-fn build_agent_with_tools(builder: AgentBuilder, config: &AgentConfig) -> Agent {
-    let create_bash_tool = || -> BashTool {
-        let mut tool = if let Some(ref session) = config.bash_session {
-            tracing::info!("🖥️ Bash tool using shared conversation session");
-            BashTool::with_session(session.clone(), config.bash_working_directory.clone())
-        } else if let Some(ref dir) = config.bash_working_directory {
-            tracing::info!("🖥️ Bash tool configured with working directory: {}", dir);
-            BashTool::with_working_directory(dir.clone())
-        } else {
-            BashTool::new()
-        };
-        if let Some(ref notify) = config.bash_abort_notify {
-            tool = tool.with_abort_notify(notify.clone());
-        }
-        if let Some(ref tracker) = config.bash_temp_files {
-            tool = tool.with_temp_file_tracker(tracker.clone());
-        }
-        if let Some(ref root) = config.project_root {
-            tool = tool.with_project_root(root.clone());
-        }
-        if let Some(ref passthrough) = config.bash_env_passthrough {
-            tool = tool.with_env_passthrough(passthrough.clone());
-        }
-        if let Some(ref sandbox) = config.bash_sandbox {
-            tool = tool.with_sandbox(sandbox.clone());
-        }
-        if let Some(ref target) = config.bash_spill_target {
-            tool = tool.with_spill_target(target.clone());
-        }
-        if let Some(ref shell) = config.bash_shell {
-            tool = tool.with_shell(shell.clone());
-        }
-        tool
-    };
+/// The agent over `builder`, assembled the way core assembles mobile turns
+/// (core `build_agent`): prompt, sampling, gate and progress hooks, tools.
+fn finish_agent(
+    builder: AgentBuilder,
+    config: &AgentConfig,
+    sampling: &chatshell_agent_core::SamplingParameters,
+) -> Result<Agent> {
+    Ok(chatshell_agent_core::build_agent(
+        builder,
+        config.system_prompt.as_deref(),
+        sampling,
+        chatshell_agent_core::AgentExtras {
+            tools: turn_tools(config),
+            progress: config.tool_progress.clone(),
+            gate: config.permission_gate.clone(),
+        },
+    )?)
+}
 
-    let create_read_tool = || -> ReadTool {
-        let mut tool = if let Some(root) = &config.project_root {
-            ReadTool::with_project_root(root.clone())
-        } else {
-            ReadTool::new()
-        };
-        if let Some(responder) = &config.read_image_question {
-            tool = tool.with_image_question(responder.clone());
-        }
-        if let Some(supports) = config.read_main_model_vision {
-            tool = tool.with_main_model_vision(supports);
-        }
-        if let Some(fetcher) = &config.read_url_fetcher {
-            tool = tool.with_url_fetcher(fetcher.clone());
-        }
-        if let Some(references) = &config.read_references {
-            tool = tool.with_reference_resolver(references.clone());
-        }
-        tool
-    };
-
-    let create_edit_tool = || -> EditTool {
-        let tool = if let Some(ref root) = config.project_root {
-            EditTool::with_project_root(root.clone())
-        } else {
-            EditTool::new()
-        };
-        match &config.file_history {
-            Some(history) => tool.with_file_history(history.clone()),
-            None => tool,
-        }
-    };
-
-    let create_write_tool = || -> WriteTool {
-        let tool = if let Some(ref root) = config.project_root {
-            WriteTool::with_project_root(root.clone())
-        } else {
-            WriteTool::new()
-        };
-        match &config.file_history {
-            Some(history) => tool.with_file_history(history.clone()),
-            None => tool,
-        }
-    };
-
-    let create_grep_tool = || -> GrepTool {
-        let tool = if let Some(ref dir) = config.grep_working_directory {
-            tracing::info!("🔎 Grep tool configured with working directory: {}", dir);
-            GrepTool::with_working_directory(dir.clone())
-        } else {
-            GrepTool::new()
-        };
-        if let Some(ref root) = config.project_root {
-            tool.with_project_root(root.clone())
-        } else {
-            tool
-        }
-    };
-
-    let create_web_fetch_tool = || -> WebFetchTool {
-        match &config.fetch_config {
+/// The turn's tools, in the order the model sees them: the web tools
+/// (desktop's own chains), the local tools (core `local_tools`), then MCP,
+/// skills and `ask_user`.
+fn turn_tools(config: &AgentConfig) -> Vec<DynamicTool> {
+    let mut tools = Vec::new();
+    if config.enable_web_search {
+        tools.push(dynamic_tool(WebSearchTool::with_provider(
+            config.search_provider,
+        )));
+    }
+    if config.enable_web_fetch {
+        tools.push(dynamic_tool(match &config.fetch_config {
             Some(fetch_config) => WebFetchTool::with_config(fetch_config.clone()),
             None => WebFetchTool::new(),
-        }
-    };
-
-    let create_glob_tool = || -> GlobTool {
-        let tool = if let Some(dir) = &config.glob_working_directory {
-            tracing::info!("📂 Glob tool configured with working directory: {}", dir);
-            GlobTool::with_working_directory(dir.clone())
-        } else {
-            GlobTool::new()
-        };
-        if let Some(root) = &config.project_root {
-            tool.with_project_root(root.clone())
-        } else {
-            tool
-        }
-    };
-
-    // Create bash tool once (if enabled) so kill_shell can share its session
-    let bash_tool_instance: Option<BashTool> = if config.enable_bash {
-        Some(create_bash_tool())
-    } else {
-        None
-    };
-
-    // Transition AgentBuilder from NoToolConfig -> WithBuilderTools using the
-    // highest-priority enabled tool, then chain all remaining tools.
-    macro_rules! first_tool {
-        ($builder:expr) => {{
-            match first_added(config) {
-                FirstTool::WebSearch => {
-                    $builder.tool(WebSearchTool::with_provider(config.search_provider))
-                }
-                FirstTool::WebFetch => $builder.tool(create_web_fetch_tool()),
-                FirstTool::Bash => $builder.tool(bash_tool_instance.as_ref().unwrap().clone()),
-                FirstTool::Read => $builder.tool(create_read_tool()),
-                FirstTool::Write => $builder.tool(create_write_tool()),
-                FirstTool::Edit => $builder.tool(create_edit_tool()),
-                FirstTool::Grep => $builder.tool(create_grep_tool()),
-                FirstTool::Glob => $builder.tool(create_glob_tool()),
-                FirstTool::McpSchema => $builder.tool(config.mcp_schema_tool.clone().unwrap()),
-                FirstTool::McpToolUse => $builder.tool(config.mcp_tool_use.clone().unwrap()),
-                FirstTool::Skill => $builder.tool(config.skill_tool.clone().unwrap()),
-                FirstTool::AskUser => $builder.tool(config.ask_user.clone().unwrap()),
-            }
-        }};
+        }));
     }
-
-    let first = first_added(config);
-    let mut sb = first_tool!(builder);
-
-    if config.enable_web_fetch && first != FirstTool::WebFetch {
-        tracing::info!("🌐 Adding web_fetch tool to agent");
-        sb = sb.tool(create_web_fetch_tool());
+    tools.extend(local_tools(&config.local_tools()));
+    if let Some(tool) = &config.mcp_schema_tool {
+        tools.push(dynamic_tool(tool.clone()));
     }
-    if let Some(ref bash) = bash_tool_instance {
-        if first != FirstTool::Bash {
-            tracing::info!("🖥️ Adding bash tool to agent");
-            sb = sb.tool(bash.clone());
-        }
-        if config.enable_kill_shell {
-            tracing::info!("🔪 Adding kill_shell tool to agent");
-            let powershell = config
-                .bash_shell
-                .as_ref()
-                .is_some_and(|shell| shell.dialect().is_powershell());
-            sb = sb.tool(KillShellTool::new(bash.session_handle()).for_powershell(powershell));
-        }
+    if let Some(tool) = &config.mcp_tool_use {
+        tools.push(dynamic_tool(tool.clone()));
     }
-    if config.enable_read && first != FirstTool::Read {
-        tracing::info!("📖 Adding read tool to agent");
-        sb = sb.tool(create_read_tool());
-    }
-    if config.enable_edit && first != FirstTool::Edit {
-        tracing::info!("✏️ Adding edit tool to agent");
-        sb = sb.tool(create_edit_tool());
-    }
-    if config.enable_write && first != FirstTool::Write {
-        tracing::info!("📝 Adding write tool to agent");
-        sb = sb.tool(create_write_tool());
-    }
-    if config.enable_grep && first != FirstTool::Grep {
-        tracing::info!("🔎 Adding grep tool to agent");
-        sb = sb.tool(create_grep_tool());
-    }
-    if config.enable_glob && first != FirstTool::Glob {
-        tracing::info!("📂 Adding glob tool to agent");
-        sb = sb.tool(create_glob_tool());
-    }
-    if config.mcp_schema_tool.is_some() && first != FirstTool::McpSchema {
-        tracing::info!("📋 Adding mcp_schema tool to agent");
-        sb = sb.tool(config.mcp_schema_tool.clone().unwrap());
-    }
-    if config.mcp_tool_use.is_some() && first != FirstTool::McpToolUse {
-        tracing::info!("🔌 Adding mcp_tool_use tool to agent");
-        sb = sb.tool(config.mcp_tool_use.clone().unwrap());
-    }
-    // Never the first tool: it is only set together with `mcp_schema`.
+    // Only together with `mcp_schema`, which names its resources.
     if let Some(tool) = &config.mcp_resource_read
         && config.mcp_schema_tool.is_some()
     {
-        tracing::info!("📚 Adding mcp_resource_read tool to agent");
-        sb = sb.tool(tool.clone());
+        tools.push(dynamic_tool(tool.clone()));
     }
-    if config.skill_tool.is_some() && first != FirstTool::Skill {
-        tracing::info!("📋 Adding skill tool to agent");
-        sb = sb.tool(config.skill_tool.clone().unwrap());
+    if let Some(tool) = &config.skill_tool {
+        tools.push(dynamic_tool(tool.clone()));
     }
-    if let Some(tool) = &config.ask_user
-        && first != FirstTool::AskUser
-    {
-        tracing::info!("❓ Adding ask_user tool to agent");
-        sb = sb.tool(tool.clone());
+    if let Some(tool) = &config.ask_user {
+        tools.push(dynamic_tool(tool.clone()));
     }
-
-    sb.build()
-}
-
-/// Identifies which tool was used to bootstrap the `NoToolConfig -> WithBuilderTools` transition.
-#[derive(PartialEq)]
-enum FirstTool {
-    WebSearch,
-    WebFetch,
-    Bash,
-    Read,
-    Edit,
-    Write,
-    Grep,
-    Glob,
-    McpSchema,
-    McpToolUse,
-    Skill,
-    AskUser,
-}
-
-fn first_added(config: &AgentConfig) -> FirstTool {
-    if config.enable_web_search {
-        FirstTool::WebSearch
-    } else if config.enable_web_fetch {
-        FirstTool::WebFetch
-    } else if config.enable_bash {
-        FirstTool::Bash
-    } else if config.enable_read {
-        FirstTool::Read
-    } else if config.enable_edit {
-        FirstTool::Edit
-    } else if config.enable_write {
-        FirstTool::Write
-    } else if config.enable_grep {
-        FirstTool::Grep
-    } else if config.enable_glob {
-        FirstTool::Glob
-    } else if config.mcp_schema_tool.is_some() {
-        FirstTool::McpSchema
-    } else if config.mcp_tool_use.is_some() {
-        FirstTool::McpToolUse
-    } else if config.skill_tool.is_some() {
-        FirstTool::Skill
-    } else {
-        FirstTool::AskUser
-    }
+    tools
 }
 
 /// Stream chat with an agent, handling all provider types uniformly.
@@ -765,7 +527,7 @@ pub async fn stream_chat_with_agent(
     prompt: Message,
     chat_history: Vec<Message>,
     cancel_token: CancellationToken,
-    callback: impl FnMut(String, StreamChunkType) -> bool + Send,
+    callback: impl FnMut(chatshell_agent_core::conversation::TurnEvent) -> bool + Send,
     log_prefix: &str,
 ) -> Result<ChatResponse> {
     agent_streaming::stream_agent(
@@ -792,7 +554,7 @@ pub async fn stream_chat_reporting_errors(
         prompt,
         Vec::new(),
         cancel_token,
-        |_, _| true,
+        |_| true,
         log_prefix,
         agent_streaming::StreamErrors::Caller,
     )
@@ -934,7 +696,12 @@ mod tests {
     /// completion request the model received.
     async fn recorded_request(config: &AgentConfig) -> CompletionRequest {
         let model = recording_model();
-        let agent = build_agent(AgentBuilder::new(model.clone()), config);
+        let agent = finish_agent(
+            AgentBuilder::new(model.clone()),
+            config,
+            &sampling_of(&config.model_params),
+        )
+        .unwrap();
         agent
             .prompt("record")
             .await
@@ -1101,58 +868,6 @@ mod tests {
         assert_eq!(config.model_params.max_tokens, Some(77));
     }
 
-    // ------------------------------------------------------------------
-    // first_added priority
-    // ------------------------------------------------------------------
-
-    #[test]
-    fn first_added_picks_the_highest_priority_tool() {
-        assert!(
-            first_added(&AgentConfig::new()) == FirstTool::AskUser,
-            "empty config falls back to the last-ranked tool"
-        );
-        let config = AgentConfig::new()
-            .with_web_fetch()
-            .with_bash()
-            .with_read()
-            .with_glob()
-            .with_skill_tool(empty_skill_tool());
-        assert!(first_added(&config) == FirstTool::WebFetch);
-
-        let config = AgentConfig::new().with_bash().with_read().with_glob();
-        assert!(first_added(&config) == FirstTool::Bash);
-
-        let config = AgentConfig::new().with_read().with_glob();
-        assert!(first_added(&config) == FirstTool::Read);
-
-        let config = AgentConfig::new().with_glob();
-        assert!(first_added(&config) == FirstTool::Glob);
-    }
-
-    #[test]
-    fn first_added_ranks_native_tools_above_mcp_and_skill() {
-        let config = AgentConfig::new()
-            .with_mcp_schema_tool(empty_schema_tool())
-            .with_mcp_tool_use(empty_mcp_tool_use())
-            .with_skill_tool(empty_skill_tool());
-        assert!(first_added(&config) == FirstTool::McpSchema);
-
-        let config = AgentConfig::new()
-            .with_mcp_tool_use(empty_mcp_tool_use())
-            .with_skill_tool(empty_skill_tool());
-        assert!(first_added(&config) == FirstTool::McpToolUse);
-
-        let config = AgentConfig::new().with_skill_tool(empty_skill_tool());
-        assert!(first_added(&config) == FirstTool::Skill);
-
-        let config = AgentConfig::new()
-            .with_skill_tool(empty_skill_tool())
-            .with_ask_user(silent_ask_user());
-        assert!(first_added(&config) == FirstTool::Skill);
-        let config = AgentConfig::new().with_ask_user(silent_ask_user());
-        assert!(first_added(&config) == FirstTool::AskUser);
-    }
-
     fn silent_ask_user() -> AskUserTool {
         struct Silent;
         impl chatshell_agent_core::tools::AskUserPrompter for Silent {
@@ -1222,6 +937,16 @@ mod tests {
     // ------------------------------------------------------------------
     // Tool assembly
     // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn ask_user_follows_every_other_tool() {
+        let config = AgentConfig::new()
+            .with_ask_user(silent_ask_user())
+            .with_skill_tool(empty_skill_tool())
+            .with_glob();
+        let request = recorded_request(&config).await;
+        assert_eq!(tool_names(&request), vec!["glob", "skill", "ask_user"]);
+    }
 
     #[tokio::test]
     async fn full_tool_stack_registers_in_priority_order() {

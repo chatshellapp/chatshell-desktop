@@ -17,7 +17,6 @@ pub mod sync_crypto_state;
 #[cfg(target_os = "macos")]
 pub mod sync_keychain;
 pub mod sync_scheduler;
-mod thinking_parser;
 mod tokenizer;
 mod tool_outputs;
 #[cfg(debug_assertions)]
@@ -311,25 +310,28 @@ pub fn run() {
             // refresh takes precedence over the copy bundled with the app.
             let capabilities_cache = {
                 let persisted_path = app_data_dir.join("models_dev.json");
-                let resource_path = app
+                let bundled = app
                     .path()
                     .resolve(
-                        "resources/models_dev.json",
+                        "resources/model-capabilities.json",
                         tauri::path::BaseDirectory::Resource,
                     )
-                    .expect("FATAL: Failed to resolve bundled models_dev.json path");
-                rt.block_on(async {
-                    match CapabilitiesCache::load_preferred(&persisted_path, &resource_path).await {
-                        Ok(cache) => Arc::new(cache),
+                    .ok()
+                    .and_then(|path| match std::fs::read(&path) {
+                        Ok(data) => Some(data),
                         Err(e) => {
                             tracing::warn!(
-                                "No usable model capabilities snapshot ({}). Using empty cache.",
+                                "Bundled model capabilities unreadable at {}: {}",
+                                path.display(),
                                 e
                             );
-                            Arc::new(CapabilitiesCache::new())
+                            None
                         }
-                    }
-                })
+                    });
+                Arc::new(CapabilitiesCache::load_preferred(
+                    &persisted_path,
+                    bundled.as_deref(),
+                ))
             };
 
             // Republish the master key into the iCloud-synchronizable
@@ -376,8 +378,7 @@ pub fn run() {
                 bash_session_manager: Arc::new(BashSessionManager::new()),
                 capabilities_cache,
                 sync_engine: sync_engine.clone(),
-                approval_registry: crate::llm::permission::ApprovalRegistry::new(),
-                permission_grants: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+                session: crate::commands::new_session(),
             };
 
             // Snapshot sync scheduling: a startup pass, the 5-minute

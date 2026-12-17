@@ -32,7 +32,7 @@ async fn run_post_turn_compaction_inner(state: &AppState, conversation_id: &str)
         get_conversation_provider_info(state, conversation_id)
             .await
             .map_err(anyhow::Error::msg)?;
-    let capabilities = state.capabilities_cache.resolve(&provider, &model).await;
+    let capabilities = state.capabilities_cache.resolve(&provider, &model);
 
     // Soft summaries go to the lightweight aux model when configured
     // (summary work does not need the conversation's main model).

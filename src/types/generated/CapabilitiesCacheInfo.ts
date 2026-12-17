@@ -2,7 +2,7 @@
 import type { CapabilitiesSource } from "./CapabilitiesSource";
 
 /**
- * Version/status of the active capabilities snapshot.
+ * Version and status of the active snapshot.
  */
 export type CapabilitiesCacheInfo = { entry_count: number, 
 /**

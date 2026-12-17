@@ -36,6 +36,7 @@ impl Deref for Database {
 
 #[cfg(test)]
 mod ts_bindings {
+    use chatshell_agent_core::model_capabilities::{CapabilitiesCacheInfo, ModelCapabilities};
     use chatshell_agent_core::store::{models, skill_file::SkillFile};
     use ts_rs::TS;
 
@@ -112,6 +113,8 @@ mod ts_bindings {
             models::CreateFileAttachmentRequest::export_all(&config),
             models::BlobFetchStatus::export_all(&config),
             models::UserAttachment::export_all(&config),
+            ModelCapabilities::export_all(&config),
+            CapabilitiesCacheInfo::export_all(&config),
         ];
         for result in results {
             result.expect("export TypeScript bindings");

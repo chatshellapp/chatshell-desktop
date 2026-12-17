@@ -28,7 +28,7 @@ pub async fn resolve_permission(
     let Some(decision) = ApprovalDecision::parse(&request.decision) else {
         return Err(format!("Unknown permission decision: {}", request.decision));
     };
-    Ok(state.approval_registry.answer(
+    Ok(state.session.gate().answer(
         &request.request_id,
         ApprovalAnswer {
             decision,
@@ -219,7 +219,7 @@ pub async fn get_auto_review_status(
     use chatshell_agent_core::judgment::engine::{
         AutoResolution, Eligibility, JudgeModel, resolve_auto,
     };
-    let cache = crate::llm::auto_review::eligibility_cache();
+    let cache = state.session.gate().review().eligibility_cache();
     let conversation =
         status_conversation_model(&state, model_db_id.as_deref(), conversation_id.as_deref())
             .await?;
@@ -275,7 +275,10 @@ pub async fn auto_review_run_anyway(
     decision_id: String,
 ) -> Result<RunAnywayTicket, String> {
     super::ensure_no_generation(&state, &conversation_id).await?;
-    let action = crate::llm::auto_review::arm_override(&conversation_id, &decision_id)
+    let action = state
+        .session
+        .gate()
+        .arm_override(&conversation_id, &decision_id)
         .ok_or_else(|| "This action can no longer be run from here".to_string())?;
     if let Some(log) = crate::llm::auto_review::decision_log().cloned() {
         let id = decision_id.clone();

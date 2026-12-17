@@ -3,22 +3,21 @@
 use super::super::AppState;
 use super::attachment_processing::StoredImage;
 use super::aux_models::ConversationModel;
+use crate::llm::ChatMessage;
 use crate::llm::agent_builder::{
     AgentConfig, build_assistant_message, build_assistant_message_with_tool_calls,
-    build_tool_result_message, build_user_message, create_provider_agent, stream_chat_with_agent,
+    build_tool_result_message, build_user_message, create_provider_agent,
 };
 use crate::llm::tools::{BashTool, TempFileList};
 use crate::llm::tools::{
     HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
 };
-use crate::llm::{ChatMessage, StreamChunkType};
 use crate::models::{CreateFileAttachmentRequest, ModelParameters};
 use crate::prompts;
 use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
 use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
 use chatshell_agent_core::conversation::request::RequestEvent;
-use chatshell_agent_core::conversation::{TurnResult, TurnUsage};
-use rig::agent::Agent;
+use chatshell_agent_core::conversation::session::{AgentBuild, AgentTurn, EventMap, SessionEvent};
 use rig::completion::Message as RigMessage;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,31 +69,9 @@ struct AgentStreamContext {
     supports_vision: Option<bool>,
     /// MCP tool name -> user-visible server name (display names).
     mcp_tool_name_to_server_name: Arc<HashMap<String, String>>,
-    /// Tool durations measured by the progress hook, by row id.
-    tool_timings: Arc<std::sync::Mutex<ToolTimings>>,
     /// The turn's tool call row ids, shared by the gate, the progress
     /// events, the stream events and the recorder.
     row_ids: RowIds,
-}
-
-/// Measured tool call durations by tool call id, for `tool_calls.duration_ms`.
-/// Filled by the tool progress hook (`llm::tool_progress`), which times each
-/// call from when it actually starts running to its own result.
-#[derive(Default)]
-pub(crate) struct ToolTimings {
-    durations: HashMap<String, u64>,
-}
-
-impl ToolTimings {
-    pub(crate) fn record(&mut self, id: &str, ms: u64) {
-        self.durations.insert(id.to_string(), ms);
-    }
-
-    pub(crate) fn duration_ms(&self, id: &str) -> Option<i64> {
-        self.durations
-            .get(id)
-            .and_then(|&ms| i64::try_from(ms).ok())
-    }
 }
 
 /// Handle streaming using the agent-based approach
@@ -335,8 +312,7 @@ pub(crate) async fn handle_agent_streaming(
     // Check model capabilities and strip unsupported features
     let capabilities = state_clone
         .capabilities_cache
-        .resolve(&provider_type, &model_id)
-        .await;
+        .resolve(&provider_type, &model_id);
 
     if capabilities.supports_tool_use == Some(false) {
         if !all_enabled_tool_ids.is_empty() || !skill_entries.is_empty() {
@@ -715,6 +691,7 @@ pub(crate) async fn handle_agent_streaming(
                 && model.model_id == model_id
                 && model.base_url == base_url);
             let probe = crate::llm::auto_review::deferred_probe(
+                state_clone.session.gate().review().clone(),
                 state_clone.db.clone(),
                 model.clone(),
                 dedicated,
@@ -737,8 +714,8 @@ pub(crate) async fn handle_agent_streaming(
     let gate = crate::llm::permission::PermissionGate::with_environment(
         conversation_id_clone.clone(),
         core_mode,
-        state_clone.permission_grants.clone(),
-        state_clone.approval_registry.clone(),
+        state_clone.session.gate().grants().clone(),
+        state_clone.session.gate().registry().clone(),
         permission_emitter,
         crate::llm::permission::GateEnvironment {
             workspace,
@@ -751,7 +728,7 @@ pub(crate) async fn handle_agent_streaming(
             mcp_tool_hints: mcp_tool_hints.clone(),
             dialect,
             persistent: crate::llm::permission::persistent_grants().cloned(),
-            review: crate::llm::auto_review::review_state(),
+            review: state_clone.session.gate().review().clone(),
             call_ids: Some(row_ids.clone()),
         },
     );
@@ -797,49 +774,6 @@ pub(crate) async fn handle_agent_streaming(
         }
     }
     config = config.with_permission_gate(gate);
-
-    // Per-tool progress: rig surfaces a turn's tool results only after the
-    // whole batch ran, so the UI learns which call is running (and each
-    // call's duration) from this hook instead.
-    let tool_timings = Arc::new(std::sync::Mutex::new(ToolTimings::default()));
-    {
-        let app_for_progress = app.clone();
-        let conversation_for_progress = conversation_id_clone.clone();
-        let timings_for_progress = tool_timings.clone();
-        let ids_for_progress = row_ids.clone();
-        config = config.with_tool_progress(crate::llm::tool_progress::ToolProgressHook::new(
-            Arc::new(move |event| match event {
-                crate::llm::tool_progress::ToolProgressEvent::Running { tool_call_id } => {
-                    let tool_call_id = ids_for_progress.assign(&tool_call_id);
-                    let _ = app_for_progress.emit(
-                        "tool-call-running",
-                        serde_json::json!({
-                            "conversation_id": conversation_for_progress,
-                            "tool_call_id": tool_call_id,
-                        }),
-                    );
-                }
-                crate::llm::tool_progress::ToolProgressEvent::Finished {
-                    tool_call_id,
-                    duration_ms,
-                } => {
-                    let tool_call_id = ids_for_progress.assign(&tool_call_id);
-                    if let (Some(ms), Ok(mut timings)) = (duration_ms, timings_for_progress.lock())
-                    {
-                        timings.record(&tool_call_id, ms);
-                    }
-                    let _ = app_for_progress.emit(
-                        "tool-call-finished",
-                        serde_json::json!({
-                            "conversation_id": conversation_for_progress,
-                            "tool_call_id": tool_call_id,
-                            "duration_ms": duration_ms,
-                        }),
-                    );
-                }
-            }),
-        ));
-    }
 
     // Collect MCP server IDs (non-builtin tools)
     let mcp_server_ids: Vec<String> = collect_mcp_server_ids(&all_enabled_tool_ids);
@@ -1004,35 +938,36 @@ pub(crate) async fn handle_agent_streaming(
         config = config.with_system_prompt(effective_system_prompt);
     }
 
-    // Create the agent
-    let agent = match create_provider_agent(
-        &provider_type,
-        &model_id,
-        api_key.as_deref(),
-        base_url.as_deref(),
-        api_style.as_deref(),
-        &config,
-    )
-    .await
-    {
-        Ok(a) => a,
-        Err(e) => {
-            tracing::error!("❌ [agent_streaming] Failed to create agent: {}", e);
-            let error_payload = serde_json::json!({
-                "conversation_id": conversation_id_clone,
-                "error": format!("Failed to create agent: {}", e),
-            });
-            let _ = app.emit("chat-error", error_payload);
-            let mut tasks = state_clone.generation_tasks.write().await;
-            tasks.remove(&conversation_id_clone);
-            return;
-        }
-    };
+    // The session builds the agent around the turn's progress hook (which
+    // reports each call running and its duration: rig surfaces a batch's
+    // results only after the whole batch ran).
+    let provider_type_for_build = provider_type.clone();
+    let model_id_for_build = model_id.clone();
+    let build: AgentBuild = Box::new(move |progress| {
+        Box::pin(async move {
+            let config = config.with_tool_progress(progress);
+            create_provider_agent(
+                &provider_type_for_build,
+                &model_id_for_build,
+                api_key.as_deref(),
+                base_url.as_deref(),
+                api_style.as_deref(),
+                &config,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!("❌ [agent_streaming] Failed to create agent: {}", e);
+                chatshell_agent_core::types::AgentError::Provider(format!(
+                    "Failed to create agent: {e}"
+                ))
+            })
+        })
+    });
 
     run_agent_stream(
         &app,
         &state_clone,
-        agent,
+        build,
         chat_messages,
         cancel_token,
         AgentStreamContext {
@@ -1048,7 +983,6 @@ pub(crate) async fn handle_agent_streaming(
             stored_images,
             supports_vision: capabilities.supports_vision,
             mcp_tool_name_to_server_name,
-            tool_timings,
             row_ids,
         },
     )
@@ -1064,7 +998,7 @@ pub(crate) async fn handle_agent_streaming(
 async fn run_agent_stream<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     state_clone: &AppState,
-    agent: Agent,
+    build: AgentBuild,
     chat_messages: Vec<ChatMessage>,
     cancel_token: CancellationToken,
     ctx: AgentStreamContext,
@@ -1082,7 +1016,6 @@ async fn run_agent_stream<R: tauri::Runtime>(
         stored_images,
         supports_vision,
         mcp_tool_name_to_server_name,
-        tool_timings,
         row_ids,
     } = ctx;
 
@@ -1200,313 +1133,210 @@ async fn run_agent_stream<R: tauri::Runtime>(
         .write()
         .await
         .insert(reply_id.clone());
-    // The recorder writes on its own task, in stream order.
-    let (record_tx, mut record_rx) = tokio::sync::mpsc::unbounded_channel::<Option<RequestEvent>>();
-    let recording = {
-        let mut recorder = TurnRecorder::new_reply(
-            (*state_clone.db).clone(),
-            NewReply {
-                id: reply_id.clone(),
-                conversation_id: conversation_id_clone.clone(),
-                parent_id: user_message_id.clone(),
-                sender_type,
-                sender_id,
-            },
-        )
-        .with_row_ids(row_ids.clone());
-        tokio::spawn(async move {
-            while let Some(Some(event)) = record_rx.recv().await {
-                recorder.record(&event).await;
+    let recorder = TurnRecorder::new_reply(
+        (*state_clone.db).clone(),
+        NewReply {
+            id: reply_id.clone(),
+            conversation_id: conversation_id_clone.clone(),
+            parent_id: user_message_id.clone(),
+            sender_type,
+            sender_id,
+        },
+    )
+    .with_row_ids(row_ids.clone());
+
+    // MCP calls are recorded and shown as `mcp__<server>__<tool>` with the
+    // tool's own arguments.
+    let map_event: EventMap = {
+        let server_names = mcp_tool_name_to_server_name.clone();
+        Arc::new(move |event| match event {
+            RequestEvent::Turn(CoreTurnEvent::ToolCallQueued {
+                id,
+                call_id,
+                name,
+                arguments_json,
+            }) => {
+                let (actual_tool_name, _, display_input) =
+                    resolve_tool_display(&name, &arguments_json, &server_names);
+                RequestEvent::Turn(CoreTurnEvent::ToolCallQueued {
+                    id,
+                    call_id,
+                    name: mcp_display_name_from_stored(&actual_tool_name, &server_names),
+                    arguments_json: display_input,
+                })
             }
-            recorder
+            other => other,
         })
     };
 
-    // What the stream produced, for a stream error's partial reply.
-    let accumulated_content = Arc::new(std::sync::Mutex::new(String::new()));
-    let accumulated_reasoning = Arc::new(std::sync::Mutex::new(String::new()));
-    let accumulated_images: Arc<std::sync::Mutex<Vec<String>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
-    let reasoning_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    // Tool calls by row id: (actual tool name, display input), for the
-    // completion event.
-    let tool_calls_map: Arc<std::sync::Mutex<HashMap<String, (String, String)>>> =
-        Arc::new(std::sync::Mutex::new(HashMap::new()));
-
-    let accumulated_content_for_callback = accumulated_content.clone();
-    let accumulated_reasoning_for_callback = accumulated_reasoning.clone();
-    let accumulated_images_for_callback = accumulated_images.clone();
-    let reasoning_started_for_callback = reasoning_started.clone();
-    let tool_calls_for_callback = tool_calls_map.clone();
-    let conversation_id_for_stream = conversation_id_clone.clone();
-    let app_for_stream = app.clone();
-    let cancel_token_for_callback = cancel_token.clone();
-    let mcp_server_name_map_for_callback = mcp_tool_name_to_server_name.clone();
-    let record_for_callback = record_tx.clone();
-    let row_ids_for_callback = row_ids.clone();
-    let timings_for_callback = tool_timings.clone();
-
-    // Stream using the agent
-    let response = stream_chat_with_agent(
-        agent,
-        prompt,
-        chat_history,
-        cancel_token.clone(),
-        move |chunk: String, chunk_type: StreamChunkType| -> bool {
-            // Check if cancelled
-            if cancel_token_for_callback.is_cancelled() {
-                tracing::info!("🛑 [agent_streaming] Generation cancelled, stopping stream");
-                return false;
-            }
-            let record = |event: RequestEvent| {
-                let _ = record_for_callback.send(Some(event));
-            };
-
-            match chunk_type {
-                StreamChunkType::Text => {
-                    if let Ok(mut content) = accumulated_content_for_callback.lock() {
-                        content.push_str(&chunk);
-                    }
-                    record(RequestEvent::Turn(CoreTurnEvent::TextDelta {
-                        text: chunk.clone(),
-                    }));
-                    let payload = serde_json::json!({
-                        "conversation_id": conversation_id_for_stream,
-                        "content": chunk,
-                    });
-                    let _ = app_for_stream.emit("chat-stream", payload);
-                }
-                StreamChunkType::Reasoning => {
-                    // Emit reasoning-started on a round's first reasoning chunk
-                    if !reasoning_started_for_callback.swap(true, std::sync::atomic::Ordering::SeqCst)
-                    {
-                        let started_payload = serde_json::json!({
-                            "conversation_id": conversation_id_for_stream,
-                        });
-                        let _ = app_for_stream.emit("reasoning-started", started_payload);
-                    }
-                    if let Ok(mut reasoning) = accumulated_reasoning_for_callback.lock() {
-                        reasoning.push_str(&chunk);
-                    }
-                    record(RequestEvent::Turn(CoreTurnEvent::ReasoningDelta {
-                        text: chunk.clone(),
-                    }));
-                    let payload = serde_json::json!({
-                        "conversation_id": conversation_id_for_stream,
-                        "content": chunk,
-                    });
-                    let _ = app_for_stream.emit("chat-stream-reasoning", payload);
-                }
-                StreamChunkType::ToolCall(tool_info) => {
-                    // The next reasoning starts a new round
-                    reasoning_started_for_callback.store(false, std::sync::atomic::Ordering::SeqCst);
-
-                    // For mcp meta-tool, extract server, real MCP tool name, and inner arguments
-                    let (actual_tool_name, display_name, display_input) = resolve_tool_display(
-                        &tool_info.tool_name,
-                        &tool_info.tool_input,
-                        &mcp_server_name_map_for_callback,
-                    );
-                    // The call is reported and saved under its row id.
-                    let row_id = row_ids_for_callback.assign(&tool_info.id);
-                    record(RequestEvent::Turn(CoreTurnEvent::ToolCallQueued {
-                        id: row_id.clone(),
-                        call_id: tool_info.call_id.clone(),
-                        name: mcp_display_name_from_stored(
-                            &actual_tool_name,
-                            &mcp_server_name_map_for_callback,
-                        ),
-                        arguments_json: display_input.clone(),
-                    }));
-                    if let Ok(mut tool_calls) = tool_calls_for_callback.lock() {
-                        tool_calls.insert(row_id.clone(), (actual_tool_name, display_input.clone()));
-                    }
-
-                    // Emit tool call event to frontend with display name
-                    let payload = serde_json::json!({
-                        "conversation_id": conversation_id_for_stream,
-                        "tool_call_id": row_id,
-                        "tool_name": display_name,
-                        "tool_input": display_input,
-                    });
-                    let _ = app_for_stream.emit("tool-call-started", payload);
-                }
-                StreamChunkType::ToolResult(result_info) => {
-                    let row_id = row_ids_for_callback.assign(&result_info.id);
-                    let duration_ms = timings_for_callback
-                        .lock()
-                        .ok()
-                        .and_then(|timings| timings.duration_ms(&row_id))
-                        .and_then(|ms| u64::try_from(ms).ok());
-                    record(RequestEvent::ToolCallFinished {
-                        id: row_id.clone(),
-                        duration_ms,
-                    });
-                    record(RequestEvent::Turn(CoreTurnEvent::ToolCallCompleted {
-                        id: row_id.clone(),
-                        output: result_info.tool_output.clone(),
-                    }));
-                    let known = tool_calls_for_callback
-                        .lock()
-                        .ok()
-                        .and_then(|tool_calls| tool_calls.get(&row_id).cloned());
-                    if let Some((name, input)) = known {
-                        // Auth failures are reported by `mcp_tool_use` itself
-                        // (transport-level 401 only, via its notifier); tool
-                        // output text is never classified here.
-
-                        // Build display name for frontend (name may be composite "server/tool" in lazy-load)
-                        let display_name =
-                            mcp_display_name_from_stored(&name, &mcp_server_name_map_for_callback);
-                        let payload = serde_json::json!({
-                            "conversation_id": conversation_id_for_stream,
-                            "tool_call_id": row_id,
-                            "tool_name": display_name,
-                            "tool_input": input,
-                            "tool_output": result_info.tool_output,
-                        });
-                        let _ = app_for_stream.emit("tool-call-completed", payload);
-                    }
-                }
-                StreamChunkType::Image(data_url) => {
-                    let is_duplicate = match accumulated_images_for_callback.lock() {
-                        Ok(mut images) => {
-                            if chatshell_agent_core::conversation::recorder::is_duplicate_image(
-                                &images, &data_url,
-                            ) {
-                                tracing::info!(
-                                    "🖼️ [streaming] Skipping duplicate image ({} bytes, similar to existing)",
-                                    data_url.len()
-                                );
-                                true
-                            } else {
-                                images.push(data_url.clone());
-                                false
-                            }
-                        }
-                        Err(_) => false,
-                    };
-                    record(RequestEvent::Turn(CoreTurnEvent::Image {
-                        data_url: data_url.clone(),
-                    }));
-                    if !is_duplicate {
-                        let payload = serde_json::json!({
-                            "conversation_id": conversation_id_for_stream,
-                            "image_url": data_url,
-                        });
-                        let _ = app_for_stream.emit("chat-stream-image", payload);
-                    }
-                }
-            }
-
-            true // Continue streaming
+    // The session runs the turn on its runtime; its events come back here
+    // in order and end with one terminal event.
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<SessionEvent>();
+    state_clone.session.start_agent_turn(
+        AgentTurn {
+            prompt,
+            history: chat_history,
+            recorder: Some(recorder),
+            conversation_id: Some(conversation_id_clone.clone()),
+            cancellation: cancel_token.clone(),
+            options: chatshell_agent_core::conversation::TurnOptions::new(
+                chatshell_agent_core::conversation::MAX_TURNS,
+                provider_type.clone(),
+            ),
+            map_event: Some(map_event),
         },
-        &provider_type,
-    )
-    .await;
+        build,
+        Arc::new(move |event| {
+            let _ = events_tx.send(event);
+        }),
+    );
 
-    // Run-anyway overrides cover the turn after the tap; this turn ended.
-    crate::llm::auto_review::clear_overrides(&conversation_id_clone);
+    // Images shown so far, to skip near-duplicates.
+    let mut shown_images: Vec<String> = Vec::new();
+    let mut reasoning_started = false;
+    // Tool calls by row id: (display name, display input), for the
+    // completion event.
+    let mut tool_calls: HashMap<String, (String, String)> = HashMap::new();
+    let mut recorded = None;
+    let emit = |name: &str, payload: serde_json::Value| {
+        let _ = app.emit(name, payload);
+    };
+    let outcome = loop {
+        let Some(event) = events_rx.recv().await else {
+            break Err(chatshell_agent_core::types::AgentError::Provider(
+                "the turn stopped without a result".into(),
+            ));
+        };
+        match event {
+            SessionEvent::Request(RequestEvent::Turn(turn_event)) => match turn_event {
+                CoreTurnEvent::TextDelta { text } => emit(
+                    "chat-stream",
+                    serde_json::json!({
+                        "conversation_id": conversation_id_clone,
+                        "content": text,
+                    }),
+                ),
+                CoreTurnEvent::ReasoningDelta { text } => {
+                    // A round's first reasoning chunk starts its block.
+                    if !reasoning_started {
+                        reasoning_started = true;
+                        emit(
+                            "reasoning-started",
+                            serde_json::json!({ "conversation_id": conversation_id_clone }),
+                        );
+                    }
+                    emit(
+                        "chat-stream-reasoning",
+                        serde_json::json!({
+                            "conversation_id": conversation_id_clone,
+                            "content": text,
+                        }),
+                    );
+                }
+                CoreTurnEvent::ToolCallQueued {
+                    id,
+                    name,
+                    arguments_json,
+                    ..
+                } => {
+                    // The next reasoning starts a new round.
+                    reasoning_started = false;
+                    tool_calls.insert(id.clone(), (name.clone(), arguments_json.clone()));
+                    emit(
+                        "tool-call-started",
+                        serde_json::json!({
+                            "conversation_id": conversation_id_clone,
+                            "tool_call_id": id,
+                            "tool_name": name,
+                            "tool_input": arguments_json,
+                        }),
+                    );
+                }
+                CoreTurnEvent::ToolCallCompleted { id, output } => {
+                    // Auth failures are reported by `mcp_tool_use` itself
+                    // (transport-level 401 only, via its notifier); tool
+                    // output text is never classified here.
+                    if let Some((name, input)) = tool_calls.get(&id) {
+                        emit(
+                            "tool-call-completed",
+                            serde_json::json!({
+                                "conversation_id": conversation_id_clone,
+                                "tool_call_id": id,
+                                "tool_name": name,
+                                "tool_input": input,
+                                "tool_output": output,
+                            }),
+                        );
+                    }
+                }
+                CoreTurnEvent::Image { data_url } => {
+                    if chatshell_agent_core::conversation::recorder::is_duplicate_image(
+                        &shown_images,
+                        &data_url,
+                    ) {
+                        tracing::info!(
+                            "🖼️ [streaming] Skipping duplicate image ({} bytes, similar to existing)",
+                            data_url.len()
+                        );
+                    } else {
+                        shown_images.push(data_url.clone());
+                        emit(
+                            "chat-stream-image",
+                            serde_json::json!({
+                                "conversation_id": conversation_id_clone,
+                                "image_url": data_url,
+                            }),
+                        );
+                    }
+                }
+            },
+            SessionEvent::Request(RequestEvent::ToolCallRunning { id }) => emit(
+                "tool-call-running",
+                serde_json::json!({
+                    "conversation_id": conversation_id_clone,
+                    "tool_call_id": id,
+                }),
+            ),
+            SessionEvent::Request(RequestEvent::ToolCallFinished { id, duration_ms }) => emit(
+                "tool-call-finished",
+                serde_json::json!({
+                    "conversation_id": conversation_id_clone,
+                    "tool_call_id": id,
+                    "duration_ms": duration_ms,
+                }),
+            ),
+            SessionEvent::Request(RequestEvent::ToolCallProgress { .. }) => {}
+            // Prompts left open when the turn ended: the frontend dismisses them.
+            SessionEvent::Gate(event) => emit(&event.event, event.payload),
+            SessionEvent::Recorded(reply) => recorded = Some(reply),
+            SessionEvent::Finished(result) => break Ok(result),
+            SessionEvent::Failed(error) => break Err(error),
+            SessionEvent::Mcp(_) | SessionEvent::AutoMode(_) | SessionEvent::AskUser(_) => {}
+        }
+    };
 
-    // Close any approvals still pending for this conversation (the
-    // stream ended; nobody will answer them): deny and tell the frontend
-    // to dismiss the dialog.
-    for request_id in state_clone
-        .approval_registry
-        .cancel_conversation(&conversation_id_clone)
-    {
-        let _ = app.emit(
-            crate::llm::permission::PERMISSION_RESOLVED_EVENT,
-            serde_json::json!({ "request_id": request_id }),
-        );
-    }
-
-    // How the turn ended. Cancellation and stream errors both settle the
-    // reply from the accumulated stream so partial output is saved; a
-    // non-cancel error is carried to the frontend as the failure.
+    // How the turn ended. A stop is not a failure; a stream error or an
+    // output cut short is carried to the frontend with the saved reply.
     let was_cancelled = cancel_token.is_cancelled();
-    let (result, stream_failure) = match response {
-        Ok(r) => {
-            let failure = r.interrupted.clone();
-            (
-                TurnResult {
-                    content: r.content,
-                    reasoning: r.thinking_content,
-                    usage: TurnUsage {
-                        input_tokens: 0,
-                        output_tokens: r.tokens.and_then(|t| u64::try_from(t).ok()).unwrap_or(0),
-                    },
-                    cancelled: was_cancelled,
-                    output_limited: false,
-                    interrupted: failure.clone(),
-                },
-                failure,
-            )
-        }
-        Err(e) => {
-            let failure = if was_cancelled {
-                tracing::info!("🛑 [agent_streaming] Generation cancelled (stream returned error)");
-                None
-            } else {
-                tracing::error!("❌ [agent_streaming] Stream error: {}", e);
-                Some(e.to_string())
-            };
-            let accumulated = accumulated_content
-                .lock()
-                .map(|c| c.clone())
-                .unwrap_or_default();
-            let accumulated_reason = accumulated_reasoning
-                .lock()
-                .map(|r| r.clone())
-                .unwrap_or_default();
-            let parsed = crate::thinking_parser::parse_thinking_content(&accumulated);
-            let thinking = if !accumulated_reason.is_empty() {
-                Some(accumulated_reason)
-            } else {
-                parsed.thinking_content
-            };
-            (
-                TurnResult {
-                    content: parsed.content,
-                    reasoning: thinking,
-                    usage: TurnUsage::default(),
-                    cancelled: was_cancelled,
-                    output_limited: false,
-                    interrupted: failure.clone(),
-                },
-                failure,
-            )
-        }
+    let stream_failure = match &outcome {
+        Ok(result) if result.cancelled => None,
+        Ok(result) => result.interrupted.clone().or_else(|| {
+            result
+                .output_limited
+                .then(|| crate::llm::agent_streaming::OUTPUT_LIMIT_REACHED.to_string())
+        }),
+        Err(_) if was_cancelled => None,
+        Err(chatshell_agent_core::types::AgentError::Provider(message)) => Some(message.clone()),
+        Err(error) => Some(error.to_string()),
     };
-
+    let content_chars = outcome.as_ref().map(|r| r.content.len()).unwrap_or(0);
     if was_cancelled {
-        tracing::info!(
-            "🛑 [agent_streaming] Cancelled. Content: {} chars",
-            result.content.len()
-        );
+        tracing::info!("🛑 [agent_streaming] Cancelled. Content: {content_chars} chars");
     } else if let Some(failure) = &stream_failure {
-        tracing::info!(
-            "⚠️ [agent_streaming] Stream failed after {} chars: {}",
-            result.content.len(),
-            failure
-        );
+        tracing::info!("⚠️ [agent_streaming] Stream failed after {content_chars} chars: {failure}");
     } else {
-        tracing::info!(
-            "✅ [agent_streaming] Response complete: {} chars",
-            result.content.len()
-        );
+        tracing::info!("✅ [agent_streaming] Response complete: {content_chars} chars");
     }
-
-    // The reply's last write: content, tokens, steps, the end time — or the
-    // placeholder's removal when the turn produced nothing.
-    let _ = record_tx.send(None);
-    let recorded = match recording.await {
-        Ok(recorder) => Some(recorder.finish(Some(&result)).await),
-        Err(e) => {
-            tracing::error!("❌ [agent_streaming] Turn recorder stopped: {}", e);
-            None
-        }
-    };
     state_clone
         .streaming_replies
         .write()
@@ -2027,15 +1857,6 @@ pub(crate) fn format_image_annotations(
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn tool_timings_keep_measured_durations() {
-        let mut timings = super::ToolTimings::default();
-        timings.record("a", 300);
-        assert_eq!(timings.duration_ms("a"), Some(300));
-        // Never measured: unknown, not 0
-        assert_eq!(timings.duration_ms("missing"), None);
-    }
-
     use super::*;
     use crate::models::CreateMessageRequest;
     use tokio::sync::RwLock;
@@ -2346,7 +2167,7 @@ mod tests {
     use tauri::Listener;
     use tokio_util::sync::CancellationToken as TestCancellationToken;
 
-    use rig::agent::AgentBuilder;
+    use rig::agent::{Agent, AgentBuilder};
     use rig::message::{AssistantContent, UserContent};
     use rig::tool::{Tool, ToolContext};
     use serde_json::json;
@@ -2442,8 +2263,7 @@ mod tests {
             bash_session_manager: Arc::new(BashSessionManager::new()),
             capabilities_cache: Arc::new(CapabilitiesCache::new()),
             sync_engine: Arc::new(std::sync::Mutex::new(None)),
-            approval_registry: crate::llm::permission::ApprovalRegistry::new(),
-            permission_grants: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            session: crate::commands::new_session(),
         };
         (state, conv.id.to_string(), dir)
     }
@@ -2515,7 +2335,6 @@ mod tests {
             stored_images: vec![],
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
-            tool_timings: Default::default(),
             row_ids: Default::default(),
         }
     }
@@ -2533,7 +2352,8 @@ mod tests {
             .write()
             .await
             .insert(ctx.conversation_id.clone(), cancel_token.clone());
-        run_agent_stream(app.handle(), state, agent, chat_messages, cancel_token, ctx).await;
+        let build: AgentBuild = Box::new(move |_progress| Box::pin(async move { Ok(agent) }));
+        run_agent_stream(app.handle(), state, build, chat_messages, cancel_token, ctx).await;
     }
 
     fn names(log: &[RecordedEvent]) -> Vec<String> {
@@ -2766,6 +2586,138 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].content, "done");
         assert!(blocks[0].display_order >= 1);
+    }
+
+    /// Live: a real tool-calling model drives one desktop chat turn through
+    /// `run_agent_stream` and the core `Session` — bash really runs, the
+    /// Tauri events fire, and the reply plus its tool call land in the DB.
+    ///
+    /// ```sh
+    /// CHATSHELL_SMOKE_PROVIDER=ollama \
+    /// CHATSHELL_SMOKE_MODEL=gemma4:e4b-mlx \
+    /// CHATSHELL_SMOKE_BASE_URL=http://localhost:11434 \
+    /// cargo test --lib live_tool_turn_runs_through_the_session -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "live model: set CHATSHELL_SMOKE_PROVIDER/MODEL/BASE_URL (and API_KEY if remote)"]
+    async fn live_tool_turn_runs_through_the_session() {
+        use crate::llm::agent_builder::{AgentConfig, create_provider_agent};
+
+        let (Ok(provider), Ok(model), Ok(base_url)) = (
+            std::env::var("CHATSHELL_SMOKE_PROVIDER"),
+            std::env::var("CHATSHELL_SMOKE_MODEL"),
+            std::env::var("CHATSHELL_SMOKE_BASE_URL"),
+        ) else {
+            println!("skipping: set CHATSHELL_SMOKE_PROVIDER/MODEL/BASE_URL");
+            return;
+        };
+        let api_key = std::env::var("CHATSHELL_SMOKE_API_KEY").ok();
+        let api_style = std::env::var("CHATSHELL_SMOKE_API_STYLE").ok();
+
+        let app = tauri::test::mock_app();
+        let log = record_events(&app);
+        let (state, conv_id, _dir) = pipeline_state().await;
+        let workdir = tempfile::tempdir().unwrap();
+        let token = format!("chatshell-e2e-{:016x}", rand::random::<u64>());
+        let prompt = format!(
+            "Use the bash tool to run exactly this command: echo {token} > marker.txt. \
+             After it succeeds, reply with just the token and nothing else."
+        );
+
+        let workdir_path = workdir.path().to_string_lossy().to_string();
+        let build: AgentBuild = Box::new(move |progress| {
+            Box::pin(async move {
+                let config = AgentConfig::new()
+                    .with_bash()
+                    .with_bash_working_directory(workdir_path)
+                    .with_tool_progress(progress);
+                create_provider_agent(
+                    &provider,
+                    &model,
+                    api_key.as_deref(),
+                    Some(base_url.as_str()),
+                    api_style.as_deref(),
+                    &config,
+                )
+                .await
+                .map_err(|e| {
+                    chatshell_agent_core::types::AgentError::Provider(format!(
+                        "Failed to create agent: {e}"
+                    ))
+                })
+            })
+        });
+
+        let mut ctx = base_ctx(&state, &conv_id).await;
+        ctx.content = prompt.clone();
+        let cancel = TestCancellationToken::new();
+        state
+            .generation_tasks
+            .write()
+            .await
+            .insert(ctx.conversation_id.clone(), cancel.clone());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(180),
+            run_agent_stream(
+                app.handle(),
+                &state,
+                build,
+                vec![user_message(&prompt)],
+                cancel,
+                ctx,
+            ),
+        )
+        .await
+        .expect("the turn must finish within the timeout");
+
+        let log = log.lock().unwrap();
+        let sequence = names(&log);
+        let mut collapsed = sequence.clone();
+        collapsed.dedup();
+        println!("events (repeats collapsed): {collapsed:?}");
+        assert!(
+            !sequence.iter().any(|n| n == "chat-error"),
+            "turn failed: {:?}",
+            log.iter().find(|e| e.name == "chat-error")
+        );
+        assert!(sequence.iter().any(|n| n == "tool-call-started"));
+        assert!(sequence.iter().any(|n| n == "tool-call-completed"));
+        assert_eq!(sequence.last().map(String::as_str), Some("chat-complete"));
+
+        let marker = std::fs::read_to_string(workdir.path().join("marker.txt")).unwrap_or_default();
+        assert_eq!(marker.trim(), token, "bash must have really executed");
+
+        let complete = &log.last().unwrap().payload;
+        let message_id = complete["message"]["id"].as_str().unwrap().to_string();
+        let tool_calls = state
+            .db
+            .get_tool_calls_by_message(&message_id)
+            .await
+            .unwrap();
+        println!(
+            "saved tool calls: {:?}",
+            tool_calls
+                .iter()
+                .map(|c| (&c.tool_name, &c.status))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            tool_calls
+                .iter()
+                .any(|c| c.tool_name == "bash" && c.status == "success")
+        );
+        let blocks = state
+            .db
+            .get_content_blocks_by_message(&message_id)
+            .await
+            .unwrap();
+        let reply: String = blocks.iter().map(|b| b.content.as_str()).collect();
+        println!("saved reply: {reply}");
+        assert!(
+            reply.contains(&token),
+            "the model must read the tool result back"
+        );
+        assert!(state.generation_tasks.read().await.is_empty());
     }
 
     #[tokio::test]
@@ -3137,7 +3089,6 @@ mod tests {
             stored_images: vec![],
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
-            tool_timings: Default::default(),
             row_ids: Default::default(),
         };
         run_pipeline(

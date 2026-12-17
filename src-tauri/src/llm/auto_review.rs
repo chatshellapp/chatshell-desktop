@@ -23,21 +23,12 @@ use chatshell_agent_core::judgment::log::{DecisionLog, LOG_FILE_NAME};
 use chatshell_agent_core::judgment::state::ReviewState;
 use futures::future::BoxFuture;
 use serde_json::Value;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 /// Setting key of the optional dedicated classifier model (a model row
 /// id). Unset or stale: the conversation model judges.
 pub const CLASSIFIER_MODEL_SETTING: &str = "auto_review_model_id";
-
-/// The app's auto-review state (judge eligibility for this run, denial
-/// counters, run-anyway bookkeeping), shared with every turn's gate.
-static REVIEW: LazyLock<Arc<ReviewState>> = LazyLock::new(ReviewState::new);
-
-/// The app's auto-review state.
-pub fn review_state() -> Arc<ReviewState> {
-    REVIEW.clone()
-}
 
 /// The device-local decision log, set once at startup.
 static DECISION_LOG: OnceLock<DecisionLog> = OnceLock::new();
@@ -51,31 +42,6 @@ pub fn init_decision_log(app_data_dir: &std::path::Path) {
 
 pub fn decision_log() -> Option<&'static DecisionLog> {
     DECISION_LOG.get()
-}
-
-pub fn eligibility_cache() -> &'static EligibilityCache {
-    REVIEW.eligibility_cache()
-}
-
-// ---------------------------------------------------------------------------
-// Run-anyway (AR-17): kept in the shared review state
-// ---------------------------------------------------------------------------
-
-pub use chatshell_agent_core::judgment::state::PendingAction;
-
-/// Arm a one-shot override for a denied action (run-anyway tap).
-pub fn arm_override(conversation_id: &str, decision_id: &str) -> Option<PendingAction> {
-    REVIEW.arm_override(conversation_id, decision_id)
-}
-
-/// Drop a conversation's armed overrides (its turn ended).
-pub fn clear_overrides(conversation_id: &str) {
-    REVIEW.clear_overrides(conversation_id);
-}
-
-/// Forget everything held for a deleted conversation.
-pub fn forget_conversation(conversation_id: &str) {
-    REVIEW.forget_conversation(conversation_id);
 }
 
 /// A model reachable for one-shot judge calls.
@@ -243,12 +209,13 @@ fn candidates_with_hint(
 /// across launches (AR-9); only the order the probe tries its thinking
 /// settings in is (`candidates_with_hint`).
 pub async fn eligibility_for(
+    review: &ReviewState,
     db: &crate::db::Database,
     judge: &ProviderJudge,
     cancel: &CancellationToken,
 ) -> Eligibility {
     let key = judge.cache_key();
-    single_flight(&key, cancel, || async {
+    single_flight(review, &key, cancel, || async {
         tracing::info!(
             "🛡️ [auto_review] Probing {} as the auto-mode judge",
             judge.label()
@@ -357,6 +324,7 @@ impl AutoReviewResolved {
 /// `ask`). `dedicated`: the judge is the review model setting, not the
 /// conversation model.
 pub fn deferred_probe(
+    review: Arc<ReviewState>,
     db: crate::db::Database,
     judge: ProviderJudge,
     dedicated: bool,
@@ -364,8 +332,8 @@ pub fn deferred_probe(
 ) -> crate::llm::permission::JudgeProbe {
     Box::new(move |cancel| {
         Box::pin(async move {
-            let probed = eligibility_cache().get(&judge.cache_key()).is_none();
-            let eligibility = eligibility_for(&db, &judge, &cancel).await;
+            let probed = review.eligibility_cache().get(&judge.cache_key()).is_none();
+            let eligibility = eligibility_for(&review, &db, &judge, &cancel).await;
             tracing::info!(
                 "🛡️ [auto_review] auto resolved to {:?} (judge {})",
                 engine::resolve_auto(Some(&eligibility)),
@@ -386,12 +354,17 @@ pub fn deferred_probe(
 /// flight waits for it and reads its cached result instead of probing
 /// again. A cancelled probe is not cached (the next waiter probes); a
 /// caller cancelled while waiting returns without probing.
-async fn single_flight<F, Fut>(key: &str, cancel: &CancellationToken, probe: F) -> Eligibility
+async fn single_flight<F, Fut>(
+    review: &ReviewState,
+    key: &str,
+    cancel: &CancellationToken,
+    probe: F,
+) -> Eligibility
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Eligibility>,
 {
-    REVIEW.eligibility().get_or_probe(key, cancel, probe).await
+    review.eligibility().get_or_probe(key, cancel, probe).await
 }
 
 /// Most recent conversation messages read for the judge transcript; the
@@ -608,8 +581,7 @@ mod tests {
             bash_session_manager: Arc::new(crate::llm::tools::BashSessionManager::new()),
             capabilities_cache: Arc::new(crate::llm::capabilities::CapabilitiesCache::new()),
             sync_engine: Arc::new(std::sync::Mutex::new(None)),
-            approval_registry: crate::llm::permission::ApprovalRegistry::new(),
-            permission_grants: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            session: crate::commands::new_session(),
         };
         (state, dir)
     }
@@ -792,6 +764,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_callers_share_one_probe() {
         let key = format!("single-flight-{}", uuid::Uuid::now_v7());
+        let review = ReviewState::new();
         let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let cancel = CancellationToken::new();
         let probe = || {
@@ -803,22 +776,23 @@ mod tests {
             }
         };
         let (a, b) = tokio::join!(
-            single_flight(&key, &cancel, probe),
-            single_flight(&key, &cancel, probe)
+            single_flight(&review, &key, &cancel, probe),
+            single_flight(&review, &key, &cancel, probe)
         );
         assert_eq!(probes.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(matches!(a, Eligibility::Eligible(_)));
         assert!(matches!(b, Eligibility::Eligible(_)));
         // Later callers read the cache.
-        single_flight(&key, &cancel, probe).await;
+        single_flight(&review, &key, &cancel, probe).await;
         assert_eq!(probes.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn a_cancelled_probe_is_not_cached_and_the_next_caller_probes() {
         let key = format!("single-flight-{}", uuid::Uuid::now_v7());
+        let review = ReviewState::new();
         let owner = CancellationToken::new();
-        let result = single_flight(&key, &owner, || {
+        let result = single_flight(&review, &key, &owner, || {
             owner.cancel();
             async {
                 Eligibility::Ineligible {
@@ -829,12 +803,12 @@ mod tests {
         })
         .await;
         assert!(matches!(result, Eligibility::Ineligible { .. }));
-        assert!(REVIEW.eligibility().cache().get(&key).is_none());
+        assert!(review.eligibility().cache().get(&key).is_none());
         let fresh = CancellationToken::new();
-        let next = single_flight(&key, &fresh, || async { eligible() }).await;
+        let next = single_flight(&review, &key, &fresh, || async { eligible() }).await;
         assert!(matches!(next, Eligibility::Eligible(_)));
         assert!(matches!(
-            REVIEW.eligibility().cache().get(&key),
+            review.eligibility().cache().get(&key),
             Some(Eligibility::Eligible(_))
         ));
     }
@@ -842,9 +816,10 @@ mod tests {
     #[tokio::test]
     async fn a_waiter_cancelled_while_waiting_never_probes() {
         let key = format!("single-flight-{}", uuid::Uuid::now_v7());
+        let review = ReviewState::new();
         let owner = CancellationToken::new();
         let waiter = CancellationToken::new();
-        let owning = single_flight(&key, &owner, || async {
+        let owning = single_flight(&review, &key, &owner, || async {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             eligible()
         });
@@ -855,7 +830,7 @@ mod tests {
                 waiter.cancel();
             };
             let (result, ()) = tokio::join!(
-                single_flight(&key, &waiter, || async {
+                single_flight(&review, &key, &waiter, || async {
                     panic!("a waiter must not probe while the owner's probe runs")
                 }),
                 cancel_soon

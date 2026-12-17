@@ -68,10 +68,21 @@ pub struct AppState {
     /// Snapshot-sync engine against the sync target (iCloud container or
     /// sync folder), when present.
     pub sync_engine: Arc<std::sync::Mutex<Option<crate::sync::SyncEngine>>>,
-    /// Tool approval gate: pending UI round trips (keyed by request id).
-    pub approval_registry: Arc<crate::llm::permission::ApprovalRegistry>,
-    /// Session grants per conversation (RAM only; never synced).
-    pub permission_grants: crate::llm::permission::GrantStore,
+    /// The app's core session: runs chat turns and holds the approval
+    /// state every turn's gate shares (`session.gate()`): pending prompts,
+    /// chat grants per conversation (RAM only; never synced) and the
+    /// auto-review state.
+    pub session: Arc<chatshell_agent_core::conversation::session::Session>,
+}
+
+/// The app's core session, on the current Tokio runtime (Tauri's outside
+/// one).
+pub fn new_session() -> Arc<chatshell_agent_core::conversation::session::Session> {
+    let runtime = tokio::runtime::Handle::try_current()
+        .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone());
+    Arc::new(chatshell_agent_core::conversation::session::Session::new(
+        runtime,
+    ))
 }
 
 /// One generation per conversation: refuse tree-mutating commands
