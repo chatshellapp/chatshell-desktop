@@ -108,8 +108,6 @@ const BACKEND_EVENTS = [
   'permission-requested',
   'permission-resolved',
   'reasoning-started',
-  'search-decision-complete',
-  'search-decision-started',
   'tool-call-completed',
   'tool-call-finished',
   'tool-call-running',
@@ -542,7 +540,6 @@ describe('useChatEvents', () => {
             urlsToFetch: undefined,
             images: undefined,
             files: undefined,
-            searchEnabled: false,
             parameterOverrides: undefined,
             contextMessageCount: undefined,
             useProviderDefaults: false,
@@ -578,7 +575,6 @@ describe('useChatEvents', () => {
         undefined,
         undefined,
         undefined,
-        false,
         undefined,
         undefined,
         false,
@@ -672,11 +668,10 @@ describe('useChatEvents', () => {
   })
 
   describe('generation-stopped', () => {
-    it('clears spinners and pending decisions but keeps streamed content', () => {
+    it('clears spinners but keeps streamed content', () => {
       beginStreaming()
       setupHook()
       useMessageStore.getState().setStreamingContent(CONV, 'partial')
-      useMessageStore.getState().setPendingSearchDecision(CONV, 'msg-9', true)
       useMessageStore.getState().setIsReasoningActive(CONV, true)
 
       emit('generation-stopped', { conversation_id: CONV })
@@ -685,7 +680,6 @@ describe('useChatEvents', () => {
       expect(state.isStreaming).toBe(false)
       expect(state.isWaitingForAI).toBe(false)
       expect(state.isReasoningActive).toBe(false)
-      expect(state.pendingSearchDecisions).toEqual({})
       // Streamed content stays visible until chat-complete saves the message
       expect(state.streamingContent).toBe('partial')
     })
@@ -756,7 +750,6 @@ describe('useChatEvents', () => {
     it('marks a single url fetched and refreshes on attachment-update', () => {
       setupHook()
       useMessageStore.getState().setUrlStatuses(CONV, 'msg-1', ['https://a.example'])
-      useMessageStore.getState().setPendingSearchDecision(CONV, 'msg-1', true)
 
       emit('attachment-update', {
         conversation_id: CONV,
@@ -767,7 +760,6 @@ describe('useChatEvents', () => {
       const state = convState()
       expect(state.urlStatuses['msg-1']['https://a.example']).toBe('fetched')
       expect(state.attachmentRefreshKey).toBe(1)
-      expect(state.pendingSearchDecisions['msg-1']).toBeUndefined()
     })
 
     it('only bumps the refresh key when the update carries no url', () => {
@@ -801,28 +793,6 @@ describe('useChatEvents', () => {
       })
 
       expect(convState().attachmentStatus).toBe('error')
-    })
-  })
-
-  describe('search decision events', () => {
-    it('marks the message pending while the decision runs', () => {
-      setupHook()
-
-      emit('search-decision-started', { conversation_id: CONV, message_id: 'msg-1' })
-
-      expect(convState().pendingSearchDecisions['msg-1']).toBe(true)
-    })
-
-    it('refreshes on completion but leaves the pending flag for resource loading', () => {
-      setupHook()
-      useMessageStore.getState().setPendingSearchDecision(CONV, 'msg-1', true)
-
-      emit('search-decision-complete', { conversation_id: CONV, message_id: 'msg-1' })
-
-      const state = convState()
-      expect(state.attachmentRefreshKey).toBe(1)
-      // Deliberate: the pending flag clears once the decision step loads
-      expect(state.pendingSearchDecisions['msg-1']).toBe(true)
     })
   })
 

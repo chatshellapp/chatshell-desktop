@@ -827,7 +827,6 @@ describe('useTranslationStore', () => {
           baseUrl: 'https://api.example.com',
           apiStyle: 'openai',
           includeHistory: false,
-          searchEnabled: false,
           useProviderDefaults: true,
           disableTools: true,
           systemPrompt: expect.stringContaining('the source language'),

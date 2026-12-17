@@ -20,11 +20,6 @@ export interface ReasoningStartedEvent {
   conversation_id: string
 }
 
-export interface SearchDecisionStartedEvent {
-  message_id: string
-  conversation_id: string
-}
-
 // Tool call events for MCP
 export interface ToolCallStartedEvent {
   conversation_id: string

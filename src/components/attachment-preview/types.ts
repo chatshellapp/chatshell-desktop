@@ -33,8 +33,6 @@ export interface AttachmentPreviewProps {
   urlStatuses?: Record<string, 'fetching' | 'fetched'>
   /** Message ID - used to query fetch results via message_contexts (for deduplication support) */
   messageId?: string
-  /** Show pending search decision state (AI is deciding if search is needed) */
-  pendingSearchDecision?: boolean
   /** All image attachments for lightbox navigation (only used when attachment is an image) */
   allImages?: ImageAttachmentData[]
   /** Current image index in allImages array */

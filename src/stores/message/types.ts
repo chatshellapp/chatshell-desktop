@@ -83,8 +83,6 @@ export interface ConversationState {
   attachmentRefreshKey: number
   // Track URL fetch statuses for each message: { messageId: { url: status } }
   urlStatuses: Record<string, Record<string, 'fetching' | 'fetched'>>
-  // Track pending search decisions per message: { messageId: true/false }
-  pendingSearchDecisions: Record<string, boolean>
   // Generation that ended without a saved reply (see FailedTurn)
   failedTurn: FailedTurn | null
   // Saved replies whose run failed or was stopped: messageId -> outcome
@@ -139,7 +137,6 @@ export const createDefaultConversationState = (): ConversationState => ({
   attachmentStatus: 'idle',
   attachmentRefreshKey: 0,
   urlStatuses: {},
-  pendingSearchDecisions: {},
   failedTurn: null,
   runOutcomes: {},
   stopRequested: false,
@@ -216,7 +213,6 @@ export interface PendingMessage {
   urlsToFetch?: string[]
   images?: { name: string; base64: string; mimeType: string }[]
   files?: { name: string; content: string; base64?: string; mimeType: string }[]
-  searchEnabled?: boolean
   parameterOverrides?: SendMessageParameterOverrides
   contextMessageCount?: number | null
   useProviderDefaults?: boolean
@@ -257,7 +253,6 @@ export interface MessageStoreCrudActions {
     urlsToFetch?: string[],
     images?: { name: string; base64: string; mimeType: string }[],
     files?: { name: string; content: string; base64?: string; mimeType: string }[],
-    searchEnabled?: boolean,
     parameterOverrides?: SendMessageParameterOverrides,
     contextMessageCount?: number | null,
     useProviderDefaults?: boolean,
@@ -286,7 +281,6 @@ export interface MessageStoreCrudActions {
     urlsToFetch?: string[],
     images?: { name: string; base64: string; mimeType: string }[],
     files?: { name: string; content: string; base64?: string; mimeType: string }[],
-    searchEnabled?: boolean,
     parameterOverrides?: SendMessageParameterOverrides,
     contextMessageCount?: number | null,
     useProviderDefaults?: boolean,
@@ -362,17 +356,8 @@ export interface MessageStoreUrlActions {
   clearUrlStatuses: (conversationId: string, messageId: string) => void
 }
 
-// Search decision actions
-export interface MessageStoreSearchActions {
-  setPendingSearchDecision: (conversationId: string, messageId: string, pending: boolean) => void
-  clearPendingSearchDecisions: (conversationId: string) => void
-}
-
 // Combined actions type (for backwards compatibility)
-export interface MessageStoreActions
-  extends MessageStoreCrudActions,
-    MessageStoreUrlActions,
-    MessageStoreSearchActions {}
+export interface MessageStoreActions extends MessageStoreCrudActions, MessageStoreUrlActions {}
 
 // Combined message store type
 export interface MessageStore

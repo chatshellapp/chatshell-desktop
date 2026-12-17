@@ -11,7 +11,6 @@ import type {
   AttachmentProcessingCompleteEvent,
   AttachmentProcessingErrorEvent,
   AttachmentUpdateEvent,
-  SearchDecisionCompleteEvent,
 } from '@/types'
 import type {
   ConversationUpdatedEvent,
@@ -25,7 +24,6 @@ import type {
   PermissionRequestedEvent,
   PermissionResolvedEvent,
   ReasoningStartedEvent,
-  SearchDecisionStartedEvent,
   ToolCallStartedEvent,
   ToolCallCompletedEvent,
   ToolCallRunningEvent,
@@ -43,7 +41,6 @@ import { logger } from '@/lib/logger'
 import {
   useChatHandlers,
   useAttachmentHandlers,
-  useSearchDecisionHandlers,
   useConversationHandlers,
   useToolCallHandlers,
 } from './handlers'
@@ -76,8 +73,6 @@ export function useChatEvents() {
     handleAttachmentUpdate,
   } = useAttachmentHandlers()
 
-  const { handleSearchDecisionStarted, handleSearchDecisionComplete } = useSearchDecisionHandlers()
-
   const { handleConversationUpdated, handleGenerationStopped } = useConversationHandlers()
 
   const {
@@ -106,8 +101,6 @@ export function useChatEvents() {
     handleAttachmentProcessingComplete,
     handleAttachmentProcessingError,
     handleAttachmentUpdate,
-    handleSearchDecisionStarted,
-    handleSearchDecisionComplete,
     handleConversationUpdated,
     handleGenerationStopped,
     handleToolCallStarted,
@@ -215,23 +208,6 @@ export function useChatEvents() {
         event.payload.completed_url
       )
     })
-
-    // Listen for search decision started (AI is deciding if search is needed)
-    const unlistenSearchDecisionStarted = listen<SearchDecisionStartedEvent>(
-      'search-decision-started',
-      (event) => {
-        h().handleSearchDecisionStarted(event.payload.conversation_id, event.payload.message_id)
-      }
-    )
-
-    // Listen for search decision complete (AI has finished deciding if search is needed)
-    const unlistenSearchDecisionComplete = listen<SearchDecisionCompleteEvent>(
-      'search-decision-complete',
-      (event) => {
-        logger.info('[useChatEvents] Received search-decision-complete event:', event.payload)
-        h().handleSearchDecisionComplete(event.payload.conversation_id, event.payload.message_id)
-      }
-    )
 
     // Listen for conversation updates (title changes)
     const unlistenConversationUpdated = listen<ConversationUpdatedEvent>(
@@ -429,8 +405,6 @@ export function useChatEvents() {
       unlistenAttachmentComplete.then((fn) => fn())
       unlistenAttachmentError.then((fn) => fn())
       unlistenAttachmentUpdate.then((fn) => fn())
-      unlistenSearchDecisionStarted.then((fn) => fn())
-      unlistenSearchDecisionComplete.then((fn) => fn())
       unlistenConversationUpdated.then((fn) => fn())
       unlistenGenerationStopped.then((fn) => fn())
       unlistenReasoningStarted.then((fn) => fn())

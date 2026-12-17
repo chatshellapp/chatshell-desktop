@@ -143,7 +143,6 @@ export type {
   AttachmentProcessingCompleteEvent,
   AttachmentProcessingErrorEvent,
   AttachmentUpdateEvent,
-  SearchDecisionCompleteEvent,
 } from './event'
 
 // URL status type (used in message store for tracking fetch status)

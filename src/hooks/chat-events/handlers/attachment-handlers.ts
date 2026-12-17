@@ -35,10 +35,6 @@ export function useAttachmentHandlers() {
       }
       // Trigger a refresh by incrementing the refresh key
       store.incrementAttachmentRefreshKey(convId)
-      // Clear pending search decision when actual decision arrives
-      if (messageId) {
-        store.setPendingSearchDecision(convId, messageId, false)
-      }
     },
     []
   )

@@ -74,7 +74,6 @@ describe('useConversationState', () => {
     expect(result.current.attachmentStatus).toBe('idle')
     expect(result.current.attachmentRefreshKey).toBe(0)
     expect(result.current.urlStatuses).toEqual({})
-    expect(result.current.pendingSearchDecisions).toEqual({})
     expect(result.current.pendingMessages).toEqual([])
     expect(loadMessages).not.toHaveBeenCalled()
     expect(loadAutoReview).not.toHaveBeenCalled()
@@ -115,7 +114,6 @@ describe('useConversationState', () => {
       attachmentStatus: 'processing',
       attachmentRefreshKey: 3,
       urlStatuses: { m1: { 'https://example.com': 'fetching' } },
-      pendingSearchDecisions: { m1: true },
       pendingMessages: [
         {
           content: 'queued',
@@ -137,7 +135,6 @@ describe('useConversationState', () => {
     expect(result.current.attachmentStatus).toBe('processing')
     expect(result.current.attachmentRefreshKey).toBe(3)
     expect(result.current.urlStatuses).toEqual({ m1: { 'https://example.com': 'fetching' } })
-    expect(result.current.pendingSearchDecisions).toEqual({ m1: true })
     expect(result.current.pendingMessages).toHaveLength(1)
   })
 

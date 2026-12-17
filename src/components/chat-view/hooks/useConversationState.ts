@@ -9,7 +9,6 @@ import type { PendingMessage, RunOutcome } from '@/stores/message/types'
 // consumers can rely on reference equality.
 const EMPTY_MESSAGES: Message[] = []
 const EMPTY_URL_STATUSES: Record<string, Record<string, UrlStatus>> = {}
-const EMPTY_PENDING_DECISIONS: Record<string, boolean> = {}
 const EMPTY_PENDING_MESSAGES: PendingMessage[] = []
 const EMPTY_RUN_OUTCOMES: Record<string, RunOutcome> = {}
 
@@ -43,9 +42,6 @@ export function useConversationState() {
   )
   const attachmentRefreshKey = useMessageStore((state) => conv(state)?.attachmentRefreshKey ?? 0)
   const urlStatuses = useMessageStore((state) => conv(state)?.urlStatuses ?? EMPTY_URL_STATUSES)
-  const pendingSearchDecisions = useMessageStore(
-    (state) => conv(state)?.pendingSearchDecisions ?? EMPTY_PENDING_DECISIONS
-  )
   const failedTurn = useMessageStore((state) => conv(state)?.failedTurn ?? null)
   const runOutcomes = useMessageStore((state) => conv(state)?.runOutcomes ?? EMPTY_RUN_OUTCOMES)
   const pendingMessages = useMessageStore(
@@ -103,7 +99,6 @@ export function useConversationState() {
     attachmentStatus,
     attachmentRefreshKey,
     urlStatuses,
-    pendingSearchDecisions,
     pendingMessages,
   }
 }

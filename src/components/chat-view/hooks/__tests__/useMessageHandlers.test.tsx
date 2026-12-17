@@ -350,10 +350,10 @@ describe('useMessageHandlers', () => {
       expect(args[14]).toBeUndefined()
       expect(args[15]).toBeUndefined()
       // Only user-provided link contexts are reused, not search results
-      expect(args[20]).toEqual(['ctx-user-link'])
-      expect(args[21]).toEqual([imageAttachment.id, textAttachment.id])
+      expect(args[19]).toEqual(['ctx-user-link'])
+      expect(args[20]).toEqual([imageAttachment.id, textAttachment.id])
       // The stored rows ride along so the resent message shows them at once
-      expect(args[22]).toEqual([imageAttachment, textAttachment])
+      expect(args[21]).toEqual([imageAttachment, textAttachment])
       expect(toast.error).not.toHaveBeenCalled()
     })
 
@@ -411,9 +411,9 @@ describe('useMessageHandlers', () => {
 
       const args = resendMessage.mock.calls[0]
       expect(args[9]).toBe('existing prompt content')
-      expect(args[17]).toEqual({ temperature: 0.5 })
-      expect(args[18]).toBe(10)
-      expect(args[19]).toBe(true)
+      expect(args[16]).toEqual({ temperature: 0.5 })
+      expect(args[17]).toBe(10)
+      expect(args[18]).toBe(true)
     })
 
     it('uses the custom system prompt when the settings ask for one', async () => {

@@ -81,7 +81,6 @@ describe('useMessageStore', () => {
       expect(state.attachmentStatus).toBe('idle')
       expect(state.attachmentRefreshKey).toBe(0)
       expect(state.urlStatuses).toEqual({})
-      expect(state.pendingSearchDecisions).toEqual({})
       expect(state.failedTurn).toBeNull()
       expect(state.runOutcomes).toEqual({})
       expect(state.streamingToolCalls).toEqual({})
@@ -350,23 +349,6 @@ describe('useMessageStore', () => {
 
       const state = useMessageStore.getState().getConversationState('conv-1')
       expect(state.urlStatuses['msg-1']).toBeUndefined()
-    })
-  })
-
-  describe('Search decision actions', () => {
-    it('should set pending search decision', () => {
-      useMessageStore.getState().setPendingSearchDecision('conv-1', 'msg-1', true)
-
-      const state = useMessageStore.getState().getConversationState('conv-1')
-      expect(state.pendingSearchDecisions['msg-1']).toBe(true)
-    })
-
-    it('should clear pending search decisions', () => {
-      useMessageStore.getState().setPendingSearchDecision('conv-1', 'msg-1', true)
-      useMessageStore.getState().clearPendingSearchDecisions('conv-1')
-
-      const state = useMessageStore.getState().getConversationState('conv-1')
-      expect(state.pendingSearchDecisions).toEqual({})
     })
   })
 

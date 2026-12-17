@@ -181,7 +181,6 @@ describe('message store crudActions', () => {
           ['https://example.com/page'],
           [{ name: 'pic.png', base64: 'aGk=', mimeType: 'image/png' }],
           [{ name: 'doc.txt', content: 'hello file', mimeType: 'text/plain' }],
-          true,
           { temperature: 0.7, max_tokens: 512 },
           10,
           false,
@@ -204,7 +203,6 @@ describe('message store crudActions', () => {
         urlsToFetch: ['https://example.com/page'],
         images: [{ name: 'pic.png', base64: 'aGk=', mimeType: 'image/png' }],
         files: [{ name: 'doc.txt', content: 'hello file', mimeType: 'text/plain' }],
-        searchEnabled: true,
         parameterOverrides: { temperature: 0.7, max_tokens: 512 },
         contextMessageCount: 10,
         useProviderDefaults: false,
@@ -1047,7 +1045,6 @@ describe('message store crudActions', () => {
         provider: 'openai',
         model: 'gpt-4o',
         apiKey: 'sk-queue',
-        searchEnabled: true,
         parameterOverrides: { temperature: 0.5 },
       })
       invokeMock.mockResolvedValue({
@@ -1072,7 +1069,6 @@ describe('message store crudActions', () => {
           provider: 'openai',
           model: 'gpt-4o',
           apiKey: 'sk-queue',
-          searchEnabled: true,
           parameterOverrides: { temperature: 0.5 },
         })
       )

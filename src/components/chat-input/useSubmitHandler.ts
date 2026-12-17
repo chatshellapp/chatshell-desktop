@@ -17,7 +17,6 @@ interface UseSubmitHandlerOptions {
   setInput: React.Dispatch<React.SetStateAction<string>>
   attachments: Attachment[]
   clearAttachments: () => void
-  webSearchEnabled: boolean
 }
 
 export function useSubmitHandler({
@@ -25,7 +24,6 @@ export function useSubmitHandler({
   setInput,
   attachments,
   clearAttachments,
-  webSearchEnabled,
 }: UseSubmitHandlerOptions) {
   const { t } = useTranslation('messages')
   // Store hooks - use granular selectors to avoid unnecessary re-renders
@@ -229,7 +227,6 @@ export function useSubmitHandler({
         urlsToFetch: webpageUrls.length > 0 ? webpageUrls : undefined,
         images: images.length > 0 ? images : undefined,
         files: files.length > 0 ? files : undefined,
-        searchEnabled: webSearchEnabled,
         parameterOverrides,
         contextMessageCount,
         useProviderDefaults,
@@ -263,7 +260,6 @@ export function useSubmitHandler({
           resolvedParams.urlsToFetch,
           resolvedParams.images,
           resolvedParams.files,
-          resolvedParams.searchEnabled,
           resolvedParams.parameterOverrides,
           resolvedParams.contextMessageCount,
           resolvedParams.useProviderDefaults,

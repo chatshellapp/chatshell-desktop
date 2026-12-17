@@ -14,7 +14,6 @@
 //! after another.
 
 mod bing;
-mod decision;
 mod duckduckgo;
 mod types;
 mod utils;
@@ -23,10 +22,9 @@ mod yahoo;
 use anyhow::Result;
 
 // Re-export types
-pub use types::{SearchDecisionResult, SearchProvider, WebSearchResponse};
+pub use types::{SearchProvider, WebSearchResponse};
 
-// Re-export decision and utils functions
-pub use decision::decide_search_needed;
+// Re-export utils functions
 pub use utils::extract_search_keywords;
 
 // Re-export individual search functions

@@ -1,13 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Search,
-  ChevronDown,
-  ChevronUp,
-  XCircle,
-  CircleQuestionMark,
-  CheckCircle2,
-} from 'lucide-react'
+import { Search, ChevronDown, ChevronUp, XCircle, CheckCircle2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import type { SearchResult, FetchResult, SearchDecision, SearchResultItem } from '@/types'
@@ -323,19 +316,6 @@ export function SearchDecisionPreview({ decision }: { decision: SearchDecision }
           )}
         </div>
       )}
-    </div>
-  )
-}
-
-// Pending SearchDecision preview - shown while AI is deciding
-export function PendingSearchDecisionPreview() {
-  const { t } = useTranslation(['attachments', 'common'])
-  return (
-    <div className="w-fit rounded bg-muted/30 border border-muted/40 overflow-hidden">
-      <div className="flex items-center gap-2 px-2.5 py-1.5">
-        <CircleQuestionMark className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0 animate-pulse" />
-        <span className="text-xs text-muted-foreground">{t('decidingSearch')}</span>
-      </div>
     </div>
   )
 }

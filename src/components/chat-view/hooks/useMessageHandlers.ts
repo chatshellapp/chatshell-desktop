@@ -149,7 +149,6 @@ export function useMessageHandlers({
           undefined,
           undefined,
           undefined,
-          false,
           parameterOverrides,
           contextMessageCount,
           useProviderDefaults,

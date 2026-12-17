@@ -46,7 +46,6 @@ describe('useStreamingState', () => {
     expect(result.current.isStreaming).toBe(false)
     expect(result.current.streamingToolCalls).toEqual({})
     expect(result.current.streamingImages).toEqual([])
-    expect(result.current.pendingSearchDecisions).toEqual({})
   })
 
   it('returns empty defaults for a null conversation id', () => {
@@ -87,14 +86,12 @@ describe('useStreamingState', () => {
         isStreaming: true,
         streamingToolCalls: { 'tc-1': toolCall },
         streamingImages: ['data:image/png;base64,xyz'],
-        pendingSearchDecisions: { 'msg-1': true },
       })
     )
     expect(result.current.isStreaming).toBe(true)
     expect(result.current.streamingContent).toBe('answer so far')
     expect(result.current.streamingToolCalls['tc-1']).toBe(toolCall)
     expect(result.current.streamingImages).toEqual(['data:image/png;base64,xyz'])
-    expect(result.current.pendingSearchDecisions).toEqual({ 'msg-1': true })
 
     // Stream finalized and buffers cleared
     act(() =>

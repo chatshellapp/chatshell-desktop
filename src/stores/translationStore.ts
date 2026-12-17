@@ -568,7 +568,6 @@ export const useTranslationStore = create<TranslationStore>()(
             includeHistory: false,
             systemPrompt,
             modelDbId: selectedModel.id,
-            searchEnabled: false,
             useProviderDefaults: true,
             disableTools: true,
           })

@@ -51,7 +51,6 @@ export function StreamingMessage({
     isStreaming,
     streamingToolCalls,
     streamingImages,
-    pendingSearchDecisions,
   } = useStreamingState(conversationId)
   const info = getDisplayInfo()
 
@@ -84,23 +83,14 @@ export function StreamingMessage({
 
   // Only get search results - fetch results from search are shown inside SearchResultPreview
   const searchResultContexts = lastUserResources.contexts.filter((c) => c.type === 'search_result')
-  // Get search decisions from steps
+  // Search decisions stored with earlier messages
   const searchDecisionSteps = lastUserResources.steps.filter((s) => s.type === 'search_decision')
 
-  const hasPendingDecision = lastUserMessage ? pendingSearchDecisions[lastUserMessage.id] : false
   const hasStreamingToolCalls = Object.keys(streamingToolCalls).length > 0
 
   // Show thinking when reasoning has actually started (received first reasoning chunk)
   // This provides visual feedback that reasoning models (GPT-5, o1, etc.) are actively thinking
-  // Note: We only show thinking when:
-  // 1. isReasoningActive is true (not during the initial waiting phase)
-  // 2. Search decision process is resolved - either:
-  //    - No pending decision was started, OR
-  //    - The search decision step has been loaded
-  // This ensures the "Deciding if web search is needed..." / "No search needed" UI
-  // appears BEFORE the thinking placeholder
-  const searchDecisionResolved = !hasPendingDecision || searchDecisionSteps.length > 0
-  const showThinkingPlaceholder = isReasoningActive && searchDecisionResolved
+  const showThinkingPlaceholder = isReasoningActive
 
   // Sort tool calls by order for proper display
   const sortedToolCalls = Object.values(streamingToolCalls).sort((a, b) => a.order - b.order)
@@ -169,7 +159,7 @@ export function StreamingMessage({
       const thinkingParts = [reasoningSegment, xmlThinkingSegment].filter(
         (p): p is string => !!p && p.trim().length > 0
       )
-      if (thinkingParts.length > 0 && searchDecisionResolved) {
+      if (thinkingParts.length > 0) {
         processSteps.push({
           kind: 'thinking',
           id: `thinking-${index}`,
@@ -193,7 +183,7 @@ export function StreamingMessage({
     const lastReasoningLength = lastToolCall?.reasoningBefore?.length || 0
     if (streamingReasoningContent.length > lastReasoningLength) {
       const remainingReasoning = streamingReasoningContent.slice(lastReasoningLength)
-      if (remainingReasoning.trim() && searchDecisionResolved) {
+      if (remainingReasoning.trim()) {
         processSteps.push({
           kind: 'thinking',
           id: 'remaining-api-reasoning',
@@ -205,7 +195,7 @@ export function StreamingMessage({
     const lastContentLength = lastToolCall?.contentBefore?.length || 0
     if (streamingContent.length > lastContentLength) {
       const parsed = parseThinkingContent(streamingContent.slice(lastContentLength))
-      if (parsed.thinkingContent?.trim() && searchDecisionResolved) {
+      if (parsed.thinkingContent?.trim()) {
         processSteps.push({
           kind: 'thinking',
           id: 'remaining-xml-thinking',
@@ -215,9 +205,8 @@ export function StreamingMessage({
       }
     }
   } else {
-    // The thinking step appears with the first reasoning event, once the
-    // search decision is resolved.
-    if (searchDecisionResolved && (showThinkingPlaceholder || combinedThinkingContent)) {
+    // The thinking step appears with the first reasoning event.
+    if (showThinkingPlaceholder || combinedThinkingContent) {
       processSteps.push({
         kind: 'thinking',
         id: 'thinking',
@@ -264,9 +253,6 @@ export function StreamingMessage({
         steps={processSteps}
         preparing={preparing}
       />
-      {hasPendingDecision && searchDecisionSteps.length === 0 && (
-        <AttachmentPreview pendingSearchDecision={true} />
-      )}
       {searchDecisionSteps.map((step) => (
         <AttachmentPreview key={step.id} step={step} />
       ))}
@@ -282,11 +268,8 @@ export function StreamingMessage({
     </div>
   )
 
-  // Only show content when:
-  // 1. Not waiting for AI, AND
-  // 2. Search decision is resolved (no pending decision, or decision step exists)
-  // This ensures the "No search needed" UI appears BEFORE the response content
-  const showContent = !isWaitingForAI && searchDecisionResolved
+  // Content is shown once the model has responded
+  const showContent = !isWaitingForAI
 
   const contentWithImages = showContent ? finalContent : ''
 
@@ -349,7 +332,7 @@ export function StreamingMessage({
       assistantModelId={info.assistantModelId}
       userMessageAlign={CHAT_CONFIG.userMessageAlign}
       userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
-      isLoading={isWaitingForAI || !searchDecisionResolved}
+      isLoading={isWaitingForAI}
       // The waiting state lives in the turn header above
       loadingContent={isWaitingForAI ? <></> : undefined}
       isStreaming={isStreaming}

@@ -239,13 +239,6 @@ export function InputToolbar({
         <DropdownMenuContent side="top" align="start" className="[--radius:0.95rem] min-w-[200px]">
           {/* <DropdownMenuItem className="gap-2 justify-between" onSelect={(e) => e.preventDefault()}>
             <div className="flex items-center gap-2">
-              <Search className="size-4" />
-              <span>{t('preWebSearch')}</span>
-            </div>
-            <Switch checked={webSearchEnabled} onCheckedChange={onWebSearchEnabledChange} />
-          </DropdownMenuItem> */}
-          {/* <DropdownMenuItem className="gap-2 justify-between" onSelect={(e) => e.preventDefault()}>
-            <div className="flex items-center gap-2">
               <Package className="size-4" />
               <span>{t('artifacts')}</span>
             </div>
