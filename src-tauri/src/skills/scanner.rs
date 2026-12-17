@@ -30,8 +30,8 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 use super::manifest::{SkillFile, build_manifest, is_safe_dir_name, manifest_hash};
-use chatshell_agent_core::skill_document::parse_frontmatter;
 use crate::models::CreateSkillRequest;
+use chatshell_agent_core::skill_document::parse_frontmatter;
 
 /// A discovered skill from the filesystem (before DB indexing)
 #[derive(Debug, Clone)]

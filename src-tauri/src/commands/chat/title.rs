@@ -3,8 +3,8 @@
 use super::super::AppState;
 use super::aux_models;
 use crate::llm::{self, ChatMessage};
-use chatshell_agent_core::conversation_title;
 use anyhow::Result;
+use chatshell_agent_core::conversation_title;
 use tauri::{Emitter, State};
 
 /// Helper to get provider info from conversation participants.
