@@ -1,20 +1,15 @@
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+//! The models.dev capability snapshot desktop loads, refreshes and
+//! persists. Parsing and resolution are the shared core's
+//! ([`chatshell_agent_core::model_capabilities`]), so a model resolves the
+//! same on every platform.
+
+use chatshell_agent_core::model_capabilities::CapabilityTable;
+pub use chatshell_agent_core::model_capabilities::{MODELS_DEV_URL, ModelCapabilities};
+use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use ts_rs::TS;
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModelCapabilities {
-    pub supports_tool_use: Option<bool>,
-    pub supports_vision: Option<bool>,
-    pub supports_image_generation: Option<bool>,
-    pub supports_reasoning: Option<bool>,
-    pub max_context_length: Option<i64>,
-    pub max_output_length: Option<i64>,
-}
 
 /// Provenance of the active capabilities snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -40,51 +35,9 @@ pub struct CapabilitiesCacheInfo {
     pub source: CapabilitiesSource,
 }
 
-/// Cache key: (provider_key, model_id)
-type CacheKey = (String, String);
-
 pub struct CapabilitiesCache {
-    entries: Arc<RwLock<HashMap<CacheKey, ModelCapabilities>>>,
-    info: Arc<RwLock<CapabilitiesCacheInfo>>,
-}
-
-// --- Raw JSON structures mirroring models.dev/api.json ---
-
-#[derive(Debug, Deserialize)]
-struct RawProvider {
-    models: Option<HashMap<String, RawModel>>,
-    #[allow(dead_code)]
-    #[serde(flatten)]
-    extra: HashMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawModel {
-    #[serde(default)]
-    tool_call: Option<bool>,
-    #[serde(default)]
-    reasoning: Option<bool>,
-    #[serde(default)]
-    modalities: Option<RawModalities>,
-    #[serde(default)]
-    limit: Option<RawLimit>,
-    /// models.dev data version stamp (YYYY-MM-DD).
-    #[serde(default)]
-    last_updated: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawModalities {
-    #[serde(default)]
-    input: Vec<String>,
-    #[serde(default)]
-    output: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawLimit {
-    context: Option<i64>,
-    output: Option<i64>,
+    table: Arc<RwLock<CapabilityTable>>,
+    source: Arc<RwLock<CapabilitiesSource>>,
 }
 
 impl Default for CapabilitiesCache {
@@ -96,58 +49,17 @@ impl Default for CapabilitiesCache {
 impl CapabilitiesCache {
     pub fn new() -> Self {
         Self {
-            entries: Arc::new(RwLock::new(HashMap::new())),
-            info: Arc::new(RwLock::new(CapabilitiesCacheInfo {
-                entry_count: 0,
-                last_updated: None,
-                source: CapabilitiesSource::None,
-            })),
+            table: Arc::new(RwLock::new(CapabilityTable::default())),
+            source: Arc::new(RwLock::new(CapabilitiesSource::None)),
         }
-    }
-
-    /// Parse a models.dev api.json payload into cache entries plus the
-    /// newest `last_updated` stamp across all models.
-    fn parse_entries(
-        data: &[u8],
-    ) -> anyhow::Result<(HashMap<CacheKey, ModelCapabilities>, Option<String>)> {
-        let providers: HashMap<String, RawProvider> = serde_json::from_slice(data)?;
-        let mut map = HashMap::new();
-        let mut last_updated: Option<String> = None;
-
-        for (provider_key, provider) in &providers {
-            if let Some(models) = &provider.models {
-                for (model_id, raw) in models {
-                    let caps = convert_raw_model(raw);
-                    map.insert((provider_key.clone(), model_id.clone()), caps);
-                    if let Some(stamp) = &raw.last_updated {
-                        if last_updated
-                            .as_deref()
-                            .is_none_or(|cur| stamp.as_str() > cur)
-                        {
-                            last_updated = Some(stamp.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok((map, last_updated))
-    }
-
-    /// Parse and install a payload, recording where it came from.
-    async fn install_entries(
-        &self,
-        data: &[u8],
-        source: CapabilitiesSource,
-    ) -> anyhow::Result<usize> {
-        let (map, last_updated) = Self::parse_entries(data)?;
-        Ok(self.set_entries(map, last_updated, source).await)
     }
 
     pub async fn load_from_file(path: &Path, source: CapabilitiesSource) -> anyhow::Result<Self> {
         let data = tokio::fs::read(path).await?;
         let cache = Self::new();
-        let count = cache.install_entries(&data, source).await?;
+        let count = cache
+            .set_table(CapabilityTable::from_models_dev(&data)?, source)
+            .await;
         tracing::info!(
             "Loaded {} model capability entries from {}",
             count,
@@ -181,20 +93,11 @@ impl CapabilitiesCache {
         }
     }
 
-    /// Swap in a parsed snapshot, recording its size, data version, and origin.
-    async fn set_entries(
-        &self,
-        map: HashMap<CacheKey, ModelCapabilities>,
-        last_updated: Option<String>,
-        source: CapabilitiesSource,
-    ) -> usize {
-        let count = map.len();
-        *self.entries.write().await = map;
-        *self.info.write().await = CapabilitiesCacheInfo {
-            entry_count: count,
-            last_updated,
-            source,
-        };
+    /// Swap in a parsed snapshot, recording its origin.
+    async fn set_table(&self, table: CapabilityTable, source: CapabilitiesSource) -> usize {
+        let count = table.model_count();
+        *self.table.write().await = table;
+        *self.source.write().await = source;
         count
     }
 
@@ -205,14 +108,12 @@ impl CapabilitiesCache {
         data: &[u8],
         persist_path: &Path,
     ) -> anyhow::Result<usize> {
-        let (map, last_updated) = Self::parse_entries(data)?;
+        let table = CapabilityTable::from_models_dev(data)?;
         if let Some(parent) = persist_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
         tokio::fs::write(persist_path, data).await?;
-        Ok(self
-            .set_entries(map, last_updated, CapabilitiesSource::ModelsDev)
-            .await)
+        Ok(self.set_table(table, CapabilitiesSource::ModelsDev).await)
     }
 
     /// Replace all entries from a freshly fetched source and persist the raw
@@ -227,88 +128,22 @@ impl CapabilitiesCache {
         self.install_and_persist(&data, persist_path).await
     }
 
-    /// Resolve capabilities for a given provider type and model ID.
-    ///
-    /// Lookup strategy:
-    /// 1. Direct match under the mapped provider key
-    /// 2. For OpenRouter models (org/model format), also check the org's provider
-    /// 3. Fallback: all-None (unknown = assume capable)
+    /// Resolve capabilities for a given provider type and model ID
+    /// ([`CapabilityTable::resolve`]); unknown means capable.
     pub async fn resolve(&self, provider_type: &str, model_id: &str) -> ModelCapabilities {
-        let entries = self.entries.read().await;
-        let provider_key = map_provider_type(provider_type);
-
-        // 1. Direct match
-        if let Some(caps) = entries.get(&(provider_key.to_string(), model_id.to_string())) {
-            return caps.clone();
-        }
-
-        // 2. For OpenRouter-style "org/model" IDs, try looking under the org provider
-        if let Some(slash_pos) = model_id.find('/') {
-            let org = &model_id[..slash_pos];
-            let org_provider_key = map_provider_type(org);
-            let bare_model = &model_id[slash_pos + 1..];
-
-            // Try org_provider / bare_model (e.g. "google" / "gemini-2.5-flash")
-            if let Some(caps) = entries.get(&(org_provider_key.to_string(), bare_model.to_string()))
-            {
-                return caps.clone();
-            }
-
-            // Try org_provider / full_id (e.g. "google" / "google/gemini-2.5-flash")
-            if let Some(caps) = entries.get(&(org_provider_key.to_string(), model_id.to_string())) {
-                return caps.clone();
-            }
-        }
-
-        // 3. Fuzzy: try all providers for this model_id (handles aliases)
-        for ((_prov, mid), caps) in entries.iter() {
-            if mid == model_id {
-                return caps.clone();
-            }
-        }
-
-        // 4. Fallback: unknown
-        ModelCapabilities::default()
+        self.table.read().await.resolve(provider_type, model_id)
     }
 
     /// Version/status of the currently active snapshot.
     pub async fn info(&self) -> CapabilitiesCacheInfo {
-        self.info.read().await.clone()
+        let table = self.table.read().await;
+        CapabilitiesCacheInfo {
+            entry_count: table.model_count(),
+            last_updated: table.version().map(String::from),
+            source: *self.source.read().await,
+        }
     }
 }
-
-fn convert_raw_model(raw: &RawModel) -> ModelCapabilities {
-    let supports_vision = raw
-        .modalities
-        .as_ref()
-        .map(|m| m.input.iter().any(|s| s == "image") || m.input.iter().any(|s| s == "video"));
-
-    let supports_image_generation = raw
-        .modalities
-        .as_ref()
-        .map(|m| m.output.iter().any(|s| s == "image"));
-
-    ModelCapabilities {
-        supports_tool_use: raw.tool_call,
-        supports_vision,
-        supports_image_generation,
-        supports_reasoning: raw.reasoning,
-        max_context_length: raw.limit.as_ref().and_then(|l| l.context),
-        max_output_length: raw.limit.as_ref().and_then(|l| l.output),
-    }
-}
-
-/// Map our internal provider_type string to the models.dev provider key.
-fn map_provider_type(provider_type: &str) -> &str {
-    match provider_type {
-        "gemini" => "google",
-        "custom_openai" => "openai",
-        "custom_anthropic" => "anthropic",
-        _ => provider_type,
-    }
-}
-
-pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
 #[cfg(test)]
 mod tests {
