@@ -8,7 +8,6 @@ mod compaction;
 mod message_builder;
 mod participants;
 mod preparing;
-mod search_processing;
 #[cfg(test)]
 mod snapcompact_eval;
 mod streaming;
@@ -18,9 +17,7 @@ mod url_processing;
 pub mod web_search;
 
 use super::AppState;
-use crate::db::tools::{
-    BUILTIN_BASH_ID, BUILTIN_READ_ID, BUILTIN_WEB_FETCH_ID, BUILTIN_WEB_SEARCH_ID,
-};
+use crate::db::tools::{BUILTIN_BASH_ID, BUILTIN_READ_ID};
 use crate::models::{CreateMessageRequest, Message};
 use crate::web_fetch;
 use tauri::{Emitter, State};
@@ -52,7 +49,6 @@ pub async fn send_message(
     urls_to_fetch: Option<Vec<String>>,
     images: Option<Vec<ImageAttachmentInput>>,
     files: Option<Vec<FileAttachmentInput>>,
-    search_enabled: Option<bool>,
     parameter_overrides: Option<types::ParameterOverrides>,
     context_message_count: Option<i64>,
     use_provider_defaults: Option<bool>,
@@ -86,7 +82,6 @@ pub async fn send_message(
         &urls_to_fetch,
         &images,
         &files,
-        &search_enabled,
         &parameter_overrides,
         &context_message_count,
         &use_provider_defaults,
@@ -135,7 +130,6 @@ pub async fn send_message(
         urls_to_fetch,
         images,
         files,
-        search_enabled.unwrap_or(false),
         user_message.id.clone(),
         cancel_token,
         parameter_overrides,
@@ -251,7 +245,6 @@ pub async fn regenerate_message(
         None,
         None,
         None,
-        false,
         parent_id,
         cancel_token,
         parameter_overrides,
@@ -413,7 +406,6 @@ fn log_send_message_params(
     urls_to_fetch: &Option<Vec<String>>,
     images: &Option<Vec<ImageAttachmentInput>>,
     files: &Option<Vec<FileAttachmentInput>>,
-    search_enabled: &Option<bool>,
     parameter_overrides: &Option<types::ParameterOverrides>,
     context_message_count: &Option<i64>,
     use_provider_defaults: &Option<bool>,
@@ -432,7 +424,6 @@ fn log_send_message_params(
     tracing::info!("   urls_to_fetch: {:?}", urls_to_fetch);
     tracing::info!("   images count: {:?}", images.as_ref().map(|v| v.len()));
     tracing::info!("   files count: {:?}", files.as_ref().map(|v| v.len()));
-    tracing::info!("   search_enabled: {:?}", search_enabled);
     tracing::info!("   parameter_overrides: {:?}", parameter_overrides);
     tracing::info!("   context_message_count: {:?}", context_message_count);
     tracing::info!("   use_provider_defaults: {:?}", use_provider_defaults);
@@ -461,7 +452,6 @@ fn spawn_background_task(
     urls_to_fetch: Option<Vec<String>>,
     images: Option<Vec<ImageAttachmentInput>>,
     files: Option<Vec<FileAttachmentInput>>,
-    search_enabled: bool,
     user_message_id: String,
     cancel_token: CancellationToken,
     parameter_overrides: Option<types::ParameterOverrides>,
@@ -493,7 +483,6 @@ fn spawn_background_task(
             urls_to_fetch,
             images,
             files,
-            search_enabled,
             user_message_id,
             cancel_token,
             parameter_overrides,
@@ -565,7 +554,6 @@ async fn process_llm_request(
     urls_to_fetch: Option<Vec<String>>,
     images: Option<Vec<ImageAttachmentInput>>,
     files: Option<Vec<FileAttachmentInput>>,
-    search_enabled: bool,
     user_message_id: String,
     cancel_token: CancellationToken,
     parameter_overrides: Option<types::ParameterOverrides>,
@@ -588,11 +576,6 @@ async fn process_llm_request(
     )
     .await;
     let read_available = tool_ids.iter().any(|id| id == BUILTIN_READ_ID);
-    // The model owns page retrieval when it can search or fetch; then the
-    // search path stops at the result page.
-    let model_can_fetch = tool_ids
-        .iter()
-        .any(|id| id == BUILTIN_WEB_SEARCH_ID || id == BUILTIN_WEB_FETCH_ID);
 
     // Storing and reading attachments can take a moment: the turn header
     // names it if it does
@@ -698,42 +681,11 @@ async fn process_llm_request(
         preparing::emit_preparing(&app, &conversation_id, None);
     }
 
-    // Step 1: Process search if enabled
-    let search_result = if search_enabled {
-        search_processing::process_search_decision(
-            &state,
-            &app,
-            &content,
-            &provider,
-            &model,
-            api_key.as_deref(),
-            base_url.as_deref(),
-            api_style.as_deref(),
-            &user_message_id,
-            &conversation_id,
-            model_can_fetch,
-        )
-        .await
-    } else {
-        search_processing::SearchProcessingResult {
-            urls: Vec::new(),
-            search_result_id: None,
-            serp_context: None,
-        }
-    };
-
     // User-provided URLs are always fetched: the user explicitly attached
-    // them. Result-page URLs are only fetched when the model cannot read
-    // them itself.
-    let mut urls_to_fetch = urls_to_fetch.unwrap_or_default();
-    let fetch_source_id = if search_result.urls.is_empty() {
-        None
-    } else {
-        search_result.search_result_id.clone()
-    };
-    urls_to_fetch.extend(search_result.urls);
+    // them.
+    let urls_to_fetch = urls_to_fetch.unwrap_or_default();
 
-    // Step 2: Reuse existing fetch_results (resend path) and/or fetch new URLs.
+    // Step 1: Reuse existing fetch_results (resend path) and/or fetch new URLs.
     // Reuse is processed first so reused ids win over any duplicate URL the
     // frontend may have also included.
     let reuse_ids_owned = reuse_fetch_result_ids.unwrap_or_default();
@@ -744,7 +696,6 @@ async fn process_llm_request(
         &reuse_ids_owned,
         &user_message_id,
         &conversation_id,
-        fetch_source_id.as_deref(),
     )
     .await;
 
@@ -757,13 +708,9 @@ async fn process_llm_request(
         );
     }
 
-    // Step 3: Build LLM content with fetched resources and the SERP block
-    let mut processed_content =
+    // Step 2: Build LLM content with fetched resources
+    let processed_content =
         web_fetch::build_llm_content_with_attachments(&content, &fetched_resources);
-    if let Some(serp_context) = &search_result.serp_context {
-        processed_content.push_str("\n\n---\n");
-        processed_content.push_str(serp_context);
-    }
 
     // Large attachments are projected as a path manifest only when the
     // conversation can actually fetch them back with the read tool.
@@ -782,7 +729,7 @@ async fn process_llm_request(
             target_dir: &bash_target,
         });
 
-    // Step 6: Build chat messages with context limit
+    // Step 3: Build chat messages with context limit
     let chat_messages = message_builder::build_chat_messages(
         &state,
         &conversation_id,
@@ -800,7 +747,7 @@ async fn process_llm_request(
     )
     .await;
 
-    // Step 7: Get assistant config and build model params
+    // Step 4: Get assistant config and build model params
     let assistant_config = get_assistant_config(&state, &assistant_db_id).await;
 
     // Determine model params based on settings:
@@ -867,7 +814,7 @@ async fn process_llm_request(
         .filter(|m| m.role == "system")
         .map(|m| m.content.clone());
 
-    // Step 8: Stream LLM response
+    // Step 5: Stream LLM response
     tracing::info!(
         "📤 [background_task] Sending chat request to LLM (model: {})",
         model

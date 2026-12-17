@@ -6,7 +6,6 @@ import { createSelectors } from './selectors'
 import { createStreamingActions } from './streaming'
 import { createCrudActions } from './crudActions'
 import { createUrlActions } from './urlActions'
-import { createSearchActions } from './searchActions'
 
 export type { MessageStore, ConversationState }
 export { createDefaultConversationState }
@@ -32,6 +31,5 @@ export const useMessageStore = create<MessageStore>()(
     ...createUrlActions(set, get),
 
     // Merge in search actions
-    ...createSearchActions(set, get),
   }))
 )

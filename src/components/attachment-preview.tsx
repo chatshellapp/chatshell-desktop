@@ -4,7 +4,6 @@ export {
   FetchResultPreview,
   SearchResultPreview,
   SearchDecisionPreview,
-  PendingSearchDecisionPreview,
   FilePreviewDialog,
   FileAttachmentPreview,
   ImageLightbox,

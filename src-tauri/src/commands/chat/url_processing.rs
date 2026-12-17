@@ -206,7 +206,6 @@ pub(crate) async fn fetch_and_store_urls(
     reuse_fetch_result_ids: &[String],
     user_message_id: &str,
     conversation_id: &str,
-    search_result_id: Option<&str>,
 ) -> UrlProcessingResult {
     let (mut fetched_resources, mut attachment_ids) = reuse_fetch_results(
         state,
@@ -320,21 +319,11 @@ pub(crate) async fn fetch_and_store_urls(
         let headings_json = serde_json::to_string(&resource.metadata.headings).ok();
         let content_size = resource.content.len() as i64;
 
-        // Determine source type
-        let (source_type, source_id) = if search_result_id.is_some() {
-            (
-                "search".to_string(),
-                search_result_id.map(|s| s.to_string()),
-            )
-        } else {
-            ("user_link".to_string(), None)
-        };
-
         match state
             .db
             .create_fetch_result(CreateFetchResultRequest {
-                source_type: Some(source_type),
-                source_id,
+                source_type: Some("user_link".to_string()),
+                source_id: None,
                 url: resource.url.clone(),
                 title: resource.title.clone(),
                 description: resource.description.clone(),

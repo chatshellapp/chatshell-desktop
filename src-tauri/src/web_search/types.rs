@@ -45,14 +45,6 @@ impl From<DuckDuckGoSearchResponse> for WebSearchResponse {
     }
 }
 
-/// Result from AI search decision
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SearchDecisionResult {
-    pub reasoning: String,
-    pub search_needed: bool,
-    pub search_query: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,31 +243,5 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(parsed.query, "q");
         assert!(parsed.results.is_empty());
-    }
-
-    #[test]
-    fn search_decision_result_serde_roundtrip_with_and_without_query() {
-        let with_query = SearchDecisionResult {
-            reasoning: "dates changed".to_string(),
-            search_needed: true,
-            search_query: Some("rust 1.90 release date".to_string()),
-        };
-        let parsed: SearchDecisionResult =
-            serde_json::from_str(&serde_json::to_string(&with_query).unwrap()).unwrap();
-        assert_eq!(
-            parsed.search_query.as_deref(),
-            Some("rust 1.90 release date")
-        );
-        assert!(parsed.search_needed);
-
-        let without_query = SearchDecisionResult {
-            reasoning: "no external facts needed".to_string(),
-            search_needed: false,
-            search_query: None,
-        };
-        let parsed: SearchDecisionResult =
-            serde_json::from_str(&serde_json::to_string(&without_query).unwrap()).unwrap();
-        assert_eq!(parsed.search_query, None);
-        assert!(!parsed.search_needed);
     }
 }

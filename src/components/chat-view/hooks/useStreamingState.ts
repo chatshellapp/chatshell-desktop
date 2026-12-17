@@ -3,7 +3,6 @@ import type { StreamingToolCall } from '@/components/attachment-preview/tool-cal
 
 const EMPTY_TOOL_CALLS: Record<string, StreamingToolCall> = {}
 const EMPTY_IMAGES: string[] = []
-const EMPTY_PENDING_DECISIONS: Record<string, boolean> = {}
 
 /**
  * High-frequency streaming state (per-throttled-token content, reasoning,
@@ -29,9 +28,6 @@ export function useStreamingState(conversationId: string | null) {
     (state) => conv(state)?.streamingToolCalls ?? EMPTY_TOOL_CALLS
   )
   const streamingImages = useMessageStore((state) => conv(state)?.streamingImages ?? EMPTY_IMAGES)
-  const pendingSearchDecisions = useMessageStore(
-    (state) => conv(state)?.pendingSearchDecisions ?? EMPTY_PENDING_DECISIONS
-  )
 
   return {
     streamingContent,
@@ -44,6 +40,5 @@ export function useStreamingState(conversationId: string | null) {
     isStreaming,
     streamingToolCalls,
     streamingImages,
-    pendingSearchDecisions,
   }
 }

@@ -87,11 +87,9 @@ let attachmentsCleared = false
 function SendHarness({
   initialInput = '',
   attachments = [],
-  webSearchEnabled = false,
 }: {
   initialInput?: string
   attachments?: Attachment[]
-  webSearchEnabled?: boolean
 }) {
   const [input, setInput] = useState(initialInput)
   const { handleSend, handleStop } = useSubmitHandler({
@@ -101,7 +99,6 @@ function SendHarness({
     clearAttachments: () => {
       attachmentsCleared = true
     },
-    webSearchEnabled,
   })
   return (
     <>
@@ -119,18 +116,11 @@ function SendHarness({
 function setup({
   input = 'Hello',
   attachments = [],
-  webSearchEnabled = false,
-}: { input?: string; attachments?: Attachment[]; webSearchEnabled?: boolean } = {}) {
+}: { input?: string; attachments?: Attachment[] } = {}) {
   // The hook reads the conversation state through a selector at render time;
   // pre-create it so the first render never triggers a store write
   useMessageStore.getState().getConversationState(CONV)
-  render(
-    <SendHarness
-      initialInput={input}
-      attachments={attachments}
-      webSearchEnabled={webSearchEnabled}
-    />
-  )
+  render(<SendHarness initialInput={input} attachments={attachments} />)
 }
 
 function click(testId: 'send' | 'stop') {
@@ -242,7 +232,6 @@ describe('useSubmitHandler', () => {
         undefined,
         undefined,
         undefined,
-        false,
         undefined,
         undefined,
         false,
@@ -254,10 +243,9 @@ describe('useSubmitHandler', () => {
       expect(attachmentsCleared).toBe(true)
     })
 
-    it('forwards the web-search toggle and webpage attachments as urls to fetch', async () => {
+    it('forwards webpage attachments as urls to fetch', async () => {
       setup({
         input: 'search this',
-        webSearchEnabled: true,
         attachments: [
           { id: 'w1', type: 'webpage', name: 'https://example.com/page' },
           { id: 'w2', type: 'webpage', name: 'https://other.example' },
@@ -269,7 +257,6 @@ describe('useSubmitHandler', () => {
       const call = sendMessage().mock.calls[0]
       expect(call?.slice(0, 4)).toEqual(['search this', CONV, 'openai', 'gpt-4o'])
       expect(call?.[12]).toEqual(['https://example.com/page', 'https://other.example'])
-      expect(call?.[15]).toBe(true)
     })
 
     it('only forwards file attachments that carry content or base64', async () => {
@@ -414,9 +401,9 @@ describe('useSubmitHandler', () => {
 
       await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
       const call = sendMessage().mock.calls[0]
-      expect(call?.[16]).toEqual({ temperature: 0.2 })
-      expect(call?.[17]).toBe(10)
-      expect(call?.[18]).toBe(false)
+      expect(call?.[15]).toEqual({ temperature: 0.2 })
+      expect(call?.[16]).toBe(10)
+      expect(call?.[17]).toBe(false)
     })
   })
 

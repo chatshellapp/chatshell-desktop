@@ -37,7 +37,6 @@ export function useConversationHandlers() {
     const store = useMessageStore.getState()
     store.setIsStreaming(convId, false)
     store.setIsWaitingForAI(convId, false)
-    store.clearPendingSearchDecisions(convId)
     store.setIsReasoningActive(convId, false)
   }, [])
 

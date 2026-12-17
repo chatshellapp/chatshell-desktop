@@ -135,7 +135,6 @@ export function ChatInput(/* _props: ChatInputProps */) {
     setInput,
     attachments,
     clearAttachments,
-    webSearchEnabled: false,
   })
 
   // Run-anyway retry requests from auto-review markers: sent right away
