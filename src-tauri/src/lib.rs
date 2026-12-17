@@ -379,8 +379,7 @@ pub fn run() {
                 bash_session_manager: Arc::new(BashSessionManager::new()),
                 capabilities_cache,
                 sync_engine: sync_engine.clone(),
-                approval_registry: crate::llm::permission::ApprovalRegistry::new(),
-                permission_grants: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+                gate: std::sync::Arc::new(chatshell_agent_core::conversation::permission::SessionGate::new()),
             };
 
             // Snapshot sync scheduling: a startup pass, the 5-minute

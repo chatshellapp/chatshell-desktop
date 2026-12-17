@@ -58,11 +58,7 @@ pub async fn update_conversation_settings(
         result
     );
     if mode_changed && result.is_ok() {
-        state
-            .permission_grants
-            .lock()
-            .unwrap()
-            .remove(&conversation_id);
+        state.gate.forget_grants(&conversation_id);
         // A sandbox network escalation is a grant too.
         state.bash_session_manager.reset_network(&conversation_id);
     }

@@ -714,6 +714,7 @@ pub(crate) async fn handle_agent_streaming(
                 && model.model_id == model_id
                 && model.base_url == base_url);
             let probe = crate::llm::auto_review::deferred_probe(
+                state_clone.gate.review().clone(),
                 state_clone.db.clone(),
                 model.clone(),
                 dedicated,
@@ -736,8 +737,8 @@ pub(crate) async fn handle_agent_streaming(
     let gate = crate::llm::permission::PermissionGate::with_environment(
         conversation_id_clone.clone(),
         core_mode,
-        state_clone.permission_grants.clone(),
-        state_clone.approval_registry.clone(),
+        state_clone.gate.grants().clone(),
+        state_clone.gate.registry().clone(),
         permission_emitter,
         crate::llm::permission::GateEnvironment {
             workspace,
@@ -750,7 +751,7 @@ pub(crate) async fn handle_agent_streaming(
             mcp_tool_hints: mcp_tool_hints.clone(),
             dialect,
             persistent: crate::llm::permission::persistent_grants().cloned(),
-            review: crate::llm::auto_review::review_state(),
+            review: state_clone.gate.review().clone(),
             call_ids: Some(row_ids.clone()),
         },
     );
@@ -1405,13 +1406,17 @@ async fn run_agent_stream<R: tauri::Runtime>(
     .await;
 
     // Run-anyway overrides cover the turn after the tap; this turn ended.
-    crate::llm::auto_review::clear_overrides(&conversation_id_clone);
+    state_clone
+        .gate
+        .review()
+        .clear_overrides(&conversation_id_clone);
 
     // Close any approvals still pending for this conversation (the
     // stream ended; nobody will answer them): deny and tell the frontend
     // to dismiss the dialog.
     for request_id in state_clone
-        .approval_registry
+        .gate
+        .registry()
         .cancel_conversation(&conversation_id_clone)
     {
         let _ = app.emit(
@@ -2458,8 +2463,7 @@ mod tests {
             bash_session_manager: Arc::new(BashSessionManager::new()),
             capabilities_cache: Arc::new(CapabilitiesCache::new()),
             sync_engine: Arc::new(std::sync::Mutex::new(None)),
-            approval_registry: crate::llm::permission::ApprovalRegistry::new(),
-            permission_grants: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            gate: std::sync::Arc::new(chatshell_agent_core::conversation::permission::SessionGate::new()),
         };
         (state, conv.id.to_string(), dir)
     }

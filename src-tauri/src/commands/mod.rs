@@ -68,10 +68,10 @@ pub struct AppState {
     /// Snapshot-sync engine against the sync target (iCloud container or
     /// sync folder), when present.
     pub sync_engine: Arc<std::sync::Mutex<Option<crate::sync::SyncEngine>>>,
-    /// Tool approval gate: pending UI round trips (keyed by request id).
-    pub approval_registry: Arc<crate::llm::permission::ApprovalRegistry>,
-    /// Session grants per conversation (RAM only; never synced).
-    pub permission_grants: crate::llm::permission::GrantStore,
+    /// The app's approval state, shared by every turn's gate (core
+    /// `SessionGate`): pending prompts, chat grants per conversation (RAM
+    /// only; never synced) and the auto-review state.
+    pub gate: Arc<chatshell_agent_core::conversation::permission::SessionGate>,
 }
 
 /// One generation per conversation: refuse tree-mutating commands
