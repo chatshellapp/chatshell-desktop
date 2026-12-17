@@ -9,6 +9,7 @@ use super::attachment_processing::{self, StoredFile};
 use crate::llm::{self, ChatMessage, ToolCallData};
 use crate::models::UserAttachment;
 use crate::prompts;
+use chatshell_agent_core::attachment_projection::{self as ap, Projection};
 use chatshell_agent_core::context_pruning::{self as pruning, PrunePolicy, ToolOutputRef};
 use chatshell_agent_core::history::{HistoryRole, HistoryRow, ToolCallRow, pair_history};
 use chatshell_agent_core::types::MessageRole as CoreMessageRole;
@@ -35,44 +36,23 @@ fn compaction_boundary_message(row: &crate::db::compactions::Compaction) -> Chat
     }
 }
 
-/// Per-attachment inline budget. Attachments above this are represented by a
-/// path manifest and fetched with the read tool when the model needs them.
-const INLINE_ATTACHMENT_TOKENS: usize = 8_000;
-/// Total per-message inline budget across all file attachments.
-const INLINE_ATTACHMENT_TOTAL_TOKENS: usize = 16_000;
-/// Characters of a lazily-projected attachment shown as a relevance preview.
-const ATTACHMENT_PREVIEW_CHARS: usize = 500;
-/// Newest historical user messages that keep an attachment manifest.
-const HISTORY_MANIFEST_MESSAGES: usize = 20;
-/// Attachments listed per historical message.
-const HISTORY_MANIFEST_ATTACHMENTS: usize = 8;
-
-/// One attachment listed in the on-disk manifest sent to the model.
+/// One attachment listed in the manifest sent to the model, with where the
+/// app stored it.
 struct ManifestAttachment {
-    name: String,
-    mime_type: String,
-    size: usize,
-    path: String,
-    preview: Option<String>,
+    entry: ap::ManifestEntry,
     /// Attachments-relative storage path (not rendered).
     storage_path: String,
-    /// A copy bash can open (data files, when bash is enabled).
-    bash_path: Option<String>,
-    /// How to read it, when the generic note is not enough (scanned PDFs).
-    note: Option<String>,
 }
 
-/// A text layer with fewer non-whitespace characters than this is treated
-/// as absent: scanned PDFs often carry a page number or stray glyphs.
-pub(crate) const MIN_TEXT_LAYER_CHARS: usize = 50;
+impl std::ops::Deref for ManifestAttachment {
+    type Target = ap::ManifestEntry;
 
-pub(crate) fn has_text_layer(text: &str) -> bool {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .take(MIN_TEXT_LAYER_CHARS)
-        .count()
-        >= MIN_TEXT_LAYER_CHARS
+    fn deref(&self) -> &ap::ManifestEntry {
+        &self.entry
+    }
 }
+
+pub(crate) use ap::has_text_layer;
 
 /// Binary attachments without usable text (Office containers, scanned
 /// PDFs): only the read tool can open them.
@@ -84,45 +64,8 @@ fn is_pdf(file: &llm::FileData) -> bool {
     file.media_type.eq_ignore_ascii_case("application/pdf")
 }
 
-const VIDEO_NOTE: &str =
-    "video: read it to see its metadata and a contact sheet of frames (time selects one frame)";
-
 fn is_video(file: &llm::FileData) -> bool {
     file.media_type.to_ascii_lowercase().starts_with("video/")
-}
-
-const SCANNED_PDF_NOTE: &str =
-    "no text layer (scanned): read it with pages (e.g. pages=\"1-3\") to see the page images";
-
-/// Tabular data files: computed over (bash, scripts), not read into
-/// context. Never inlined beyond [`DATA_FILE_INLINE_TOKENS`].
-const DATA_FILE_EXTENSIONS: &[&str] = &["csv", "tsv"];
-/// Data files up to this size inline whole; larger ones are manifest only.
-const DATA_FILE_INLINE_TOKENS: usize = 1_000;
-/// Lines of a data file shown in its manifest preview (header + rows).
-const DATA_FILE_PREVIEW_LINES: usize = 8;
-
-pub(crate) fn is_data_file(name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| DATA_FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
-}
-
-/// Header plus the first rows, one per line (rows stay readable).
-fn data_file_preview(content: &str) -> String {
-    let limit = ATTACHMENT_PREVIEW_CHARS * 2;
-    let mut out = String::new();
-    for line in content.lines().take(DATA_FILE_PREVIEW_LINES) {
-        if out.chars().count() + line.chars().count() > limit {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(line);
-    }
-    out
 }
 
 /// Where data-file attachments are copied so bash can compute over them:
@@ -165,174 +108,30 @@ impl BashCopies<'_> {
     }
 
     fn apply(&self, entries: &mut [ManifestAttachment]) {
-        for entry in entries.iter_mut().filter(|e| is_data_file(&e.name)) {
-            entry.bash_path = self.copy(&entry.storage_path, &entry.name);
+        for entry in entries
+            .iter_mut()
+            .filter(|e| ap::is_data_file(&e.entry.name))
+        {
+            entry.entry.bash_path = self.copy(&entry.storage_path, &entry.entry.name);
         }
     }
-}
-
-pub(crate) fn xml_attr(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn render_attachment_manifest(entries: &[ManifestAttachment]) -> String {
-    if entries.is_empty() {
-        return String::new();
-    }
-
-    let mut out = String::from(
-        "<attachments note=\"Attachments are stored by the app. Pass an attachment's path (attachment://...) to the read tool to inspect it (offset/limit for text; pages for PDF; question for images). Other tools such as bash cannot open these paths; where an attachment has a bash_path, that copy can be processed with bash (for example python or awk for data files).\">\n",
-    );
-    for entry in entries {
-        out.push_str(&format!(
-            "<attachment name=\"{}\" mime=\"{}\" size=\"{}\" path=\"{}\"",
-            xml_attr(&entry.name),
-            xml_attr(&entry.mime_type),
-            entry.size,
-            xml_attr(&entry.path),
-        ));
-        if let Some(note) = &entry.note {
-            out.push_str(&format!(" note=\"{}\"", xml_attr(note)));
-        }
-        if let Some(bash_path) = &entry.bash_path {
-            out.push_str(&format!(" bash_path=\"{}\"", xml_attr(bash_path)));
-        }
-        if let Some(preview) = &entry.preview {
-            out.push_str(&format!(" preview=\"{}\"", xml_attr(preview)));
-        }
-        out.push_str(" />\n");
-    }
-    out.push_str("</attachments>");
-    out
-}
-
-/// Budget estimate for attachment text. CJK characters are roughly one
-/// token each; other text is ~4 chars/token. The shared pruning estimator
-/// assumes 4 chars/token throughout, which under-counts CJK-heavy PDFs by
-/// roughly 4x.
-fn estimate_attachment_tokens(text: &str) -> usize {
-    let mut cjk = 0usize;
-    let mut other = 0usize;
-    for ch in text.chars() {
-        if matches!(
-            ch,
-            '\u{4E00}'..='\u{9FFF}'
-                | '\u{3400}'..='\u{4DBF}'
-                | '\u{F900}'..='\u{FAFF}'
-                | '\u{3040}'..='\u{30FF}'
-                | '\u{AC00}'..='\u{D7AF}'
-        ) {
-            cjk += 1;
-        } else {
-            other += 1;
-        }
-    }
-    cjk + other.div_ceil(4)
-}
-
-/// Head of an over-budget text attachment inlined ahead of its pointer.
-const PARTIAL_INLINE_TOKENS: usize = 4_000;
-/// A partial head smaller than this is not worth the space: manifest only.
-const MIN_PARTIAL_INLINE_TOKENS: usize = 1_000;
-
-/// How one current-turn attachment is projected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Projection {
-    /// The whole content inline.
-    Inline,
-    /// The first `lines` lines inline plus a continuation pointer and a
-    /// manifest entry.
-    Head { lines: usize, total_lines: usize },
-    /// Manifest entry only (binary documents; no room left).
-    Manifest,
-}
-
-/// `(lines, tokens)` of the longest head of `text` that fits `budget`
-/// tokens, or `None` when not even the first line fits.
-fn head_lines_within(text: &str, budget: usize) -> Option<(usize, usize)> {
-    let mut tokens = 0usize;
-    let mut lines = 0usize;
-    for line in text.lines() {
-        let next = tokens.saturating_add(estimate_attachment_tokens(line) + 1);
-        if next > budget {
-            break;
-        }
-        tokens = next;
-        lines += 1;
-    }
-    (lines > 0).then_some((lines, tokens))
+    let entries: Vec<ap::ManifestEntry> = entries.iter().map(|e| e.entry.clone()).collect();
+    ap::render_manifest(&entries)
 }
 
 fn attachment_projection_plan(files: &[llm::FileData], read_available: bool) -> Vec<Projection> {
-    if !read_available {
-        return vec![Projection::Inline; files.len()];
-    }
-
-    let mut plan = Vec::with_capacity(files.len());
-    let mut inline_tokens = 0usize;
-    for file in files {
-        // Binary documents without a text layer have nothing to inline; the
-        // model must open the persisted file with the read tool. PDFs with a
-        // text layer project their text like any text file.
-        if is_opaque_binary(file) {
-            plan.push(Projection::Manifest);
-            continue;
-        }
-        let tokens = estimate_attachment_tokens(&file.content);
-        if is_data_file(&file.name) && tokens > DATA_FILE_INLINE_TOKENS {
-            // Don't read into context what code should compute over.
-            plan.push(Projection::Manifest);
-            continue;
-        }
-        let fits = tokens <= INLINE_ATTACHMENT_TOKENS
-            && inline_tokens.saturating_add(tokens) <= INLINE_ATTACHMENT_TOTAL_TOKENS;
-        if fits {
-            inline_tokens = inline_tokens.saturating_add(tokens);
-            plan.push(Projection::Inline);
-            continue;
-        }
-        // Over budget: inline the head when enough room remains, so the
-        // model sees the start without a tool round-trip.
-        let room = INLINE_ATTACHMENT_TOTAL_TOKENS
-            .saturating_sub(inline_tokens)
-            .min(PARTIAL_INLINE_TOKENS);
-        let head = (room >= MIN_PARTIAL_INLINE_TOKENS)
-            .then(|| head_lines_within(&file.content, room))
-            .flatten();
-        match head {
-            Some((lines, tokens)) => {
-                inline_tokens = inline_tokens.saturating_add(tokens);
-                plan.push(Projection::Head {
-                    lines,
-                    total_lines: file.content.lines().count(),
-                });
-            }
-            None => plan.push(Projection::Manifest),
-        }
-    }
-    plan
-}
-
-/// The continuation pointer appended to a partially inlined attachment.
-fn continuation_note(reference: &str, lines: usize, total_lines: usize) -> String {
-    let pdf = reference.to_ascii_lowercase().ends_with(".pdf");
-    if pdf {
-        format!(
-            "[Truncated: showing the first {lines} of {total_lines} lines of the extracted \
-             text. Read the rest with the read tool on \"{reference}\" (use \"pages\" to \
-             select page ranges).]"
-        )
-    } else {
-        format!(
-            "[Truncated: showing lines 1-{lines} of {total_lines}. Continue with the read \
-             tool: path \"{reference}\", offset={}.]",
-            lines + 1
-        )
-    }
+    let plan_files: Vec<ap::PlanFile<'_>> = files
+        .iter()
+        .map(|file| ap::PlanFile {
+            name: &file.name,
+            content: &file.content,
+            opaque: is_opaque_binary(file),
+        })
+        .collect();
+    ap::plan(&plan_files, read_available)
 }
 
 /// Split the current turn's files into inline content and lazy manifests.
@@ -360,13 +159,14 @@ fn project_file_attachments(
             let binary = file.bytes.as_ref();
             let preview = match plan[index] {
                 Projection::Head { lines, total_lines } => {
-                    let head: Vec<&str> = file.content.lines().take(lines).collect();
                     inline.push(llm::FileData {
                         name: file.name.clone(),
-                        content: format!(
-                            "{}\n\n{}",
-                            head.join("\n"),
-                            continuation_note(&path, lines, total_lines)
+                        content: ap::head_content(
+                            &file.content,
+                            &path,
+                            is_pdf(file),
+                            lines,
+                            total_lines,
                         ),
                         media_type: file.media_type.clone(),
                         bytes: None,
@@ -374,27 +174,28 @@ fn project_file_attachments(
                     None
                 }
                 _ if is_opaque_binary(file) => None,
-                _ if is_data_file(&file.name) => Some(data_file_preview(&file.content)),
-                _ => Some(pruning::ellipsize(&file.content, ATTACHMENT_PREVIEW_CHARS)),
+                _ => Some(ap::manifest_preview(&file.name, &file.content)),
             };
             manifest.push(ManifestAttachment {
-                name: file.name.clone(),
-                mime_type: file.media_type.clone(),
-                size: binary.map(Vec::len).unwrap_or_else(|| file.content.len()),
-                path,
-                preview,
+                entry: ap::ManifestEntry {
+                    name: file.name.clone(),
+                    mime_type: file.media_type.clone(),
+                    size: binary.map(Vec::len).unwrap_or_else(|| file.content.len()) as u64,
+                    path,
+                    preview,
+                    bash_path: None,
+                    note: if is_pdf(file) && is_opaque_binary(file) {
+                        Some(ap::scanned_pdf_note(0))
+                    } else if is_video(file) {
+                        Some(ap::VIDEO_NOTE.to_string())
+                    } else {
+                        None
+                    },
+                },
                 storage_path: stored_files[index]
                     .as_ref()
                     .map(|stored| stored.storage_path.clone())
                     .unwrap_or_default(),
-                bash_path: None,
-                note: if is_pdf(file) && is_opaque_binary(file) {
-                    Some(SCANNED_PDF_NOTE.to_string())
-                } else if is_video(file) {
-                    Some(VIDEO_NOTE.to_string())
-                } else {
-                    None
-                },
             });
             continue;
         }
@@ -404,12 +205,7 @@ fn project_file_attachments(
         if is_opaque_binary(file) {
             inline.push(llm::FileData {
                 name: file.name.clone(),
-                content: format!(
-                    "[Binary document \"{}\" ({}) — the read tool is not \
-                     available in this conversation, so its contents cannot \
-                     be shown. Enable the read tool to inspect it.]",
-                    file.name, file.media_type
-                ),
+                content: ap::unreadable_document_note(&file.name, &file.media_type),
                 media_type: "text/plain".to_string(),
                 bytes: None,
             });
@@ -431,19 +227,19 @@ fn history_attachment_manifest(
 ) -> Option<String> {
     let mut entries: Vec<ManifestAttachment> = attachments
         .iter()
-        .take(HISTORY_MANIFEST_ATTACHMENTS)
+        .take(ap::HISTORY_MANIFEST_ATTACHMENTS)
         .filter_map(|attachment| match attachment {
             UserAttachment::File(file) => {
                 let path = reference(&file.storage_path)?;
                 Some(ManifestAttachment {
-                    name: file.file_name.clone(),
-                    mime_type: file.mime_type.clone(),
-                    size: file.file_size.max(0) as usize,
-                    path,
-                    preview: None,
+                    entry: ap::ManifestEntry {
+                        name: file.file_name.clone(),
+                        mime_type: file.mime_type.clone(),
+                        size: file.file_size.max(0) as u64,
+                        path,
+                        ..Default::default()
+                    },
                     storage_path: file.storage_path.clone(),
-                    bash_path: None,
-                    note: None,
                 })
             }
         })
@@ -452,11 +248,8 @@ fn history_attachment_manifest(
         copies.apply(&mut entries);
     }
 
-    if entries.is_empty() {
-        None
-    } else {
-        Some(render_attachment_manifest(&entries))
-    }
+    let entries: Vec<ap::ManifestEntry> = entries.into_iter().map(|e| e.entry).collect();
+    ap::history_manifest(&entries)
 }
 
 /// Build chat messages for LLM request
@@ -575,7 +368,7 @@ pub async fn build_chat_messages(
             .iter()
             .rev()
             .filter(|msg| msg.sender_type == "user" && attachments_by_message.contains_key(&msg.id))
-            .take(HISTORY_MANIFEST_MESSAGES)
+            .take(ap::HISTORY_MANIFEST_MESSAGES)
             .map(|msg| msg.id.as_str())
             .collect();
 
@@ -1060,7 +853,7 @@ mod tests {
     fn small_attachments_inline_and_large_ones_manifest() {
         let files = vec![
             file_data("small.txt", 400),
-            file_data("large.txt", INLINE_ATTACHMENT_TOKENS * 4 + 4),
+            file_data("large.txt", ap::INLINE_TOKENS * 4 + 4),
         ];
 
         let plan = attachment_projection_plan(&files, true);
@@ -1088,7 +881,7 @@ mod tests {
 
     #[test]
     fn read_unavailable_inlines_large_attachments() {
-        let files = vec![file_data("large.txt", INLINE_ATTACHMENT_TOKENS * 8)];
+        let files = vec![file_data("large.txt", ap::INLINE_TOKENS * 8)];
 
         let plan = attachment_projection_plan(&files, false);
         assert_eq!(plan, vec![Projection::Inline]);
@@ -1224,7 +1017,7 @@ mod tests {
 
     #[test]
     fn pdf_pointers_name_pages_instead_of_line_offsets() {
-        let note = continuation_note("attachment://doc.pdf", 10, 99);
+        let note = ap::continuation_note("attachment://doc.pdf", true, 10, 99);
         assert!(note.contains("\"pages\""), "{note}");
         assert!(!note.contains("offset="), "{note}");
     }
@@ -1327,14 +1120,16 @@ mod tests {
     #[test]
     fn manifest_escapes_xml_attributes() {
         let entries = vec![ManifestAttachment {
-            name: "a&b\"<c>.pdf".to_string(),
-            mime_type: "application/pdf".to_string(),
-            size: 10,
-            path: "/tmp/a&b\".txt".to_string(),
-            preview: Some("x < y & z".to_string()),
+            entry: ap::ManifestEntry {
+                name: "a&b\"<c>.pdf".to_string(),
+                mime_type: "application/pdf".to_string(),
+                size: 10,
+                path: "/tmp/a&b\".txt".to_string(),
+                preview: Some("x < y & z".to_string()),
+                note: None,
+                bash_path: None,
+            },
             storage_path: String::new(),
-            bash_path: None,
-            note: None,
         }];
 
         let manifest = render_attachment_manifest(&entries);
@@ -1357,7 +1152,7 @@ mod tests {
         let resolver = crate::storage::attachment_reference;
         let files = vec![
             file_data("small.txt", 400),
-            file_data("large.txt", INLINE_ATTACHMENT_TOKENS * 4 + 4),
+            file_data("large.txt", ap::INLINE_TOKENS * 4 + 4),
         ];
         let stored_files = vec![
             Some(StoredFile {

@@ -2021,24 +2021,7 @@ pub(crate) fn format_image_annotations(
     images: &[(String, String)],
     tools_available: bool,
 ) -> String {
-    if images.is_empty() {
-        return String::new();
-    }
-    let note = if tools_available {
-        "This model cannot view image pixels directly. Each attached image is preserved at its path; use the read tool on a path (optionally with the question argument to inspect it via the vision model)."
-    } else {
-        "This model cannot view image pixels directly. The attached images are preserved as files at the listed paths but cannot be inspected in this conversation."
-    };
-    let mut out = format!("<image_attachments note=\"{note}\">\n");
-    for (name, path) in images {
-        out.push_str(&format!(
-            "<image name=\"{}\" path=\"{}\" />\n",
-            super::message_builder::xml_attr(name),
-            super::message_builder::xml_attr(path)
-        ));
-    }
-    out.push_str("</image_attachments>");
-    out
+    chatshell_agent_core::attachment_projection::image_annotation(images, tools_available)
 }
 
 #[cfg(test)]
