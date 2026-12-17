@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
+use chatshell_agent_core::replay::{Replay, ReplayedCall};
 use chatshell_agent_core::tool_registry::{LocalTools, dynamic_tool, local_tools};
 use rig::agent::{Agent, AgentBuilder};
 use rig::completion::Message;
-use rig::message::{AssistantContent, AssistantMessage, CallId, ToolCall, ToolFunction, ToolName};
 use rig::tool::DynamicTool;
 use tokio_util::sync::CancellationToken;
 
@@ -573,105 +573,51 @@ pub fn build_user_message(
     }
 }
 
-/// Helper to build assistant message
-pub fn build_assistant_message(text: &str, reasoning: Option<&str>) -> Message {
-    let mut content_items: Vec<AssistantContent> = vec![];
-    if let Some(r) = reasoning {
-        if !r.is_empty() {
-            content_items.push(AssistantContent::reasoning(r));
-        }
-    }
-    content_items.push(AssistantContent::text(text));
-    Message::Assistant(AssistantMessage::new(content_items))
-}
-
-/// Stand-in for a tool name the history did not keep: rig requires a
-/// non-empty name on every call and result.
-const UNKNOWN_TOOL_NAME: &str = "tool";
-
-fn tool_name(name: &str) -> ToolName {
-    ToolName::new(name)
-        .or_else(|_| ToolName::new(UNKNOWN_TOOL_NAME))
-        .expect("the stand-in tool name is non-empty")
-}
-
-/// A replayed call's single identity: the provider call id when the
-/// history kept one (OpenAI Responses), else the tool call id.
-fn call_identity(tool_call_id: &str, call_id: Option<&str>) -> CallId {
-    CallId::from_wire(call_id.filter(|id| !id.is_empty()).unwrap_or(tool_call_id))
-}
-
-/// Build an assistant message that includes tool calls alongside optional text.
-pub fn build_assistant_message_with_tool_calls(
-    text: &str,
-    tool_calls: &[crate::llm::ToolCallData],
-    reasoning: Option<&str>,
-) -> Message {
-    let mut content_items: Vec<AssistantContent> = vec![];
-    if let Some(r) = reasoning {
-        if !r.is_empty() {
-            content_items.push(AssistantContent::reasoning(r));
-        }
-    }
-    if !text.is_empty() {
-        content_items.push(AssistantContent::text(text));
-    }
-    for tc in tool_calls {
-        // Arguments that are not a JSON object stay in `invalid_arguments`.
-        content_items.push(AssistantContent::ToolCall(ToolCall::new(
-            call_identity(&tc.id, tc.call_id.as_deref()),
-            ToolFunction::parse(tool_name(&tc.tool_name), &tc.tool_input),
-        )));
-    }
-    if content_items.is_empty() {
-        content_items.push(AssistantContent::text(""));
-    }
-    Message::Assistant(AssistantMessage::new(content_items))
-}
-
-/// Tool names by call id, filled from replayed assistant tool calls so the
-/// results that follow can name their tool.
-#[derive(Default)]
-pub struct ToolCallNames(std::collections::HashMap<String, String>);
-
-impl ToolCallNames {
-    /// Remember the names of `tool_calls`, under both of their ids.
-    pub fn record(&mut self, tool_calls: &[crate::llm::ToolCallData]) {
-        for tc in tool_calls {
-            self.0.insert(tc.id.clone(), tc.tool_name.clone());
-            if let Some(call_id) = tc.call_id.as_ref().filter(|id| !id.is_empty()) {
-                self.0.insert(call_id.clone(), tc.tool_name.clone());
+/// Replay stored messages as rig messages through core's [`Replay`]
+/// (tool results named after their calls, consecutive results merged).
+/// Returns the history and, when the last message is the user's, that
+/// message as the prompt. System messages become `[System]:` user turns
+/// unless `system_prompt_set` (the agent carries the preamble).
+pub fn replay_history(
+    messages: &[crate::llm::ChatMessage],
+    system_prompt_set: bool,
+) -> (Vec<Message>, Option<Message>) {
+    let mut replay = Replay::new();
+    for msg in messages {
+        match msg.role.as_str() {
+            "assistant" => {
+                let calls: Vec<ReplayedCall> = msg
+                    .tool_calls
+                    .iter()
+                    .map(|tc| ReplayedCall {
+                        id: &tc.id,
+                        call_id: tc.call_id.as_deref(),
+                        name: &tc.tool_name,
+                        arguments_json: &tc.tool_input,
+                    })
+                    .collect();
+                replay.assistant(&msg.content, msg.reasoning_content.as_deref(), &calls);
             }
+            "tool" => replay.tool_result(
+                msg.tool_call_id.as_deref().unwrap_or(""),
+                msg.tool_result_call_id.as_deref(),
+                &msg.content,
+            ),
+            "system" if system_prompt_set => {}
+            "system" => replay.push(build_user_message(
+                &format!("[System]: {}", msg.content),
+                &[],
+                &[],
+            )),
+            _ => replay.push(build_user_message(&msg.content, &msg.images, &msg.files)),
         }
     }
-
-    /// The name of the call a result with these ids answers.
-    pub fn get(&self, tool_call_id: &str, call_id: Option<&str>) -> Option<&str> {
-        call_id
-            .and_then(|id| self.0.get(id))
-            .or_else(|| self.0.get(tool_call_id))
-            .map(String::as_str)
-    }
-}
-
-/// Build a tool result message (sent as a User message with ToolResult content).
-pub fn build_tool_result_message(
-    tool_call_id: &str,
-    call_id: Option<&str>,
-    name: Option<&str>,
-    output: &str,
-) -> Message {
-    use rig::message::{ToolResultContent, UserContent};
-    // Replayed image results go back as image blocks, like the live turn.
-    let content = chatshell_agent_core::tool_images::tool_result_content(output)
-        .unwrap_or_else(|| vec![ToolResultContent::text(output)]);
-    Message::User {
-        content: vec![UserContent::tool_result(
-            call_identity(tool_call_id, call_id),
-            tool_name(name.unwrap_or_default()),
-            content,
-        )],
-    }
+    let mut history = replay.finish();
+    let prompt = match messages.last() {
+        Some(last) if last.role == "user" => history.pop(),
+        _ => None,
+    };
+    (history, prompt)
 }
 
 #[cfg(test)]
@@ -681,9 +627,7 @@ mod tests {
     use std::time::Duration;
 
     use rig::completion::CompletionRequest;
-    use rig::message::{
-        DocumentMediaType, DocumentSourceKind, ImageMediaType, ToolResultContent, UserContent,
-    };
+    use rig::message::{DocumentMediaType, DocumentSourceKind, ImageMediaType, UserContent};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1182,185 +1126,71 @@ mod tests {
         assert!(matches!(image.media_type, Some(ImageMediaType::PNG)));
     }
 
-    fn assistant_content(message: Message) -> Vec<AssistantContent> {
-        let Message::Assistant(message) = message else {
-            panic!("expected an assistant message");
+    fn chat(role: &str, content: &str) -> crate::llm::ChatMessage {
+        crate::llm::ChatMessage {
+            role: role.to_string(),
+            content: content.to_string(),
+            images: vec![],
+            files: vec![],
+            tool_calls: vec![],
+            tool_call_id: None,
+            tool_result_call_id: None,
+            reasoning_content: None,
+        }
+    }
+
+    #[test]
+    fn replay_takes_the_last_user_message_as_the_prompt() {
+        let messages = [
+            chat("system", "be brief"),
+            chat("assistant", "hi"),
+            chat("user", "q"),
+        ];
+        let (history, prompt) = replay_history(&messages, false);
+        assert_eq!(history.len(), 2, "the system turn is replayed: {history:?}");
+        assert!(matches!(prompt, Some(Message::User { .. })));
+
+        let (history, prompt) = replay_history(&messages, true);
+        assert_eq!(history.len(), 1, "the preamble carries the system prompt");
+        assert!(prompt.is_some());
+
+        let (history, prompt) = replay_history(&messages[..2], true);
+        assert_eq!(history.len(), 1);
+        assert!(prompt.is_none(), "an assistant last message is no prompt");
+    }
+
+    #[test]
+    fn replay_merges_consecutive_tool_results_and_names_them() {
+        let mut assistant = chat("assistant", "");
+        assistant.tool_calls = ["a", "b"]
+            .iter()
+            .map(|id| ToolCallData {
+                id: id.to_string(),
+                call_id: None,
+                tool_name: "read".to_string(),
+                tool_input: "{}".to_string(),
+                tool_output: None,
+            })
+            .collect();
+        let result = |id: &str| crate::llm::ChatMessage {
+            tool_call_id: Some(id.to_string()),
+            ..chat("tool", "out")
         };
-        message.content
-    }
-
-    fn tool_result(message: Message) -> rig::message::ToolResult {
-        let Message::User { content } = message else {
-            panic!("expected a user message");
+        let messages = [chat("user", "go"), assistant, result("a"), result("b")];
+        let (history, prompt) = replay_history(&messages, true);
+        assert!(prompt.is_none());
+        assert_eq!(history.len(), 3);
+        let Message::User { content } = &history[2] else {
+            panic!("{history:?}");
         };
-        assert_eq!(content.len(), 1);
-        let Some(UserContent::ToolResult(result)) = content.into_iter().next() else {
-            panic!("expected tool result content");
-        };
-        result
-    }
-
-    #[test]
-    fn build_assistant_message_without_reasoning_is_text_only() {
-        let content = assistant_content(build_assistant_message("hi", None));
-        assert_eq!(content.len(), 1);
-        assert!(matches!(&content[0], AssistantContent::Text(t) if t.text == "hi"));
-    }
-
-    #[test]
-    fn build_assistant_message_prefixes_reasoning_before_text() {
-        let content = assistant_content(build_assistant_message("answer", Some("because")));
-        assert_eq!(content.len(), 2);
-        assert!(matches!(content[0], AssistantContent::Reasoning(_)));
-        assert!(matches!(&content[1], AssistantContent::Text(t) if t.text == "answer"));
-    }
-
-    #[test]
-    fn build_assistant_message_skips_empty_reasoning() {
-        let content = assistant_content(build_assistant_message("hi", Some("")));
-        assert_eq!(content.len(), 1);
-        assert!(matches!(&content[0], AssistantContent::Text(t) if t.text == "hi"));
-    }
-
-    #[test]
-    fn tool_calls_parse_json_arguments_and_key_on_the_call_id() {
-        let tool_calls = vec![ToolCallData {
-            id: "tc_1".to_string(),
-            call_id: Some("call_9".to_string()),
-            tool_name: "web_search".to_string(),
-            tool_input: r#"{"query": "rust"}"#.to_string(),
-            tool_output: None,
-        }];
-        let content = assistant_content(build_assistant_message_with_tool_calls(
-            "answer",
-            &tool_calls,
-            Some("thinking"),
-        ));
-        assert_eq!(content.len(), 3);
-        assert!(matches!(content[0], AssistantContent::Reasoning(_)));
-        assert!(matches!(&content[1], AssistantContent::Text(t) if t.text == "answer"));
-
-        let AssistantContent::ToolCall(call) = &content[2] else {
-            panic!("expected a tool call content item");
-        };
-        assert_eq!(call.function.name.to_string(), "web_search");
-        assert_eq!(
-            serde_json::Value::Object(call.function.arguments.clone()),
-            json!({"query": "rust"})
-        );
-        // One identity per call: the provider call id when one was kept.
-        assert_eq!(call.id.wire(), "call_9");
-    }
-
-    #[test]
-    fn tool_call_without_call_id_uses_the_tool_call_id() {
-        let tool_calls = vec![ToolCallData {
-            id: "tc_7".to_string(),
-            call_id: None,
-            tool_name: "bash".to_string(),
-            tool_input: "{}".to_string(),
-            tool_output: None,
-        }];
-        let content = assistant_content(build_assistant_message_with_tool_calls(
-            "",
-            &tool_calls,
-            None,
-        ));
-        assert_eq!(content.len(), 1, "empty text must not produce a text item");
-        let AssistantContent::ToolCall(call) = &content[0] else {
-            panic!("expected a tool call content item");
-        };
-        assert_eq!(call.id.wire(), "tc_7");
-    }
-
-    #[test]
-    fn invalid_tool_call_json_is_kept_as_invalid_arguments() {
-        let tool_calls = vec![ToolCallData {
-            id: "tc_2".to_string(),
-            call_id: None,
-            tool_name: "bash".to_string(),
-            tool_input: "not json".to_string(),
-            tool_output: None,
-        }];
-        let content = assistant_content(build_assistant_message_with_tool_calls(
-            "",
-            &tool_calls,
-            None,
-        ));
-        let AssistantContent::ToolCall(call) = &content[0] else {
-            panic!("expected a tool call content item");
-        };
-        assert!(call.function.arguments.is_empty());
-        assert!(
-            call.function
-                .invalid_arguments
-                .as_deref()
-                .is_some_and(|text| text.contains("not json")),
-            "{call:?}"
-        );
-    }
-
-    #[test]
-    fn all_empty_tool_call_message_falls_back_to_blank_text() {
-        let content = assistant_content(build_assistant_message_with_tool_calls("", &[], None));
-        assert_eq!(content.len(), 1);
-        assert!(matches!(&content[0], AssistantContent::Text(t) if t.text.is_empty()));
-    }
-
-    #[test]
-    fn tool_result_with_call_id_keys_on_the_call_id() {
-        let result = tool_result(build_tool_result_message(
-            "tc_1",
-            Some("call_9"),
-            Some("web_search"),
-            "result text",
-        ));
-        assert_eq!(result.call.wire(), "call_9");
-        assert_eq!(result.name.to_string(), "web_search");
-        assert_eq!(result.content.len(), 1);
-        assert!(
-            matches!(&result.content[0], ToolResultContent::Text(t) if t.text == "result text")
-        );
-    }
-
-    #[test]
-    fn tool_result_without_call_id_keys_on_the_tool_call_id() {
-        let result = tool_result(build_tool_result_message("tc_3", None, None, "done"));
-        assert_eq!(result.call.wire(), "tc_3");
-        // rig requires a name; a result whose call was not replayed gets a
-        // stand-in.
-        assert_eq!(result.name.to_string(), UNKNOWN_TOOL_NAME);
-    }
-
-    #[test]
-    fn replayed_image_results_become_image_blocks() {
-        let output = "[Image: PNG, 2x2]\ndata:image/png;base64,iVBORw0KGgo=";
-        let result = tool_result(build_tool_result_message("tc_5", None, None, output));
-        let blocks: Vec<_> = result.content.iter().collect();
-        assert_eq!(blocks.len(), 2);
-        assert!(matches!(blocks[0], ToolResultContent::Text(_)));
-        assert!(matches!(blocks[1], ToolResultContent::Image(_)));
-    }
-
-    #[test]
-    fn tool_result_with_empty_call_id_is_treated_as_absent() {
-        let result = tool_result(build_tool_result_message("tc_4", Some(""), None, "done"));
-        assert_eq!(result.call.wire(), "tc_4");
-    }
-
-    #[test]
-    fn tool_call_names_name_the_results_that_follow() {
-        let mut names = ToolCallNames::default();
-        names.record(&[ToolCallData {
-            id: "fc_1".to_string(),
-            call_id: Some("call_1".to_string()),
-            tool_name: "read".to_string(),
-            tool_input: "{}".to_string(),
-            tool_output: None,
-        }]);
-        assert_eq!(names.get("fc_1", Some("call_1")), Some("read"));
-        assert_eq!(names.get("fc_1", None), Some("read"));
-        assert_eq!(names.get("other", None), None);
+        let names: Vec<_> = content
+            .iter()
+            .map(|c| match c {
+                UserContent::ToolResult(r) => r.name.to_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["read", "read"]);
     }
 
     // ------------------------------------------------------------------

@@ -4,10 +4,7 @@ use super::super::AppState;
 use super::attachment_processing::StoredImage;
 use super::aux_models::ConversationModel;
 use crate::llm::ChatMessage;
-use crate::llm::agent_builder::{
-    AgentConfig, build_assistant_message, build_assistant_message_with_tool_calls,
-    build_tool_result_message, build_user_message, create_provider_agent,
-};
+use crate::llm::agent_builder::{AgentConfig, build_user_message, create_provider_agent};
 use crate::llm::tools::{BashTool, TempFileList};
 use crate::llm::tools::{
     HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionQuestionResponder,
@@ -18,7 +15,6 @@ use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
 use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
 use chatshell_agent_core::conversation::request::RequestEvent;
 use chatshell_agent_core::conversation::session::{AgentBuild, AgentTurn, EventMap, SessionEvent};
-use rig::completion::Message as RigMessage;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1071,47 +1067,8 @@ async fn run_agent_stream<R: tauri::Runtime>(
     };
 
     // Convert ChatMessages to rig's Message format for history
-    let mut chat_history: Vec<RigMessage> = Vec::new();
-    let mut current_prompt: Option<RigMessage> = None;
-    let mut tool_call_names = crate::llm::agent_builder::ToolCallNames::default();
-
-    for (i, msg) in chat_messages.iter().enumerate() {
-        let is_last = i == chat_messages.len() - 1;
-        let message = match msg.role.as_str() {
-            "user" => build_user_message(&msg.content, &msg.images, &msg.files),
-            "assistant" => {
-                if !msg.tool_calls.is_empty() {
-                    tool_call_names.record(&msg.tool_calls);
-                    build_assistant_message_with_tool_calls(
-                        &msg.content,
-                        &msg.tool_calls,
-                        msg.reasoning_content.as_deref(),
-                    )
-                } else {
-                    build_assistant_message(&msg.content, msg.reasoning_content.as_deref())
-                }
-            }
-            "tool" => {
-                let tc_id = msg.tool_call_id.as_deref().unwrap_or("");
-                let call_id = msg.tool_result_call_id.as_deref();
-                let name = tool_call_names.get(tc_id, call_id);
-                build_tool_result_message(tc_id, call_id, name, &msg.content)
-            }
-            "system" => {
-                if system_prompt_provided {
-                    continue;
-                }
-                build_user_message(&format!("[System]: {}", msg.content), &[], &[])
-            }
-            _ => build_user_message(&msg.content, &msg.images, &msg.files),
-        };
-
-        if is_last && msg.role == "user" {
-            current_prompt = Some(message);
-        } else {
-            chat_history.push(message);
-        }
-    }
+    let (chat_history, current_prompt) =
+        crate::llm::agent_builder::replay_history(&chat_messages, system_prompt_provided);
 
     // Use the last user message as prompt, or create one from content
     let prompt = current_prompt.unwrap_or_else(|| build_user_message(&content, &[], &[]));
@@ -1859,6 +1816,7 @@ mod tests {
 
     use super::*;
     use crate::models::CreateMessageRequest;
+    use rig::completion::Message as RigMessage;
     use tokio::sync::RwLock;
 
     // ---- Tier 0: already-pure helpers ----

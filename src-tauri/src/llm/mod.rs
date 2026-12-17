@@ -26,12 +26,9 @@ mod web_e2e_eval;
 pub use tools::{WebFetchTool, WebSearchTool};
 
 use agent_builder::{
-    AgentConfig, build_assistant_message, build_assistant_message_with_tool_calls,
-    build_tool_result_message, build_user_message, create_provider_agent,
-    stream_chat_reporting_errors, stream_chat_with_agent,
+    AgentConfig, create_provider_agent, stream_chat_reporting_errors, stream_chat_with_agent,
 };
 use anyhow::Result;
-use rig::completion::Message as RigMessage;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -142,47 +139,8 @@ pub async fn call_provider(
     .await?;
 
     // Convert ChatMessages to rig Message format
-    let mut chat_history: Vec<RigMessage> = Vec::new();
-    let mut current_prompt: Option<RigMessage> = None;
-    let mut tool_call_names = crate::llm::agent_builder::ToolCallNames::default();
-
-    for (i, msg) in messages.iter().enumerate() {
-        let is_last = i == messages.len() - 1;
-        let message = match msg.role.as_str() {
-            "user" => build_user_message(&msg.content, &msg.images, &msg.files),
-            "assistant" => {
-                if !msg.tool_calls.is_empty() {
-                    tool_call_names.record(&msg.tool_calls);
-                    build_assistant_message_with_tool_calls(
-                        &msg.content,
-                        &msg.tool_calls,
-                        msg.reasoning_content.as_deref(),
-                    )
-                } else {
-                    build_assistant_message(&msg.content, msg.reasoning_content.as_deref())
-                }
-            }
-            "tool" => {
-                let tc_id = msg.tool_call_id.as_deref().unwrap_or("");
-                let call_id = msg.tool_result_call_id.as_deref();
-                let name = tool_call_names.get(tc_id, call_id);
-                build_tool_result_message(tc_id, call_id, name, &msg.content)
-            }
-            "system" => {
-                if system_prompt.is_some() {
-                    continue;
-                }
-                build_user_message(&format!("[System]: {}", msg.content), &[], &[])
-            }
-            _ => build_user_message(&msg.content, &msg.images, &msg.files),
-        };
-
-        if is_last && msg.role == "user" {
-            current_prompt = Some(message);
-        } else {
-            chat_history.push(message);
-        }
-    }
+    let (chat_history, current_prompt) =
+        agent_builder::replay_history(&messages, system_prompt.is_some());
 
     // Use the last user message as prompt
     let prompt =
