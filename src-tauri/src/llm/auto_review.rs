@@ -1,28 +1,25 @@
 //! Desktop host of the auto-mode judge (permission v3, Phase B).
 //!
 //! The engine, ruleset, verdict contract, counters, and capability probe
-//! live in `chatshell_agent_core::judgment`; this module supplies what
-//! needs the desktop: the provider call ([`ProviderJudge`], one
-//! non-streamed completion through the same provider routing as chat, so
-//! Anthropic models get their `cache_control` breakpoint on the byte-
-//! stable ruleset), provider-error classification, the classifier-model
-//! setting, and the device-local stores.
+//! live in `chatshell_agent_core::judgment`, as do the provider call
+//! (`GenerationJudge`, wrapped by [`ProviderJudge`]), the probe hint and
+//! the transcript extraction; this module supplies what needs the
+//! desktop: the classifier-model setting, the device-local stores, and the
+//! frontend events.
 //!
 //! Wiring into the permission gate is Phase C; nothing here prompts or
 //! touches the UI.
 
-use super::agent_builder::{AgentConfig, build_user_message, create_provider_agent};
 use crate::commands::AppState;
 use crate::commands::chat::aux_models::{AuxModel, ConversationModel};
 use chatshell_agent_core::judgment::TranscriptEntry;
 use chatshell_agent_core::judgment::engine::{
     self, Eligibility, EligibilityCache, JudgeCall, JudgeError, JudgeModel,
 };
-use chatshell_agent_core::judgment::host;
+use chatshell_agent_core::judgment::host::{self, GenerationJudge};
 use chatshell_agent_core::judgment::log::{DecisionLog, LOG_FILE_NAME};
 use chatshell_agent_core::judgment::state::ReviewState;
 use futures::future::BoxFuture;
-use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
@@ -72,24 +69,23 @@ impl ProviderJudge {
         )
     }
 
-    /// The agent config of one judge call: the ruleset as system prompt,
-    /// no tools, temperature and output bound from the call.
-    pub(crate) fn agent_config(call: &JudgeCall<'_>) -> AgentConfig {
-        let mut config = AgentConfig::new()
-            .with_system_prompt(call.system)
-            .with_max_tokens(i64::from(call.max_tokens));
-        if let Some(temperature) = call.temperature {
-            config = config.with_temperature(temperature);
+    /// The core judge this model is reached through.
+    pub fn generation(&self) -> GenerationJudge {
+        GenerationJudge {
+            provider_type: self.provider_type.clone(),
+            provider: chatshell_agent_core::ProviderConfig {
+                provider_type: self.provider_type.clone(),
+                api_key: self.api_key.clone(),
+                base_url: self.base_url.clone(),
+                api_style: self.api_style.clone(),
+            },
+            model: self.model_id.clone(),
         }
-        // Also suppresses the providers' own reasoning defaults (gpt-5,
-        // OpenRouter), which apply only when no additional params are set.
-        if let Some(extra) = call.extra {
-            config = config.with_additional_params(extra.clone());
-        }
-        config
     }
 }
 
+/// One non-streamed, tool-free completion through core's provider routing
+/// (`GenerationJudge`), the same call iOS and Android make.
 impl JudgeModel for ProviderJudge {
     fn label(&self) -> String {
         format!("{}/{}", self.provider_type, self.model_id)
@@ -97,56 +93,19 @@ impl JudgeModel for ProviderJudge {
 
     fn complete<'a>(&'a self, call: JudgeCall<'a>) -> BoxFuture<'a, Result<String, JudgeError>> {
         Box::pin(async move {
-            let config = Self::agent_config(&call);
-            let agent = create_provider_agent(
-                &self.provider_type,
-                &self.model_id,
-                self.api_key.as_deref(),
-                self.base_url.as_deref(),
-                self.api_style.as_deref(),
-                &config,
-            )
-            .await
-            .map_err(|err| JudgeError::Permanent(format!("{err:#}")))?;
+            let label = self.label();
+            let result = self.generation().complete(call).await;
             // Keep diagnostics to metadata: prompts and replies can contain secrets.
-            tracing::debug!(
-                "🛡️ [auto_review] Judge request to {} (temperature {:?}, max_tokens {})",
-                self.label(),
-                call.temperature,
-                call.max_tokens
-            );
-            let prompt = build_user_message(call.user, &[], &[]);
-            let cancel = call.cancel.clone();
-            // This function reports failures (below): a rejected request is
-            // routine while probing, so the stream does not log it as an error.
-            let response = super::stream_chat_reporting_errors(
-                agent,
-                prompt,
-                cancel.clone(),
-                &self.provider_type,
-            )
-            .await;
-            if cancel.is_cancelled() {
-                return Err(JudgeError::Cancelled);
-            }
-            let result = match response {
-                Ok(response) => match response.interrupted {
-                    // A stream that broke mid-answer: the verdict may be cut.
-                    Some(error) => Err(classify_provider_error(&error)),
-                    None => Ok(response.content),
-                },
-                Err(err) => Err(classify_provider_error(&format!("{err:#}"))),
-            };
             match &result {
-                Ok(text) => tracing::debug!(
-                    "🛡️ [auto_review] Judge response from {} ({} bytes)",
-                    self.label(),
-                    text.len()
-                ),
+                Ok(text) => {
+                    tracing::debug!(
+                        "🛡️ [auto_review] Judge response from {label} ({} bytes)",
+                        text.len()
+                    )
+                }
                 Err(JudgeError::Cancelled) => {}
                 Err(err) => tracing::info!(
-                    "🛡️ [auto_review] Judge call to {} failed ({}): {}",
-                    self.label(),
+                    "🛡️ [auto_review] Judge call to {label} failed ({}): {}",
                     match err {
                         JudgeError::Transient(_) => "transient",
                         JudgeError::Permanent(_) => "rejected",
@@ -161,42 +120,7 @@ impl JudgeModel for ProviderJudge {
     }
 }
 
-/// Sort a provider error into retry-worthy or not (see
-/// [`host::classify_provider_error`]); desktop's own output-limit message
-/// also reads as a reply that ran out of budget.
-pub fn classify_provider_error(message: &str) -> JudgeError {
-    if message
-        .to_ascii_lowercase()
-        .contains(&crate::llm::agent_streaming::OUTPUT_LIMIT_REACHED.to_ascii_lowercase())
-    {
-        return JudgeError::Truncated(message.to_string());
-    }
-    host::classify_provider_error(message)
-}
-
 pub use chatshell_agent_core::judgment::host::thinking_candidates;
-
-/// `local_meta` key prefix of a judge's probe hint: the thinking settings
-/// (`extra`) its last successful probe used.
-const PROBE_HINT_PREFIX: &str = "auto_review_probe_hint:";
-
-/// The probe's thinking candidates with the last successful one first.
-/// Most models accept only some of them, and each rejected candidate costs
-/// a round trip (two rejections made one probe take 7 s), so the probe
-/// starts with what worked last time on this device. A hint that is not a
-/// current candidate is ignored.
-fn candidates_with_hint(
-    mut candidates: Vec<serde_json::Value>,
-    hint: Option<&serde_json::Value>,
-) -> Vec<serde_json::Value> {
-    if let Some(hint) = hint
-        && let Some(index) = candidates.iter().position(|candidate| candidate == hint)
-    {
-        let preferred = candidates.remove(index);
-        candidates.insert(0, preferred);
-    }
-    candidates
-}
 
 /// The judge's eligibility: cached for this run of the app, probed on
 /// first use (model selection, a model or classifier-model change, or the
@@ -217,14 +141,8 @@ pub async fn eligibility_for(
             judge.label()
         );
         let started = std::time::Instant::now();
-        let hint_key = format!("{PROBE_HINT_PREFIX}{key}");
-        let hint = db
-            .get_local_meta(&hint_key)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok());
-        let candidates = candidates_with_hint(
+        let hint = host::load_probe_hint(db, &key).await;
+        let candidates = host::candidates_with_hint(
             thinking_candidates(&judge.provider_type, judge.api_style.as_deref()),
             hint.as_ref(),
         );
@@ -233,7 +151,7 @@ pub async fn eligibility_for(
         if let Eligibility::Eligible(params) = &eligibility
             && let Some(extra) = &params.extra
             && hint.as_ref() != Some(extra)
-            && let Err(e) = db.set_local_meta(&hint_key, &extra.to_string()).await
+            && let Err(e) = host::save_probe_hint(db, &key, extra).await
         {
             tracing::debug!("🛡️ [auto_review] Probe hint not saved: {e:#}");
         }
@@ -363,66 +281,19 @@ where
     review.eligibility().get_or_probe(key, cancel, probe).await
 }
 
-/// Most recent conversation messages read for the judge transcript; the
-/// assembler's turn and token caps bound it further.
-const TRANSCRIPT_MESSAGE_WINDOW: usize = 40;
-
 /// The judge transcript before this turn's tool calls, extracted at the
-/// source (AR-15): each user message's own text and each assistant
-/// message's tool inputs, from the database rows — never the projected
-/// chat history, whose user entries carry search results, attachment
-/// manifests, and compaction summaries. Assistant text and tool results
-/// are never read. The in-flight user message (`content`) is the last
-/// entry.
+/// source (AR-15, core `host::stored_transcript`): each user message's own
+/// text and each assistant message's finished tool inputs, from the
+/// database rows — never the projected chat history, whose user entries
+/// carry search results, attachment manifests, and compaction summaries.
+/// The in-flight user message (`content`) is the last entry.
 pub(crate) async fn load_transcript_history(
     state: &AppState,
     conversation_id: &str,
     user_message_id: &str,
     content: &str,
 ) -> Vec<TranscriptEntry> {
-    let messages = match state
-        .db
-        .list_messages_by_conversation(conversation_id, None, None)
-        .await
-    {
-        Ok(messages) => messages,
-        Err(err) => {
-            tracing::warn!("🛡️ [auto_review] Transcript history unreadable: {err:#}");
-            Vec::new()
-        }
-    };
-    let recent: Vec<_> = messages
-        .into_iter()
-        .filter(|message| message.id != user_message_id)
-        .collect();
-    let start = recent.len().saturating_sub(TRANSCRIPT_MESSAGE_WINDOW);
-    let mut entries = Vec::new();
-    for message in &recent[start..] {
-        match message.sender_type.as_str() {
-            "user" => entries.push(TranscriptEntry::User {
-                text: message.content.clone(),
-            }),
-            "assistant" | "model" => {
-                let calls = state
-                    .db
-                    .get_tool_calls_by_message(&message.id)
-                    .await
-                    .unwrap_or_default();
-                for call in calls {
-                    let input = call
-                        .tool_input
-                        .as_deref()
-                        .and_then(|raw| serde_json::from_str(raw).ok())
-                        .unwrap_or(Value::Null);
-                    entries.push(TranscriptEntry::ToolInput {
-                        tool: call.tool_name,
-                        input,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
+    let mut entries = host::stored_transcript(&state.db, conversation_id, user_message_id).await;
     entries.push(TranscriptEntry::User {
         text: content.to_string(),
     });
@@ -471,83 +342,6 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::RwLock;
     use tokio_util::sync::CancellationToken;
-
-    #[test]
-    fn the_last_successful_thinking_setting_is_tried_first() {
-        let candidates = vec![
-            serde_json::json!({ "reasoning_effort": "none" }),
-            serde_json::json!({ "reasoning_effort": "minimal" }),
-            serde_json::json!({ "reasoning_effort": "low" }),
-        ];
-        let hint = serde_json::json!({ "reasoning_effort": "minimal" });
-        assert_eq!(
-            candidates_with_hint(candidates.clone(), Some(&hint)),
-            vec![
-                serde_json::json!({ "reasoning_effort": "minimal" }),
-                serde_json::json!({ "reasoning_effort": "none" }),
-                serde_json::json!({ "reasoning_effort": "low" }),
-            ]
-        );
-        // No hint, or one that is not a current candidate: order unchanged
-        assert_eq!(candidates_with_hint(candidates.clone(), None), candidates);
-        let stale = serde_json::json!({ "reasoning": { "effort": "minimal" } });
-        assert_eq!(
-            candidates_with_hint(candidates.clone(), Some(&stale)),
-            candidates
-        );
-    }
-
-    #[test]
-    fn judge_calls_use_temperature_zero_and_the_output_bound() {
-        let call = JudgeCall {
-            system: "rules",
-            user: "action",
-            temperature: Some(0.0),
-            max_tokens: 256,
-            extra: None,
-            cancel: CancellationToken::new(),
-        };
-        let config = ProviderJudge::agent_config(&call);
-        assert_eq!(config.system_prompt.as_deref(), Some("rules"));
-        assert_eq!(config.model_params.temperature, Some(0.0));
-        assert_eq!(config.model_params.max_tokens, Some(256));
-        assert!(!config.enable_bash && !config.enable_web_fetch && !config.enable_read);
-        // Models that reject the parameter get none at all.
-        let call = JudgeCall {
-            temperature: None,
-            ..call
-        };
-        assert_eq!(
-            ProviderJudge::agent_config(&call).model_params.temperature,
-            None
-        );
-    }
-
-    #[test]
-    fn a_reply_cut_at_the_output_limit_is_classified_as_truncated() {
-        assert!(matches!(
-            classify_provider_error(crate::llm::agent_streaming::OUTPUT_LIMIT_REACHED),
-            JudgeError::Truncated(_)
-        ));
-    }
-
-    #[test]
-    fn running_out_of_budget_is_classified_as_truncated() {
-        let message = "PromptError: CompletionError: ResponseError: the model produced no \
-                       answer and stopped with finish_reason=Length; the turn ran out of \
-                       output budget before producing one — raise max_tokens for this request";
-        assert!(matches!(
-            classify_provider_error(message),
-            JudgeError::Truncated(_)
-        ));
-        // A filtered reply is not a budget problem.
-        assert!(matches!(
-            classify_provider_error(
-                "the model produced no answer and stopped with finish_reason=ContentFilter"
-            ),
-            JudgeError::Permanent(_)
-        ));
-    }
 
     #[test]
     fn cache_keys_separate_endpoints() {

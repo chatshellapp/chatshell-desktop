@@ -156,16 +156,19 @@ impl AgentConfig {
         self
     }
 
+    #[cfg(test)]
     pub fn with_temperature(mut self, temp: f64) -> Self {
         self.model_params = self.model_params.with_temperature(temp);
         self
     }
 
+    #[cfg(test)]
     pub fn with_max_tokens(mut self, tokens: i64) -> Self {
         self.model_params = self.model_params.with_max_tokens(tokens);
         self
     }
 
+    #[cfg(test)]
     pub fn with_additional_params(mut self, params: serde_json::Value) -> Self {
         self.model_params = self.model_params.with_additional_params(params);
         self
@@ -535,26 +538,6 @@ pub async fn stream_chat_with_agent(
         cancel_token,
         callback,
         log_prefix,
-    )
-    .await
-}
-
-/// [`stream_chat_with_agent`] for a caller that reports the stream's
-/// errors itself (see [`agent_streaming::StreamErrors::Caller`]).
-pub async fn stream_chat_reporting_errors(
-    agent: Agent,
-    prompt: Message,
-    cancel_token: CancellationToken,
-    log_prefix: &str,
-) -> Result<ChatResponse> {
-    agent_streaming::stream_agent_with(
-        agent,
-        prompt,
-        Vec::new(),
-        cancel_token,
-        |_| true,
-        log_prefix,
-        agent_streaming::StreamErrors::Caller,
     )
     .await
 }
@@ -1460,38 +1443,6 @@ mod tests {
             json!("high"),
             "user-set reasoning must win over the medium default"
         );
-    }
-
-    #[tokio::test]
-    async fn judge_thinking_controls_reach_the_request_body() {
-        use chatshell_agent_core::judgment::engine::JudgeCall;
-        // The first chat-wire candidate the probe tries.
-        let candidates = crate::llm::auto_review::thinking_candidates("minimax_cn", None);
-        let call = JudgeCall {
-            system: "rules",
-            user: "action",
-            temperature: Some(0.0),
-            max_tokens: 256,
-            extra: candidates.first(),
-            cancel: tokio_util::sync::CancellationToken::new(),
-        };
-        let config = crate::llm::auto_review::ProviderJudge::agent_config(&call);
-        let (base_url, captured) = serve_one_request(CHAT_COMPLETIONS_BODY).await;
-        let agent = create_provider_agent(
-            "minimax_cn",
-            "MiniMax-M3.1-Flash-Preview",
-            Some("probe-key"),
-            Some(&base_url),
-            None,
-            &config,
-        )
-        .await
-        .expect("minimax agent should build");
-        fire_prompt(&agent).await;
-        let body = captured_json(&captured);
-        assert_eq!(body["reasoning_effort"], json!("none"), "{body}");
-        assert_eq!(body["temperature"], json!(0.0), "{body}");
-        assert_eq!(body["max_tokens"], json!(256), "{body}");
     }
 
     #[tokio::test]

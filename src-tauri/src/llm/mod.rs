@@ -24,9 +24,7 @@ mod web_e2e_eval;
 #[allow(unused_imports)]
 pub use tools::{WebFetchTool, WebSearchTool};
 
-use agent_builder::{
-    AgentConfig, create_provider_agent, stream_chat_reporting_errors, stream_chat_with_agent,
-};
+use agent_builder::{AgentConfig, create_provider_agent, stream_chat_with_agent};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
