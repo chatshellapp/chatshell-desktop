@@ -26,10 +26,6 @@ use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
-/// Setting key of the optional dedicated classifier model (a model row
-/// id). Unset or stale: the conversation model judges.
-pub const CLASSIFIER_MODEL_SETTING: &str = "auto_review_model_id";
-
 /// The device-local decision log, set once at startup.
 static DECISION_LOG: OnceLock<DecisionLog> = OnceLock::new();
 
@@ -460,9 +456,12 @@ pub(crate) async fn resolve_classifier_model(
 /// The dedicated classifier model, when the setting names a model row
 /// whose provider still exists. `None` on unset, stale, or unreadable.
 pub(crate) async fn configured_classifier_model(state: &AppState) -> Option<ProviderJudge> {
-    crate::commands::chat::aux_models::model_from_setting(state, CLASSIFIER_MODEL_SETTING)
-        .await
-        .map(ProviderJudge::from)
+    crate::commands::chat::aux_models::model_for_role(
+        state,
+        chatshell_agent_core::aux_models::AuxRole::AutoReview,
+    )
+    .await
+    .map(ProviderJudge::from)
 }
 
 #[cfg(test)]
@@ -633,13 +632,16 @@ mod tests {
             .unwrap();
         state
             .db
-            .set_setting(CLASSIFIER_MODEL_SETTING, &model.id)
+            .set_setting(
+                chatshell_agent_core::aux_models::AUTO_REVIEW_SETTING,
+                &model.id,
+            )
             .await
             .unwrap();
         assert_eq!(
             state
                 .db
-                .get_setting(CLASSIFIER_MODEL_SETTING)
+                .get_setting(chatshell_agent_core::aux_models::AUTO_REVIEW_SETTING)
                 .await
                 .unwrap()
                 .as_deref(),
@@ -653,7 +655,10 @@ mod tests {
         // A stale or invalid value falls back to the conversation model.
         state
             .db
-            .set_setting(CLASSIFIER_MODEL_SETTING, "no-such-model")
+            .set_setting(
+                chatshell_agent_core::aux_models::AUTO_REVIEW_SETTING,
+                "no-such-model",
+            )
             .await
             .unwrap();
         let judge = resolve_classifier_model(&state, &conversation).await;

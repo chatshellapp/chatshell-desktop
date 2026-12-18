@@ -1,26 +1,14 @@
-//! Auxiliary model resolution.
-//!
-//! Two settings route cheap or vision-only work away from the conversation's
-//! main model:
-//!
-//! - `aux_tiny_model_id` — lightweight model for auxiliary text work (title
-//!   generation, compaction summaries). Always falls back to the
-//!   conversation model.
-//! - `aux_vision_model_id` — vision-capable model for image questions and
-//!   image analysis. Falls back to the conversation model when it accepts
-//!   image input, else `None` (no automatic scan: a guessed model can be
-//!   stale or wrong, and `None` makes the input gate ask the user to
-//!   configure one explicitly).
+//! Auxiliary model resolution: desktop's adapter over core `aux_models`,
+//! which decides which settings count and how each role falls back
+//! (`aux_tiny_model_id`, `aux_vision_model_id`, `auto_review_model_id`).
+//! This module turns the chosen rows into callable models.
 //!
 //! Resolution never fails hard: callers receive a usable model (tiny) or
 //! `None` (vision), and degrade to their existing behavior on `None`.
 
-use super::AppState;
+use chatshell_agent_core::aux_models::{self as core_aux, AuxChoice, AuxRole};
 
-/// Setting key for the lightweight aux model.
-const TINY_SETTING: &str = "aux_tiny_model_id";
-/// Setting key for the vision aux model.
-const VISION_SETTING: &str = "aux_vision_model_id";
+use super::AppState;
 
 /// A fully resolved model, ready for a one-shot provider call.
 #[derive(Debug, Clone)]
@@ -57,20 +45,23 @@ impl ConversationModel {
     }
 }
 
-/// Resolve a settings-configured model to a callable form. `None` when the
-/// setting is unset or the referenced model/provider rows are gone (stale
-/// setting, pruned provider) — callers fall back.
-pub(crate) async fn model_from_setting(state: &AppState, setting: &str) -> Option<AuxModel> {
-    let model_row_id = state.db.get_setting(setting).await.ok().flatten()?;
-    let model = state.db.get_model(&model_row_id).await.ok()??;
-    let provider = state.db.get_provider(&model.provider_id).await.ok()??;
-    Some(AuxModel {
-        provider_type: provider.provider_type,
-        model_id: model.model_id,
-        api_key: provider.api_key,
-        base_url: provider.base_url,
-        api_style: provider.api_style,
-    })
+impl From<AuxChoice> for AuxModel {
+    fn from(choice: AuxChoice) -> Self {
+        AuxModel {
+            provider_type: choice.provider.provider_type,
+            model_id: choice.model.model_id,
+            api_key: choice.provider.api_key,
+            base_url: choice.provider.base_url,
+            api_style: choice.provider.api_style,
+        }
+    }
+}
+
+/// The model `role`'s setting names, when it is still usable (core
+/// `aux_models::configured`: a live model of an enabled provider). `None`
+/// when unset or stale; callers fall back.
+pub(crate) async fn model_for_role(state: &AppState, role: AuxRole) -> Option<AuxModel> {
+    core_aux::configured(&state.db, role).await.map(Into::into)
 }
 
 /// Resolve the lightweight aux model. Always returns something: the
@@ -79,52 +70,46 @@ pub(crate) async fn resolve_aux_tiny(
     state: &AppState,
     conversation: &ConversationModel,
 ) -> AuxModel {
-    if let Some(aux) = model_from_setting(state, TINY_SETTING).await {
-        tracing::info!(
-            "🪶 [aux_model] tiny: configured {} / {}",
-            aux.provider_type,
-            aux.model_id
-        );
-        return aux;
-    }
+    let configured = model_for_role(state, AuxRole::Tiny).await;
+    let configured_any = configured.is_some();
+    let aux = core_aux::pick(AuxRole::Tiny, configured, conversation.as_aux(), None)
+        .unwrap_or_else(|| conversation.as_aux());
     tracing::info!(
-        "🪶 [aux_model] tiny: no valid setting, using conversation model {} / {}",
-        conversation.provider_type,
-        conversation.model_id
+        "🪶 [aux_model] tiny: {} {} / {}",
+        if configured_any {
+            "configured"
+        } else {
+            "conversation model"
+        },
+        aux.provider_type,
+        aux.model_id
     );
-    conversation.as_aux()
+    aux
 }
 
-/// Resolve the vision aux model. Order: configured setting → conversation
-/// model (when it accepts image input) → `None`.
-///
-/// No scan of other configured models, deliberately: an automatic pick the
-/// user never chose can be stale or wrong (2026-10-13 trial: the scan chose
-/// an unpulled `ollama/gemma3:270m` and every image question failed at
-/// runtime). `None` makes the input gate tell the user to configure a
-/// vision model instead of silently routing to a guess.
+/// Resolve the vision aux model (core `aux_models::pick`): configured
+/// setting, else the conversation model when it accepts image input, else
+/// `None`, which makes the input gate ask for a configured vision model.
 pub(crate) async fn resolve_aux_vision(
     state: &AppState,
     conversation: &ConversationModel,
 ) -> Option<AuxModel> {
-    if let Some(aux) = model_from_setting(state, VISION_SETTING).await {
-        tracing::info!(
-            "👁️ [aux_model] vision: configured {} / {}",
+    let configured = model_for_role(state, AuxRole::Vision).await;
+    let aux = core_aux::pick(
+        AuxRole::Vision,
+        configured,
+        conversation.as_aux(),
+        conversation.supports_vision,
+    );
+    match &aux {
+        Some(aux) => tracing::info!(
+            "👁️ [aux_model] vision: {} / {}",
             aux.provider_type,
             aux.model_id
-        );
-        return Some(aux);
+        ),
+        None => tracing::info!("👁️ [aux_model] vision: no vision-capable model configured"),
     }
-    if conversation.supports_vision != Some(false) {
-        tracing::info!(
-            "👁️ [aux_model] vision: conversation model {} / {} accepts image input",
-            conversation.provider_type,
-            conversation.model_id
-        );
-        return Some(conversation.as_aux());
-    }
-    tracing::info!("👁️ [aux_model] vision: no vision-capable model configured");
-    None
+    aux
 }
 
 /// Frontend-facing probe: can a vision fallback serve a text-only main
@@ -142,7 +127,7 @@ pub struct VisionFallbackStatus {
 pub async fn get_vision_fallback_status(
     state: tauri::State<'_, AppState>,
 ) -> Result<VisionFallbackStatus, String> {
-    let aux = model_from_setting(&state, VISION_SETTING).await;
+    let aux = model_for_role(&state, AuxRole::Vision).await;
     Ok(match aux {
         Some(aux) => VisionFallbackStatus {
             available: true,
