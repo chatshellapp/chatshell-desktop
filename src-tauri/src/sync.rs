@@ -1,17 +1,17 @@
 //! Desktop snapshot-sync glue (Phase 3a/3b + ADR 04 enablement).
 //!
-//! The engine itself lives in `chatshell-agent-core::sync`; this module adds
-//! the sync target per platform (macOS iCloud container, or a user-chosen
-//! sync folder on Windows and Linux), the background sync scheduler with
-//! the graded content-key ladder, and re-exports the engine for the app
-//! state.
+//! The engine and the pass body live in `chatshell-agent-core` (`sync`,
+//! `sync_pass`), shared with iOS and Android; this module adds the sync
+//! target per platform (macOS iCloud container, or a user-chosen sync
+//! folder on Windows and Linux), the frontend events, desktop's skill blobs
+//! and post-pass housekeeping, and re-exports the engine for the app state.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::blob_sync;
 use crate::sync_crypto_state;
-use chatshell_agent_core::sync_key::KeyResolution as CkResolution;
+use chatshell_agent_core::sync_pass::{KeyNeed, PassHooks, PassMode, PassStatus, SyncPass};
 use tauri::Manager as _;
 
 pub use chatshell_agent_core::sync::{SyncEngine, SyncOutcome};
@@ -141,6 +141,29 @@ fn resolve_icloud_target(app_data_dir: &std::path::Path) -> Option<(PathBuf, &'s
 }
 
 impl SyncWiring {
+    /// The wiring for this app's directories.
+    pub fn from_app(app: &tauri::AppHandle) -> anyhow::Result<Self> {
+        let app_data_dir = app.path().app_data_dir()?;
+        let db_path = app_data_dir.join("data.db");
+        let cache_dir = app.path().app_cache_dir()?.join("sync-stage");
+        std::fs::create_dir_all(&cache_dir)?;
+        Ok(Self {
+            app_data_dir,
+            db_path,
+            cache_dir,
+        })
+    }
+
+    /// Core's shared pass driver over `slot`.
+    pub fn pass(&self, slot: &SyncEngineHandle) -> SyncPass {
+        SyncPass::with_slot(
+            sync_crypto_state::content_keys(&self.app_data_dir),
+            self.db_path.clone(),
+            self.cache_dir.clone(),
+            Arc::clone(slot),
+        )
+    }
+
     /// Install an encrypting engine built from `crypto` into the shared
     /// slot, replacing any stale engine.
     pub fn install_engine(
@@ -149,25 +172,13 @@ impl SyncWiring {
         cloud_dir: PathBuf,
         crypto: SyncCrypto,
     ) -> anyhow::Result<()> {
-        let engine = SyncEngine::new(
-            &self.db_path,
-            cloud_dir.clone(),
-            self.cache_dir.clone(),
-            Some(crypto),
-        )?;
-        let mut guard = slot
-            .lock()
-            .map_err(|_| anyhow::anyhow!("sync engine poisoned"))?;
-        *guard = Some(engine);
-        Ok(())
+        self.pass(slot).install(&cloud_dir, crypto)
     }
 
     /// Drop the engine without touching device state (used when the key
     /// material is missing: the ladder owns the recovery).
     pub fn drop_engine(&self, slot: &SyncEngineHandle) {
-        if let Ok(mut guard) = slot.lock() {
-            *guard = None;
-        }
+        self.pass(slot).drop_engine();
     }
 
     /// Try to (re)construct the engine when enabled but absent, running the
@@ -175,8 +186,8 @@ impl SyncWiring {
     /// when the passphrase rung is reached; silent otherwise — Keychain
     /// propagation delay is normal, and the tick's cadence is the backoff.
     pub fn ensure_engine(&self, app: &tauri::AppHandle, slot: &SyncEngineHandle) {
-        let keys = sync_crypto_state::content_keys(&self.app_data_dir);
-        if !keys.records().enabled {
+        let pass = self.pass(slot);
+        if !pass.keys().records().enabled {
             return;
         }
         let Some((cloud_dir, reason)) = resolve_sync_target(&self.app_data_dir) else {
@@ -190,26 +201,38 @@ impl SyncWiring {
             }
             return;
         };
-        if let Ok(guard) = slot.lock()
-            && guard.is_some()
-        {
-            return;
+        let had_engine = pass.has_engine();
+        match pass.ensure_engine(&cloud_dir) {
+            Ok(()) if !had_engine => tracing::info!("Snapshot sync enabled ({reason})"),
+            Ok(()) => {}
+            Err(status) => report_stop(app, &status),
         }
-        match keys.resolve(Some(&cloud_dir)) {
-            CkResolution::Ready(crypto) => match self.install_engine(slot, cloud_dir, crypto) {
-                Ok(()) => tracing::info!("Snapshot sync enabled ({reason})"),
-                Err(err) => tracing::warn!("Snapshot sync disabled: {err}"),
-            },
-            CkResolution::NeedBootstrap => {
-                // Onboarding owns this; nothing to do silently here.
-            }
-            CkResolution::NeedPassphrase => {
-                use tauri::Emitter;
-                if let Err(err) = app.emit("sync-locked", ()) {
-                    tracing::warn!("Failed to emit sync-locked: {err}");
-                }
+    }
+}
+
+/// Tell the frontend why a pass stopped short of syncing.
+fn report_stop(app: &tauri::AppHandle, status: &PassStatus) {
+    use tauri::Emitter;
+    match status {
+        PassStatus::NeedKey {
+            need: KeyNeed::Passphrase,
+            ..
+        }
+        | PassStatus::KeyRejected => {
+            if let Err(err) = app.emit("sync-locked", ()) {
+                tracing::warn!("Failed to emit sync-locked: {err}");
             }
         }
+        PassStatus::Failed(message) => {
+            if let Err(err) = app.emit("sync-error", message) {
+                tracing::warn!("Failed to emit sync-error: {err}");
+            }
+        }
+        PassStatus::Deferred(message) => {
+            tracing::info!("Sync pass deferred: {message}");
+        }
+        // Onboarding owns a missing group; nothing to say while disabled.
+        PassStatus::NeedKey { .. } | PassStatus::Disabled | PassStatus::Synced(_) => {}
     }
 }
 
@@ -233,95 +256,100 @@ pub async fn ensure_engine_off_worker(
     }
 }
 
-/// Run one sync pass against the cloud snapshot: pull/merge, then flush
-/// pending local writes (throttled inside the engine; `manual` bypasses
-/// the throttle so user-triggered passes ship same-session writes
-/// immediately — real-device finding 2026-08-28 #6). When the merge pulled
-/// rows, incrementally reconcile the FTS index (merged rows bypass the
-/// sqlx insert path that normally maintains it) and emit `sync-merged` so
-/// the frontend can reload its stores without an app restart.
+/// Run one sync pass through core's shared driver (`SyncPass::run`):
+/// ladder, engine, blobs before snapshots, pull/merge/flush (`manual`
+/// bypasses the publish throttle so user-triggered passes ship
+/// same-session writes now), key-cache refresh, search-index reconcile, and
+/// failure classification. Desktop adds its skill blobs, the events the
+/// frontend listens to, and the post-pass housekeeping (iCloud transfer
+/// state, skill reconcile, daily blob GC).
 ///
-/// Returns the engine outcome (`None` = sync disabled on this machine) so
-/// the manual `sync_now` command can run the exact same path as the
-/// scheduler. Blob upload runs first either way: blobs-before-snapshots is
-/// what keeps peers from ever seeing a dangling hash. A key-material
-/// failure (sync group reset elsewhere, a key we never learned) drops
-/// the engine and re-enters the acquisition ladder at the passphrase rung —
-/// never an error loop (ADR 04 §3 rule 2).
+/// Returns the engine outcome; `None` when the pass did not sync (disabled,
+/// locked, or deferred), which is not an error.
 pub async fn run_sync_pass(
     engine: SyncEngineHandle,
     db: crate::db::Database,
     app: tauri::AppHandle,
     manual: bool,
 ) -> anyhow::Result<Option<SyncOutcome>> {
-    use tauri::Emitter;
+    let mode = if manual {
+        PassMode::Manual
+    } else {
+        PassMode::Auto
+    };
+    match run_pass(&engine, &db, &app, mode).await? {
+        PassStatus::Synced(outcome) => {
+            after_synced_pass(&engine, &db, &app, &outcome).await;
+            Ok(Some(outcome))
+        }
+        PassStatus::Failed(message) => Err(anyhow::anyhow!(message)),
+        _ => Ok(None),
+    }
+}
 
-    upload_blobs_before_publish(&engine, &db, &app).await;
+/// One pass of `mode`, with the stop reported to the frontend.
+async fn run_pass(
+    engine: &SyncEngineHandle,
+    db: &crate::db::Database,
+    app: &tauri::AppHandle,
+    mode: PassMode,
+) -> anyhow::Result<PassStatus> {
+    let wiring = SyncWiring::from_app(app)?;
+    let pass = wiring.pass(engine);
+    // The engine's own dir keeps a running engine syncing while the target
+    // is momentarily unresolvable (container lookup, a slow mount).
+    let cloud_dir = resolve_sync_target(&wiring.app_data_dir)
+        .map(|(dir, _)| dir)
+        .or_else(|| pass.blob_access().map(|(dir, _)| dir));
+    let Some(cloud_dir) = cloud_dir else {
+        return Ok(PassStatus::Disabled);
+    };
+    let attachments = crate::storage::get_attachments_dir(app).ok();
+    let hooks = DesktopHooks { db, app };
+    let status = pass
+        .run(db, &cloud_dir, attachments.as_deref(), mode, &hooks)
+        .await;
+    report_stop(app, &status);
+    Ok(status)
+}
 
-    let engine_for_task = engine.clone();
-    let sync_result =
-        tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Option<SyncOutcome>> {
-            let mut guard = engine_for_task
-                .lock()
-                .map_err(|_| anyhow::anyhow!("sync engine poisoned"))?;
-            match guard.as_mut() {
-                Some(engine) => {
-                    let outcome = if manual {
-                        engine.sync_now_manual()?
-                    } else {
-                        engine.sync_now()?
-                    };
-                    Ok(Some(outcome))
+/// Desktop's skill folders ship as blobs alongside the attachments.
+struct DesktopHooks<'a> {
+    db: &'a crate::db::Database,
+    app: &'a tauri::AppHandle,
+}
+
+impl PassHooks for DesktopHooks<'_> {
+    fn before_publish<'a>(
+        &'a self,
+        cloud_dir: &'a std::path::Path,
+        key: &'a [u8; chatshell_agent_core::sync_crypto::CK_LEN],
+    ) -> futures::future::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            match crate::skills::SkillRoots::from_app(self.app) {
+                Ok(roots) => {
+                    if let Err(err) =
+                        blob_sync::ensure_skill_blobs_uploaded(self.db, cloud_dir, &roots, key)
+                            .await
+                    {
+                        tracing::warn!("Skill blob upload before sync failed: {err:#}");
+                    }
                 }
-                None => Ok(None),
+                Err(err) => tracing::warn!("Skill roots unavailable: {err}"),
             }
         })
-        .await
-        .map_err(|e| anyhow::anyhow!("sync task join failed: {e}"))?;
-
-    let outcome = match sync_result {
-        Ok(outcome) => outcome,
-        Err(err) => {
-            // Key-material failures re-enter the ladder at the passphrase
-            // rung (latching needs_unlock so the ladder cannot loop on the
-            // stale rungs) and read as "locked", not errored; everything
-            // else is recorded/emitted so Settings offers the escape
-            // hatches while the next tick retries.
-            let err = handle_pass_error(err, &engine, &app).await;
-            if sync_crypto_state::is_key_material_error(&err) {
-                return Ok(None);
-            }
-            return Err(err);
-        }
-    };
-
-    let outcome = match outcome {
-        Some(outcome) => outcome,
-        // Sync disabled on this machine; not an error.
-        None => return Ok(None),
-    };
-
-    // Persist the (possibly slot-refreshed, proven-by-use) chain after a
-    // successful pass so the next launch resolves from the cache.
-    if let (Ok(app_data_dir), Ok(guard)) = (app.path().app_data_dir(), engine.lock())
-        && let Some(engine) = guard.as_ref()
-        && let Some(crypto) = engine.crypto()
-    {
-        let _ = sync_crypto_state::content_keys(&app_data_dir)
-            .persist_chain_bytes(&crypto.encode_state());
     }
+}
 
-    // A completed pass clears the surfaced failure latch (Settings drops
-    // the error row; the escape hatches stay available anyway).
-    if let Ok(app_data_dir) = app.path().app_data_dir() {
-        sync_crypto_state::content_keys(&app_data_dir).clear_pass_error();
-    }
-
+/// Desktop housekeeping after a pass that synced.
+async fn after_synced_pass(
+    engine: &SyncEngineHandle,
+    db: &crate::db::Database,
+    app: &tauri::AppHandle,
+    outcome: &SyncOutcome,
+) {
+    use tauri::Emitter;
     if outcome.rows_merged > 0 {
-        tracing::info!("Sync pulled {} rows", outcome.rows_merged);
-        if let Err(err) = db.sync_fts_incremental().await {
-            tracing::warn!("Incremental FTS sync failed: {err}");
-        }
         if let Err(err) = app.emit("sync-merged", outcome.rows_merged) {
             tracing::warn!("Failed to emit sync-merged event: {err}");
         }
@@ -329,28 +357,24 @@ pub async fn run_sync_pass(
         tracing::info!("Sync flushed pending local writes");
     }
 
-    if let Some(dir) = engine
+    let cloud_dir = engine
         .lock()
         .ok()
-        .and_then(|guard| guard.as_ref().map(|e| e.cloud_dir().to_path_buf()))
-    {
-        let issue = crate::icloud_transfer::snapshot_transfer_issue(&dir);
+        .and_then(|guard| guard.as_ref().map(|e| e.cloud_dir().to_path_buf()));
+    if let Some(dir) = cloud_dir.as_deref() {
+        let issue = crate::icloud_transfer::snapshot_transfer_issue(dir);
         crate::icloud_transfer::log_transfer_change(&issue);
     }
 
     if outcome.rows_merged > 0 || SKILLS_PENDING_FETCH.load(std::sync::atomic::Ordering::Relaxed) {
-        reconcile_skills_after_pass(&app).await;
+        reconcile_skills_after_pass(app).await;
     }
 
     // Opportunistic blob GC, at most once a day per process. Only after a
     // pass that shipped something - an idle up-to-date tick has no new
     // information about orphans anyway.
-    let cloud_dir = engine
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|e| e.cloud_dir().to_path_buf()));
     if (outcome.republished || outcome.rows_merged > 0)
-        && let Some(dir) = cloud_dir.clone()
+        && let Some(dir) = cloud_dir
     {
         let last = LAST_BLOB_GC.load(std::sync::atomic::Ordering::Relaxed);
         let now = std::time::SystemTime::now()
@@ -367,13 +391,11 @@ pub async fn run_sync_pass(
                     std::sync::atomic::Ordering::Relaxed,
                 )
                 .is_ok()
-            && let Err(err) = blob_sync::gc_orphan_blobs(&db, &dir, blob_sync::GC_GRACE_SECS).await
+            && let Err(err) = blob_sync::gc_orphan_blobs(db, &dir, blob_sync::GC_GRACE_SECS).await
         {
             tracing::warn!("Blob GC failed: {err:#}");
         }
     }
-
-    Ok(Some(outcome))
 }
 
 /// Unix seconds of the last opportunistic blob GC (process-local throttle).
@@ -389,57 +411,6 @@ pub fn detect_icloud_container() -> Option<std::path::PathBuf> {
         .join("Mobile Documents")
         .join("iCloud~app~chatshell");
     path.is_dir().then_some(path)
-}
-
-/// Ship new attachment bytes before any publish: blobs-before-snapshots is
-/// what keeps peers from ever seeing a dangling hash (ADR 02). Warn-only —
-/// the pass itself decides whether to proceed.
-async fn upload_blobs_before_publish(
-    engine: &SyncEngineHandle,
-    db: &crate::db::Database,
-    app: &tauri::AppHandle,
-) {
-    let (cloud_dir, keys) = match engine.lock() {
-        Ok(guard) => match guard.as_ref() {
-            Some(engine) => (
-                Some(engine.cloud_dir().to_path_buf()),
-                engine.crypto().map(|c| *c.current_key()),
-            ),
-            None => (None, None),
-        },
-        Err(_) => {
-            tracing::warn!("sync engine poisoned; skipping blob upload");
-            (None, None)
-        }
-    };
-    let attach_dir = crate::storage::get_attachments_dir(app).ok();
-    if let Some(dir) = cloud_dir.as_ref() {
-        // Failed uploads can leave temps behind when their cleanup fails
-        // with the same error; sweep them so a congested container cannot
-        // accumulate garbage across passes.
-        let removed = blob_sync::sweep_stale_blob_temps(dir);
-        if removed > 0 {
-            tracing::info!("Swept {removed} stale blob temp file(s) from the container");
-        }
-    }
-    if let (Some(dir), Some(attach), Some(keys)) =
-        (cloud_dir.as_ref(), attach_dir.as_ref(), keys.as_ref())
-        && let Err(err) = blob_sync::ensure_referenced_blobs_uploaded(db, dir, attach, keys).await
-    {
-        tracing::warn!("Blob upload before sync failed: {err:#}");
-    }
-    if let (Some(dir), Some(keys)) = (cloud_dir.as_ref(), keys.as_ref()) {
-        match crate::skills::SkillRoots::from_app(app) {
-            Ok(roots) => {
-                if let Err(err) =
-                    blob_sync::ensure_skill_blobs_uploaded(db, dir, &roots, keys).await
-                {
-                    tracing::warn!("Skill blob upload before sync failed: {err:#}");
-                }
-            }
-            Err(err) => tracing::warn!("Skill roots unavailable: {err}"),
-        }
-    }
 }
 
 /// Container dir and content key of the installed engine, when sync is on
@@ -490,75 +461,29 @@ async fn reconcile_skills_after_pass(app: &tauri::AppHandle) {
 }
 
 /// Manual escape hatch behind the `force_sync_publish` command: publish
-/// unconditionally WITH a version bump (see the engine's `force_publish`).
-/// Shares the pass error latch and events so Settings reflects the outcome.
+/// unconditionally WITH a version bump (see the engine's `force_publish`),
+/// through the same driver, so blobs ship first and failures land in the
+/// same latch and events.
 pub async fn run_forced_publish(
     engine: SyncEngineHandle,
     db: crate::db::Database,
     app: tauri::AppHandle,
 ) -> anyhow::Result<()> {
-    upload_blobs_before_publish(&engine, &db, &app).await;
-
-    let engine_for_task = engine.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
-        let mut guard = engine_for_task
-            .lock()
-            .map_err(|_| anyhow::anyhow!("sync engine poisoned"))?;
-        match guard.as_mut() {
-            Some(engine) => engine.force_publish(),
-            None => Ok(()),
-        }
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("sync task join failed: {e}"))?;
-
-    match result {
-        Ok(()) => {
-            if let (Ok(app_data_dir), Ok(guard)) = (app.path().app_data_dir(), engine.lock())
-                && let Some(engine) = guard.as_ref()
-                && let Some(crypto) = engine.crypto()
-            {
-                let _ = sync_crypto_state::content_keys(&app_data_dir)
-                    .persist_chain_bytes(&crypto.encode_state());
-            }
+    match run_pass(&engine, &db, &app, PassMode::Force).await? {
+        PassStatus::Synced(_) => {
             tracing::info!("Sync force-published the local state");
             Ok(())
         }
-        Err(err) => Err(handle_pass_error(err, &engine, &app).await),
+        PassStatus::Failed(message) => Err(anyhow::anyhow!(message)),
+        PassStatus::KeyRejected
+        | PassStatus::NeedKey {
+            need: KeyNeed::Passphrase,
+            ..
+        } => Err(anyhow::anyhow!(
+            "Sync is locked: enter the sync passphrase first"
+        )),
+        _ => Ok(()),
     }
-}
-
-/// Shared failure tail of the pass paths: key-material failures drop the
-/// engine and latch the passphrase rung; everything else is recorded as
-/// the surfaced `last_pass_error` and emitted as `sync-error` so the
-/// Settings surface can offer the escape hatches. Returns the error for
-/// propagation.
-async fn handle_pass_error(
-    err: anyhow::Error,
-    engine: &SyncEngineHandle,
-    app: &tauri::AppHandle,
-) -> anyhow::Error {
-    use tauri::Emitter;
-
-    if sync_crypto_state::is_key_material_error(&err) {
-        tracing::warn!("Sync content key rejected by the cloud artifact: {err:#}");
-        if let Ok(app_data_dir) = app.path().app_data_dir() {
-            engine.lock().ok().and_then(|mut guard| guard.take());
-            sync_crypto_state::content_keys(&app_data_dir).enter_needs_unlock();
-            if let Err(emit_err) = app.emit("sync-locked", ()) {
-                tracing::warn!("Failed to emit sync-locked: {emit_err}");
-            }
-        }
-        return err;
-    }
-    tracing::error!("Sync pass failed: {err:#}");
-    if let Ok(app_data_dir) = app.path().app_data_dir() {
-        sync_crypto_state::content_keys(&app_data_dir).record_pass_error(&format!("{err:#}"));
-    }
-    if let Err(emit_err) = app.emit("sync-error", format!("{err:#}")) {
-        tracing::warn!("Failed to emit sync-error: {emit_err}");
-    }
-    err
 }
 
 /// Terminal flush for the join/unlock paths: publish this device's state

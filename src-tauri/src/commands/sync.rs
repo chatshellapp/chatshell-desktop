@@ -50,7 +50,6 @@ pub async fn sync_now(
 // ==========================================================================
 
 use crate::sync_crypto_state;
-use tauri::Manager;
 
 /// Machine-readable error contract for the sync passphrase commands
 /// (`unlock_sync`). The frontend maps `code` to
@@ -154,22 +153,9 @@ pub struct SyncSetupState {
 }
 
 fn wiring(app: &tauri::AppHandle) -> Result<crate::sync::SyncWiring, String> {
-    let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let db_path = app_data_dir.join("data.db");
-    let cache_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("sync-stage");
-    std::fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-    Ok(crate::sync::SyncWiring {
-        app_data_dir,
-        db_path,
-        cache_dir,
-    })
+    crate::sync::SyncWiring::from_app(app).map_err(|e| e.to_string())
 }
 
-/// Why no sync target resolved, per provider.
 fn no_target_message() -> &'static str {
     match crate::sync::SyncProvider::current() {
         crate::sync::SyncProvider::Icloud => "No sync target available (iCloud container absent)",
