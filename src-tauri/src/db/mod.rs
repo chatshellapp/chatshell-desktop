@@ -1,10 +1,9 @@
 //! Desktop's handle on the shared store (`chatshell_agent_core::store`,
 //! ADR 13): the store opens after the desktop has installed the key that
-//! seals secrets (OS keychain), and desktop keeps its seed data and the
-//! key-repair pass.
+//! seals secrets (OS keychain), and desktop keeps the key-repair pass.
+//! First-launch seeding is the core store's `seed_default_data`.
 
 mod key_repair;
-mod seed;
 
 pub use chatshell_agent_core::store::*;
 
