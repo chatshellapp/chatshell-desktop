@@ -1,7 +1,7 @@
 //! File and image attachment processing
 
 use super::super::AppState;
-use crate::db::MessageFileBytes;
+use crate::db::{MessageFileBytes, StoredContent};
 use crate::llm::{FileData, ImageData};
 use tauri::Emitter;
 
@@ -317,47 +317,19 @@ pub(crate) struct PersistedTurn {
     pub stored_files: Vec<Option<StoredFile>>,
 }
 
-/// How a stored attachment re-enters the projection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PersistedKind {
-    Image,
-    /// Raw container bytes (Office documents, videos); the read tool parses them.
-    BinaryDocument,
-    /// Original PDF bytes; the text layer is extracted again for projection.
-    Pdf,
-    /// Text content (code, markdown, extracted PDF text).
-    Text,
-}
-
-fn persisted_kind(mime_type: &str, storage_path: &str) -> PersistedKind {
-    if mime_type.to_ascii_lowercase().starts_with("image/") {
-        return PersistedKind::Image;
-    }
-    let ext = std::path::Path::new(storage_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if chatshell_agent_core::office::is_office_extension(&ext)
-        || chatshell_agent_core::video::is_video_extension(&ext)
-    {
-        PersistedKind::BinaryDocument
-    } else if ext == "pdf" {
-        PersistedKind::Pdf
-    } else {
-        PersistedKind::Text
-    }
-}
-
-/// Load the attachments linked to `message_id` from storage. Files whose
-/// bytes are missing locally (not yet fetched by sync) are skipped with a
-/// warning; the history manifest still lists them.
+/// Load the attachments linked to `message_id` from storage (core
+/// `read_message_attachments`). Files whose bytes are missing locally (not
+/// yet fetched by sync) are skipped with a warning; the history manifest
+/// still lists them.
 pub(crate) async fn load_persisted_turn(
     db: &crate::db::Database,
     attachments_dir: &std::path::Path,
     message_id: &str,
 ) -> PersistedTurn {
-    let attachments = match db.get_message_attachments(message_id).await {
+    let attachments = match db
+        .read_message_attachments(attachments_dir, message_id)
+        .await
+    {
         Ok(attachments) => attachments,
         Err(e) => {
             tracing::error!("Failed to load attachments of {}: {}", message_id, e);
@@ -366,38 +338,12 @@ pub(crate) async fn load_persisted_turn(
     };
 
     let mut turn = PersistedTurn::default();
-    for attachment in attachments {
-        let crate::models::UserAttachment::File(file) = attachment;
-        let kind = persisted_kind(&file.mime_type, &file.storage_path);
-        let loaded = match kind {
-            PersistedKind::Image | PersistedKind::BinaryDocument | PersistedKind::Pdf => {
-                std::fs::read(attachments_dir.join(&file.storage_path)).map(Some)
-            }
-            PersistedKind::Text => {
-                std::fs::read_to_string(attachments_dir.join(&file.storage_path)).map(|text| {
-                    turn.files.push(FileData {
-                        name: file.file_name.clone(),
-                        content: text,
-                        media_type: file.mime_type.clone(),
-                        bytes: None,
-                    });
-                    None
-                })
-            }
+    for file in attachments {
+        let stored = StoredFile {
+            storage_path: file.storage_path.clone(),
         };
-        let bytes = match loaded {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                tracing::warn!(
-                    "📎 [attachment] {} is not available locally ({}); regenerating without it",
-                    file.file_name,
-                    e
-                );
-                continue;
-            }
-        };
-        match (kind, bytes) {
-            (PersistedKind::Image, Some(bytes)) => {
+        match file.content {
+            StoredContent::Image(bytes) => {
                 let Some(data) = fit_bytes_for_provider(&file.file_name, &bytes, None) else {
                     continue;
                 };
@@ -406,29 +352,28 @@ pub(crate) async fn load_persisted_turn(
                     data,
                 });
                 turn.stored_images.push(StoredImage {
-                    name: file.file_name.clone(),
-                    storage_path: file.storage_path.clone(),
+                    name: file.file_name,
+                    storage_path: file.storage_path,
                 });
             }
-            (kind @ (PersistedKind::BinaryDocument | PersistedKind::Pdf), Some(bytes)) => {
-                let content = if kind == PersistedKind::Pdf {
-                    chatshell_agent_core::pdf_text::extract_pdf_text(&bytes).unwrap_or_default()
-                } else {
-                    String::new()
-                };
+            StoredContent::Document { text, bytes } => {
                 turn.files.push(FileData {
-                    name: file.file_name.clone(),
-                    content,
-                    media_type: file.mime_type.clone(),
+                    name: file.file_name,
+                    content: text,
+                    media_type: file.mime_type,
                     bytes: Some(bytes),
                 });
-                turn.stored_files.push(Some(StoredFile {
-                    storage_path: file.storage_path.clone(),
-                }));
+                turn.stored_files.push(Some(stored));
             }
-            _ => turn.stored_files.push(Some(StoredFile {
-                storage_path: file.storage_path.clone(),
-            })),
+            StoredContent::Text(text) => {
+                turn.files.push(FileData {
+                    name: file.file_name,
+                    content: text,
+                    media_type: file.mime_type,
+                    bytes: None,
+                });
+                turn.stored_files.push(Some(stored));
+            }
         }
     }
     tracing::info!(
@@ -546,38 +491,6 @@ mod tests {
         assert_eq!(
             turn.stored_files[1].as_ref().unwrap().storage_path,
             "files/notes.md"
-        );
-    }
-
-    #[test]
-    fn persisted_attachments_reenter_by_kind() {
-        assert_eq!(
-            persisted_kind("image/png", "files/a.png"),
-            PersistedKind::Image
-        );
-        assert_eq!(
-            persisted_kind(
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "files/a.docx"
-            ),
-            PersistedKind::BinaryDocument
-        );
-        // Text-only PDFs persist as `.txt`; PDFs with bytes as `.pdf`.
-        assert_eq!(
-            persisted_kind("application/pdf", "files/a.txt"),
-            PersistedKind::Text
-        );
-        assert_eq!(
-            persisted_kind("application/pdf", "files/a.pdf"),
-            PersistedKind::Pdf
-        );
-        assert_eq!(
-            persisted_kind("text/markdown", "files/a.md"),
-            PersistedKind::Text
-        );
-        assert_eq!(
-            persisted_kind("video/mp4", "files/a.mp4"),
-            PersistedKind::BinaryDocument
         );
     }
 
