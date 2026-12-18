@@ -157,17 +157,17 @@ impl AgentConfig {
     }
 
     pub fn with_temperature(mut self, temp: f64) -> Self {
-        self.model_params.temperature = Some(temp);
+        self.model_params = self.model_params.with_temperature(temp);
         self
     }
 
     pub fn with_max_tokens(mut self, tokens: i64) -> Self {
-        self.model_params.max_tokens = Some(tokens);
+        self.model_params = self.model_params.with_max_tokens(tokens);
         self
     }
 
     pub fn with_additional_params(mut self, params: serde_json::Value) -> Self {
-        self.model_params.additional_params = Some(params);
+        self.model_params = self.model_params.with_additional_params(params);
         self
     }
 

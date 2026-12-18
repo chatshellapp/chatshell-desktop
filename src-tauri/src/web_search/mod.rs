@@ -10,11 +10,10 @@
 //! unreachable, so its browser tiers are skipped.
 
 mod browser;
-mod types;
 
 use chatshell_agent_core::web_search_chain::SearchOptions;
 
-pub use types::SearchProvider;
+pub use chatshell_agent_core::store::search_provider::SearchProvider;
 
 fn options(max_results: usize) -> SearchOptions {
     SearchOptions {
