@@ -874,24 +874,25 @@ pub(crate) async fn handle_agent_streaming(
     // Append environment info block to system prompt (skip for tool-less modes like translation)
     if !disable_tools {
         {
-            use chrono::Local;
+            use chatshell_agent_core::environment_prompt;
 
-            let today = Local::now().format("%a %b %d %Y").to_string();
+            let today = environment_prompt::today_label();
             // Windows names the shell bash commands run in (ADR 11).
             let shell = shell_profile
                 .as_ref()
                 .filter(|shell| shell.dialect().is_powershell())
                 .map(|shell| shell.display_name());
-            let env_block = build_env_block(
-                &provider_type,
-                &model_id,
-                &today,
-                os_platform_label(std::env::consts::OS),
-                conv_settings
-                    .as_ref()
-                    .and_then(|s| s.working_directory.as_deref()),
-                shell.as_deref(),
-            );
+            let env_block =
+                environment_prompt::environment_block(&environment_prompt::Environment {
+                    provider_type: &provider_type,
+                    model_id: &model_id,
+                    platform: environment_prompt::platform_label(std::env::consts::OS),
+                    today: &today,
+                    working_dir: conv_settings
+                        .as_ref()
+                        .and_then(|s| s.working_directory.as_deref()),
+                    shell: shell.as_deref(),
+                });
 
             effective_system_prompt.push_str(&env_block);
         }
@@ -907,13 +908,14 @@ pub(crate) async fn handle_agent_streaming(
 
     // Where files go: deliverables vs scratch.
     if !disable_tools
-        && let Some(guidance) = file_placement_instructions(
-            conv_settings
-                .as_ref()
-                .and_then(|s| s.working_directory.as_deref()),
-            edit_enabled || write_enabled,
-            bash_enabled,
-        )
+        && let Some(guidance) =
+            chatshell_agent_core::environment_prompt::file_placement_instructions(
+                conv_settings
+                    .as_ref()
+                    .and_then(|s| s.working_directory.as_deref()),
+                edit_enabled || write_enabled,
+                bash_enabled,
+            )
     {
         effective_system_prompt.push_str("\n\n");
         effective_system_prompt.push_str(&guidance);
@@ -1619,76 +1621,6 @@ async fn load_mcp_tools_by_ids(
     loaded
 }
 
-/// Map the compile-time OS constant onto the label used in the environment
-/// info block (matches `uname -s` style naming for macOS).
-fn os_platform_label(os: &str) -> &str {
-    match os {
-        "macos" => "darwin",
-        other => other,
-    }
-}
-
-/// Build the environment info block appended to the system prompt.
-/// `today` is the pre-formatted date string; `working_dir` is only included
-/// when explicitly set in conversation settings, along with whether the
-/// directory is a git repository.
-fn build_env_block(
-    provider_type: &str,
-    model_id: &str,
-    today: &str,
-    platform: &str,
-    working_dir: Option<&str>,
-    shell: Option<&str>,
-) -> String {
-    let mut env_block = format!(
-        "\n\nYou are running on model {provider_type}/{model_id}\n\n## Environment\n\n- Platform: {platform}\n- Today's date: {today}",
-    );
-    if let Some(shell) = shell {
-        env_block.push_str(&format!("\n- Shell: {shell}"));
-    }
-
-    if let Some(working_dir) = working_dir {
-        let is_git_repo = std::path::Path::new(working_dir).join(".git").exists();
-        env_block.push_str(&format!(
-            "\n- Working directory: {working_dir}\n- Is directory a git repo: {}",
-            if is_git_repo { "yes" } else { "no" },
-        ));
-    }
-
-    env_block
-}
-
-/// Where the model should put files: deliverables the user can find,
-/// intermediates out of their way. `None` when the model cannot write.
-fn file_placement_instructions(
-    working_dir: Option<&str>,
-    can_write: bool,
-    has_bash: bool,
-) -> Option<String> {
-    if !can_write && !has_bash {
-        return None;
-    }
-    let scratch = if has_bash {
-        "Keep scratch and intermediate files (downloads, temporary scripts, \
-         partial results) in $TMPDIR, not next to the user's files."
-    } else {
-        "Do not leave scratch or intermediate files behind."
-    };
-    let deliverables = match working_dir {
-        Some(dir) => format!(
-            "Save files the user asked for (deliverables) in the working directory \
-             ({dir}), at the location they named, or in an outputs/ folder there when \
-             they named none. Mention each saved file's path in your reply."
-        ),
-        None => "This conversation has no working directory. Before saving a \
-                 deliverable, ask the user where it should go (or suggest setting a \
-                 working directory) unless they already gave a path; mention each \
-                 saved file's path in your reply."
-            .to_string(),
-    };
-    Some(format!("## Files\n\n- {deliverables}\n- {scratch}"))
-}
-
 /// Collect MCP server IDs: enabled tool IDs that are not built-in tools.
 fn collect_mcp_server_ids(all_enabled_tool_ids: &[String]) -> Vec<String> {
     all_enabled_tool_ids
@@ -1784,77 +1716,6 @@ mod tests {
     }
 
     // ---- Tier 1: extracted pure logic ----
-
-    #[test]
-    fn os_platform_label_maps_macos_to_darwin() {
-        assert_eq!(os_platform_label("macos"), "darwin");
-        assert_eq!(os_platform_label("linux"), "linux");
-        assert_eq!(os_platform_label("windows"), "windows");
-    }
-
-    #[test]
-    fn build_env_block_formats_model_platform_and_date() {
-        let block = build_env_block(
-            "anthropic",
-            "claude-4",
-            "Mon Oct 20 2026",
-            "darwin",
-            None,
-            None,
-        );
-        assert_eq!(
-            block,
-            "\n\nYou are running on model anthropic/claude-4\n\n## Environment\n\n- Platform: darwin\n- Today's date: Mon Oct 20 2026"
-        );
-        assert!(!block.contains("Working directory"));
-    }
-
-    #[test]
-    fn build_env_block_names_the_windows_shell() {
-        let block = build_env_block(
-            "anthropic",
-            "claude-4",
-            "Mon Oct 20 2026",
-            "windows",
-            None,
-            Some("PowerShell 7.4.6"),
-        );
-        assert!(
-            block.ends_with(
-                "- Platform: windows\n- Today's date: Mon Oct 20 2026\n- Shell: PowerShell 7.4.6"
-            ),
-            "{block}"
-        );
-    }
-
-    #[test]
-    fn build_env_block_reports_git_repo_status_of_working_dir() {
-        let dir = tempfile::tempdir().unwrap();
-        let plain = dir.path().join("plain");
-        std::fs::create_dir_all(&plain).unwrap();
-        let repo = dir.path().join("repo");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-
-        let with_repo = build_env_block("p", "m", "today", "linux", repo.to_str(), None);
-        assert!(with_repo.contains(&format!("\n- Working directory: {}", repo.display())));
-        assert!(with_repo.contains("- Is directory a git repo: yes"));
-
-        let without_repo = build_env_block("p", "m", "today", "linux", plain.to_str(), None);
-        assert!(without_repo.contains(&format!("\n- Working directory: {}", plain.display())));
-        assert!(without_repo.contains("- Is directory a git repo: no"));
-    }
-
-    #[test]
-    fn file_placement_separates_deliverables_from_scratch() {
-        assert!(file_placement_instructions(Some("/w"), false, false).is_none());
-        let with_dir = file_placement_instructions(Some("/w"), true, true).unwrap();
-        assert!(with_dir.contains("working directory (/w)"), "{with_dir}");
-        assert!(with_dir.contains("outputs/"), "{with_dir}");
-        assert!(with_dir.contains("$TMPDIR"), "{with_dir}");
-        let without_dir = file_placement_instructions(None, true, false).unwrap();
-        assert!(without_dir.contains("ask the user where"), "{without_dir}");
-        assert!(!without_dir.contains("$TMPDIR"), "{without_dir}");
-    }
 
     #[test]
     fn collect_mcp_server_ids_filters_builtin_tools() {
