@@ -64,75 +64,43 @@ pub fn init_encryption_key() {
     }
 }
 
-/// The current key and the previous-generation fallback, from the keychain.
+/// Desktop's master-key slots: the login Keychain, plus the iCloud
+/// synchronizable item on macOS.
+struct KeychainSlots;
+
+impl chatshell_agent_core::crypto::MasterKeyStorage for KeychainSlots {
+    fn sync_item(&self) -> Option<String> {
+        read_synchronizable_item()
+    }
+    fn local_key(&self) -> Result<Option<String>> {
+        keychain::get_secret(MASTER_KEY_NAME)
+    }
+    fn write_local_key(&self, b64: &str) -> Result<()> {
+        keychain::set_secret(MASTER_KEY_NAME, b64)
+    }
+    fn previous_key(&self) -> Result<Option<String>> {
+        keychain::get_secret(PREVIOUS_MASTER_KEY_NAME)
+    }
+    fn write_previous_key(&self, b64: &str) -> Result<()> {
+        keychain::set_secret(PREVIOUS_MASTER_KEY_NAME, b64)
+    }
+}
+
+/// The current key and the previous-generation fallback, settled by core
+/// (adopt the transport item, keep the local key, or mint). A previous key
+/// may survive from an earlier launch whose repair pass did not complete;
+/// it is loaded for decrypt fallback so repair can retry.
 fn init_encryption_key_inner() -> Result<([u8; 32], Option<[u8; 32]>)> {
-    let sync_item = read_synchronizable_item();
-    let local = keychain::get_secret(MASTER_KEY_NAME)?;
-
-    use chatshell_agent_core::crypto::MasterKeyResolution as R;
-    let current: [u8; 32];
-    match chatshell_agent_core::crypto::resolve_master_key(sync_item.as_deref(), local.as_deref()) {
-        R::KeepCurrent => {
-            // Local stands. When the transport item is missing (dev
-            // blocker, offline), keep republishing it at startup so the
-            // ecosystem converges on this key; when the item is present
-            // and equal, a write-back is a pure no-op — skip it so a
-            // transiently failing read can never clobber the item.
-            let publish = sync_item.is_none();
-            let _ = PUBLISH_MASTER_KEY.set(publish);
-            current = decode_key(local.as_deref())?;
-        }
-        R::AdoptSync { demote_current } => {
-            let adopted = decode_key(sync_item.as_deref())?;
-            if demote_current && let Some(old) = local {
-                tracing::info!(
-                    "🔐 [crypto] Adopting ecosystem master key from iCloud Keychain; \
-                     previous local key kept as decrypt fallback"
-                );
-                keychain::set_secret(PREVIOUS_MASTER_KEY_NAME, &old)?;
-            } else {
-                tracing::info!("🔐 [crypto] Adopting ecosystem master key from iCloud Keychain");
-            }
-            keychain::set_secret(MASTER_KEY_NAME, sync_item.as_deref().unwrap_or_default())?;
-            current = adopted;
-            // The transport item already carries the adopted value; a
-            // write-back adds nothing and races concurrent peer changes.
-            let _ = PUBLISH_MASTER_KEY.set(false);
-        }
-        R::Mint => {
-            let key = chatshell_agent_core::crypto::generate_master_key();
-            let key_b64 = general_ppurpose_encode(&key);
-            keychain::set_secret(MASTER_KEY_NAME, &key_b64)?;
-            current = key;
-            let _ = PUBLISH_MASTER_KEY.set(true);
-            tracing::info!("🔐 [crypto] Minted new master encryption key");
-        }
-    }
-
-    // A previous key may survive from an earlier launch whose repair pass
-    // did not complete; load it for decrypt fallback so repair can retry.
-    let previous = match keychain::get_secret(PREVIOUS_MASTER_KEY_NAME)? {
-        Some(prev) => Some(decode_key(Some(&prev))?),
-        None => None,
-    };
-    Ok((current, previous))
-}
-
-fn decode_key(b64: Option<&str>) -> Result<[u8; 32]> {
-    let b64 = b64.ok_or_else(|| anyhow::anyhow!("master key absent"))?;
-    let bytes = general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| anyhow::anyhow!("Failed to decode encryption key: {}", e))?;
-    if bytes.len() != 32 {
-        return Err(anyhow::anyhow!("Invalid encryption key length"));
-    }
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&bytes);
-    Ok(key)
-}
-
-fn general_ppurpose_encode(key: &[u8; 32]) -> String {
-    general_purpose::STANDARD.encode(key)
+    use chatshell_agent_core::crypto::{decode_master_key, settle_master_key};
+    let settled = settle_master_key(&KeychainSlots, true)?
+        .ok_or_else(|| anyhow::anyhow!("master key absent"))?;
+    let _ = PUBLISH_MASTER_KEY.set(settled.publish);
+    let previous = settled
+        .previous_b64
+        .as_deref()
+        .map(decode_master_key)
+        .transpose()?;
+    Ok((decode_master_key(&settled.current_b64)?, previous))
 }
 
 /// The synchronizable item value, or None when it is absent or unreadable
