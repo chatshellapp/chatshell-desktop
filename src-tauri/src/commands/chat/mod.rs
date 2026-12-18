@@ -729,6 +729,26 @@ async fn process_llm_request(
             target_dir: &bash_target,
         });
 
+    // The prompts and parameters the conversation's settings and the
+    // assistant select, resolved by the core as on iOS and Android. A
+    // caller that passes its own (translation) keeps them.
+    let turn = match state
+        .db
+        .turn_settings(&conversation_id, assistant_db_id.as_deref())
+        .await
+    {
+        Ok(turn) => turn,
+        Err(e) => {
+            tracing::warn!(
+                "⚠️  [background_task] Failed to resolve turn settings: {}",
+                e
+            );
+            Default::default()
+        }
+    };
+    let system_prompt = system_prompt.or(turn.system_prompt);
+    let user_prompt = user_prompt.or(turn.user_prompt);
+
     // Step 3: Build chat messages with context limit
     let chat_messages = message_builder::build_chat_messages(
         &state,
@@ -747,66 +767,28 @@ async fn process_llm_request(
     )
     .await;
 
-    // Step 4: Get assistant config and build model params
-    let assistant_config = get_assistant_config(&state, &assistant_db_id).await;
-
-    // Determine model params based on settings:
-    // - use_provider_defaults: true -> use empty params (provider defaults)
-    // - parameter_overrides: set -> use custom overrides
-    // - conversation settings select a preset -> use that preset
-    // - otherwise -> use assistant preset (if available)
+    // Step 4: Model params. A caller's explicit choice (provider defaults
+    // or custom values) wins; otherwise the settings resolved above.
     let model_params = if use_provider_defaults {
         tracing::info!("📋 [background_task] Using provider defaults (no parameters sent)");
         crate::models::ModelParameters::default()
     } else if let Some(overrides) = parameter_overrides {
-        // Custom parameter overrides
-        let mut params = crate::models::ModelParameters::default();
-        if overrides.temperature.is_some() {
-            params.temperature = overrides.temperature;
+        tracing::info!("📋 [background_task] Using the caller's parameter overrides");
+        crate::models::ModelParameters {
+            temperature: overrides.temperature,
+            max_tokens: overrides.max_tokens,
+            top_p: overrides.top_p,
+            frequency_penalty: overrides.frequency_penalty,
+            presence_penalty: overrides.presence_penalty,
+            additional_params: None,
         }
-        if overrides.max_tokens.is_some() {
-            params.max_tokens = overrides.max_tokens;
-        }
-        if overrides.top_p.is_some() {
-            params.top_p = overrides.top_p;
-        }
-        if overrides.frequency_penalty.is_some() {
-            params.frequency_penalty = overrides.frequency_penalty;
-        }
-        if overrides.presence_penalty.is_some() {
-            params.presence_penalty = overrides.presence_penalty;
-        }
-        tracing::info!(
-            "📋 [background_task] Applied custom parameter overrides: temp={:?}, max_tokens={:?}, top_p={:?}",
-            params.temperature,
-            params.max_tokens,
-            params.top_p
-        );
-        params
-    } else if let Some(preset) = active_conversation_preset(&state, &conversation_id).await {
-        // The conversation selected a preset (directly, or inherited from
-        // its assistant when the assistant was picked)
-        tracing::info!(
-            "📋 [background_task] Using conversation preset '{}': temp={:?}, max_tokens={:?}",
-            preset.name,
-            preset.temperature,
-            preset.max_tokens
-        );
-        crate::models::ModelParameters::from(&preset)
     } else {
-        // Fall back to the assistant preset (if any)
-        assistant_config
-            .as_ref()
-            .and_then(|a| a.preset.as_ref())
-            .map(|preset| {
-                tracing::info!(
-                    "📋 [background_task] Using assistant preset: temp={:?}, max_tokens={:?}",
-                    preset.temperature,
-                    preset.max_tokens
-                );
-                crate::models::ModelParameters::from(preset)
-            })
-            .unwrap_or_default()
+        tracing::info!(
+            "📋 [background_task] Using resolved parameters: temp={:?}, max_tokens={:?}",
+            turn.parameters.temperature,
+            turn.parameters.max_tokens
+        );
+        turn.parameters
     };
 
     let system_prompt_for_agent = chat_messages
@@ -842,61 +824,6 @@ async fn process_llm_request(
         stored_images,
     )
     .await;
-}
-
-/// The preset the conversation's saved settings select, if any. Draft
-/// settings are persisted before the first send, so this covers new chats.
-async fn active_conversation_preset(
-    state: &AppState,
-    conversation_id: &str,
-) -> Option<crate::models::ModelParameterPreset> {
-    match state
-        .db
-        .get_active_conversation_preset(conversation_id)
-        .await
-    {
-        Ok(preset) => preset,
-        Err(e) => {
-            tracing::warn!(
-                "⚠️  [background_task] Failed to load conversation preset: {}",
-                e
-            );
-            None
-        }
-    }
-}
-
-async fn get_assistant_config(
-    state: &AppState,
-    assistant_db_id: &Option<String>,
-) -> Option<crate::models::Assistant> {
-    if let Some(assistant_id) = assistant_db_id {
-        match state.db.get_assistant(assistant_id).await {
-            Ok(Some(assistant)) => {
-                let temp = assistant.preset.as_ref().and_then(|p| p.temperature);
-                let max_tokens = assistant.preset.as_ref().and_then(|p| p.max_tokens);
-                tracing::info!(
-                    "📋 [background_task] Using assistant config: temp={:?}, max_tokens={:?}",
-                    temp,
-                    max_tokens
-                );
-                Some(assistant)
-            }
-            Ok(None) => {
-                tracing::warn!(
-                    "⚠️  [background_task] Assistant not found: {}",
-                    assistant_id
-                );
-                None
-            }
-            Err(e) => {
-                tracing::warn!("⚠️  [background_task] Error fetching assistant: {}", e);
-                None
-            }
-        }
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

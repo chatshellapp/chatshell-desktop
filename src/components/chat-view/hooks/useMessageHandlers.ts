@@ -14,7 +14,6 @@ import { useMessageStore } from '@/stores/message'
 import { useConversationStore } from '@/stores/conversation'
 import { useModelStore } from '@/stores/modelStore'
 import { useConversationSettingsStore } from '@/stores/conversationSettingsStore'
-import { usePromptStore } from '@/stores/promptStore'
 import type { Conversation, MessageResources } from '@/types'
 
 export interface UseMessageHandlersOptions {
@@ -43,7 +42,6 @@ export function useMessageHandlers({
   const getProviderById = useModelStore((state) => state.getProviderById)
   const getSettings = useConversationSettingsStore((state) => state.getSettings)
   const loadSettings = useConversationSettingsStore((state) => state.loadSettings)
-  const getPromptById = usePromptStore((state) => state.getPromptById)
 
   const resendMessage = useMessageStore((state) => state.resendMessage)
   const regenerateMessage = useMessageStore((state) => state.regenerateMessage)
@@ -108,25 +106,8 @@ export function useMessageHandlers({
         const settings =
           getSettings(currentConversation.id) ?? (await loadSettings(currentConversation.id))
 
-        let systemPrompt: string | undefined
-        if (settings?.systemPromptMode === 'existing' && settings.selectedSystemPromptId) {
-          systemPrompt = getPromptById(settings.selectedSystemPromptId)?.content
-        } else if (settings?.systemPromptMode === 'custom' && settings.customSystemPrompt) {
-          systemPrompt = settings.customSystemPrompt
-        } else if (selectedAssistant) {
-          systemPrompt = selectedAssistant.system_prompt
-        }
-
-        let userPrompt: string | undefined
-        if (settings?.userPromptMode === 'none' && selectedAssistant?.user_prompt) {
-          userPrompt = selectedAssistant.user_prompt
-        }
-
-        const useProviderDefaults = settings?.useProviderDefaults ?? false
-        const parameterOverrides =
-          settings?.useCustomParameters && settings.parameterOverrides
-            ? settings.parameterOverrides
-            : undefined
+        // The backend resolves the prompts and parameters from the saved
+        // settings (shared core).
         const contextMessageCount = settings?.contextMessageCount ?? undefined
 
         // Non-destructive: the resent message lands as a SIBLING VARIANT of
@@ -142,16 +123,16 @@ export function useMessageHandlers({
           provider.base_url,
           provider.api_style,
           undefined,
-          systemPrompt,
-          userPrompt,
+          undefined, // system prompt: resolved by the backend
+          undefined, // user prompt: resolved by the backend
           selectedAssistant ? undefined : modelToUse.id,
           selectedAssistant?.id,
           undefined,
           undefined,
           undefined,
-          parameterOverrides,
+          undefined, // parameter overrides: resolved by the backend
           contextMessageCount,
-          useProviderDefaults,
+          undefined, // provider defaults: resolved by the backend
           reuseFetchResultIds.length > 0 ? reuseFetchResultIds : undefined,
           reuseAttachmentIds.length > 0 ? reuseAttachmentIds : undefined,
           reusedAttachments.length > 0 ? reusedAttachments : undefined
@@ -175,7 +156,6 @@ export function useMessageHandlers({
       getModelById,
       getProviderById,
       getSettings,
-      getPromptById,
       resendMessage,
       getConversationState,
     ]
@@ -251,25 +231,8 @@ export function useMessageHandlers({
         const settings =
           getSettings(currentConversation.id) ?? (await loadSettings(currentConversation.id))
 
-        let systemPrompt: string | undefined
-        if (settings?.systemPromptMode === 'existing' && settings.selectedSystemPromptId) {
-          systemPrompt = getPromptById(settings.selectedSystemPromptId)?.content
-        } else if (settings?.systemPromptMode === 'custom' && settings.customSystemPrompt) {
-          systemPrompt = settings.customSystemPrompt
-        } else if (selectedAssistant) {
-          systemPrompt = selectedAssistant.system_prompt
-        }
-
-        let userPrompt: string | undefined
-        if (settings?.userPromptMode === 'none' && selectedAssistant?.user_prompt) {
-          userPrompt = selectedAssistant.user_prompt
-        }
-
-        const useProviderDefaults = settings?.useProviderDefaults ?? false
-        const parameterOverrides =
-          settings?.useCustomParameters && settings.parameterOverrides
-            ? settings.parameterOverrides
-            : undefined
+        // The backend resolves the prompts and parameters from the saved
+        // settings (shared core).
         const contextMessageCount = settings?.contextMessageCount ?? undefined
 
         await regenerateMessage(
@@ -280,13 +243,13 @@ export function useMessageHandlers({
           provider.api_key,
           provider.base_url,
           provider.api_style,
-          systemPrompt,
-          userPrompt,
+          undefined, // system prompt: resolved by the backend
+          undefined, // user prompt: resolved by the backend
           selectedAssistant ? undefined : modelToUse.id,
           selectedAssistant?.id,
-          parameterOverrides,
+          undefined, // parameter overrides: resolved by the backend
           contextMessageCount,
-          useProviderDefaults
+          undefined // provider defaults: resolved by the backend
         )
       } catch (error) {
         logger.error('Failed to regenerate message:', error)
@@ -303,7 +266,6 @@ export function useMessageHandlers({
       getModelById,
       getProviderById,
       getSettings,
-      getPromptById,
       regenerateMessage,
       getConversationState,
     ]

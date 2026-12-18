@@ -357,10 +357,8 @@ describe('useMessageHandlers', () => {
       expect(toast.error).not.toHaveBeenCalled()
     })
 
-    it('routes through the assistant model and prompts when one is selected', async () => {
+    it('routes through the assistant model when one is selected', async () => {
       useConversationStore.setState({ selectedModel: null, selectedAssistant: assistant })
-      // Settings load when a conversation opens; their 'none' prompt modes
-      // hand prompt control to the assistant
       useConversationSettingsStore.setState({
         settings: { [CONV]: createDefaultConversationSettings(CONV) },
       })
@@ -370,13 +368,11 @@ describe('useMessageHandlers', () => {
       await waitFor(() => expect(resendMessage).toHaveBeenCalledTimes(1))
 
       const args = resendMessage.mock.calls[0]
-      expect(args[9]).toBe('assistant system prompt')
-      expect(args[10]).toBe('assistant user prompt')
       expect(args[11]).toBeUndefined() // model db id dropped for assistants
       expect(args[12]).toBe('assistant-1')
     })
 
-    it('loads settings from the backend when the cache is cold so assistant prompts survive revert', async () => {
+    it('loads settings from the backend when the cache is cold for the context window', async () => {
       useConversationStore.setState({ selectedModel: null, selectedAssistant: assistant })
       render(<Host />)
 
@@ -384,13 +380,13 @@ describe('useMessageHandlers', () => {
       await waitFor(() => expect(resendMessage).toHaveBeenCalledTimes(1))
 
       expect(invoke).toHaveBeenCalledWith('get_conversation_settings', { conversationId: CONV })
-      const args = resendMessage.mock.calls[0]
-      expect(args[9]).toBe('assistant system prompt')
-      expect(args[10]).toBe('assistant user prompt')
-      expect(args[12]).toBe('assistant-1')
+      expect(resendMessage.mock.calls[0][12]).toBe('assistant-1')
     })
 
-    it('prefers conversation settings over the assistant defaults', async () => {
+    // Prompt and parameter precedence is the shared core's
+    // (`store::turn_settings`); the frontend sends none of it.
+    it('leaves prompts and parameters to the backend and forwards the context window', async () => {
+      useConversationStore.setState({ selectedModel: null, selectedAssistant: assistant })
       useConversationSettingsStore.setState({
         settings: {
           [CONV]: {
@@ -410,28 +406,11 @@ describe('useMessageHandlers', () => {
       await waitFor(() => expect(resendMessage).toHaveBeenCalledTimes(1))
 
       const args = resendMessage.mock.calls[0]
-      expect(args[9]).toBe('existing prompt content')
-      expect(args[16]).toEqual({ temperature: 0.5 })
+      expect(args[9]).toBeUndefined() // system prompt
+      expect(args[10]).toBeUndefined() // user prompt
+      expect(args[16]).toBeUndefined() // parameter overrides
       expect(args[17]).toBe(10)
-      expect(args[18]).toBe(true)
-    })
-
-    it('uses the custom system prompt when the settings ask for one', async () => {
-      useConversationSettingsStore.setState({
-        settings: {
-          [CONV]: {
-            ...createDefaultConversationSettings(CONV),
-            systemPromptMode: 'custom',
-            customSystemPrompt: 'be terse',
-          },
-        },
-      })
-      render(<Host />)
-
-      click('revert')
-      await waitFor(() => expect(resendMessage).toHaveBeenCalledTimes(1))
-
-      expect(resendMessage.mock.calls[0][9]).toBe('be terse')
+      expect(args[18]).toBeUndefined() // provider defaults
     })
 
     it('rejects the revert with a toast when no conversation is active', async () => {

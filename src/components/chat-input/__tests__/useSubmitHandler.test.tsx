@@ -234,7 +234,7 @@ describe('useSubmitHandler', () => {
         undefined,
         undefined,
         undefined,
-        false,
+        undefined,
         undefined
       )
       // Input clears, history records the sent text, attachments reset
@@ -302,27 +302,16 @@ describe('useSubmitHandler', () => {
       useModelStore.setState({ models: [model], providers: [provider] })
     })
 
-    it('resolves the model, ids and prompts from the assistant', async () => {
+    it('resolves the model and ids from the assistant', async () => {
       setup()
       click('send')
 
       await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
       const call = sendMessage().mock.calls[0]
       expect(call?.slice(0, 4)).toEqual(['Hello', CONV, 'openai', 'gpt-4o'])
-      expect(call?.[8]).toBe('assistant system prompt')
+      expect(call?.[8]).toBeUndefined() // system prompt: the backend resolves it
       expect(call?.[10]).toBeUndefined() // modelDbId
       expect(call?.[11]).toBe('assistant-1')
-    })
-
-    it('uses the assistant user prompt when the conversation has none configured', async () => {
-      useConversationSettingsStore.setState({
-        settings: { [CONV]: createDefaultConversationSettings(CONV) },
-      })
-      setup()
-      click('send')
-
-      await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
-      expect(sendMessage().mock.calls[0]?.[9]).toBe('assistant user prompt')
     })
   })
 
@@ -332,7 +321,9 @@ describe('useSubmitHandler', () => {
       useModelStore.setState({ models: [model], providers: [provider] })
     })
 
-    it('prefers the existing prompt selected in settings over the assistant prompt', async () => {
+    // Prompt and parameter precedence is the shared core's
+    // (`store::turn_settings`); the frontend sends none of it.
+    it('leaves prompts and parameters to the backend whatever the settings say', async () => {
       usePromptStore.setState({ prompts: [prompt] })
       useConversationSettingsStore.setState({
         settings: {
@@ -340,6 +331,9 @@ describe('useSubmitHandler', () => {
             ...createDefaultConversationSettings(CONV),
             systemPromptMode: 'existing',
             selectedSystemPromptId: 'prompt-1',
+            useProviderDefaults: false,
+            useCustomParameters: true,
+            parameterOverrides: { temperature: 0.2 },
           },
         },
       })
@@ -347,44 +341,14 @@ describe('useSubmitHandler', () => {
       click('send')
 
       await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
-      expect(sendMessage().mock.calls[0]?.[8]).toBe('existing prompt content')
+      const call = sendMessage().mock.calls[0]
+      expect(call?.[8]).toBeUndefined() // system prompt
+      expect(call?.[9]).toBeUndefined() // user prompt
+      expect(call?.[15]).toBeUndefined() // parameter overrides
+      expect(call?.[17]).toBeUndefined() // provider defaults
     })
 
-    it('uses the custom system prompt content when mode is custom', async () => {
-      useConversationSettingsStore.setState({
-        settings: {
-          [CONV]: {
-            ...createDefaultConversationSettings(CONV),
-            systemPromptMode: 'custom',
-            customSystemPrompt: 'custom override',
-          },
-        },
-      })
-      setup()
-      click('send')
-
-      await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
-      expect(sendMessage().mock.calls[0]?.[8]).toBe('custom override')
-    })
-
-    it('sends no system prompt when the selected prompt id is unknown', async () => {
-      useConversationSettingsStore.setState({
-        settings: {
-          [CONV]: {
-            ...createDefaultConversationSettings(CONV),
-            systemPromptMode: 'existing',
-            selectedSystemPromptId: 'missing-prompt',
-          },
-        },
-      })
-      setup()
-      click('send')
-
-      await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
-      expect(sendMessage().mock.calls[0]?.[8]).toBeUndefined()
-    })
-
-    it('forwards custom parameter overrides and context window settings', async () => {
+    it('forwards the context window setting', async () => {
       useConversationSettingsStore.setState({
         settings: {
           [CONV]: {
@@ -401,9 +365,7 @@ describe('useSubmitHandler', () => {
 
       await waitFor(() => expect(sendMessage()).toHaveBeenCalledTimes(1))
       const call = sendMessage().mock.calls[0]
-      expect(call?.[15]).toEqual({ temperature: 0.2 })
       expect(call?.[16]).toBe(10)
-      expect(call?.[17]).toBe(false)
     })
   })
 
