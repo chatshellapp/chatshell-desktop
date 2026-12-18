@@ -7,7 +7,7 @@ use crate::llm::ChatMessage;
 use crate::llm::agent_builder::{AgentConfig, build_user_message, create_provider_agent};
 use crate::llm::tools::{BashTool, TempFileList};
 use crate::llm::tools::{HttpUrlByteFetcher, SkillCatalogEntry, SkillTool, VisionModelResponder};
-use crate::models::{CreateFileAttachmentRequest, ModelParameters};
+use crate::models::ModelParameters;
 use crate::prompts;
 use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
 use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
@@ -773,7 +773,7 @@ pub(crate) async fn handle_agent_streaming(
     config = config.with_permission_gate(gate);
 
     // Collect MCP server IDs (non-builtin tools)
-    let mcp_server_ids: Vec<String> = collect_mcp_server_ids(&all_enabled_tool_ids);
+    let mcp_server_ids: Vec<String> = crate::db::tools::mcp_server_ids(&all_enabled_tool_ids);
     // Load MCP tools from enabled servers and build McpSchemaTool + McpToolUseTool
     let mcp_tool_name_to_server_name: Arc<HashMap<String, String>> = if !mcp_server_ids.is_empty() {
         // Record the root before connecting, so a server asking during
@@ -1369,7 +1369,12 @@ async fn run_agent_stream<R: tauri::Runtime>(
 
     // Save generated images as file attachments linked to the reply (the
     // bytes live in this device's file storage).
-    save_generated_images(app, state_clone, &reply_id, &recorded.images).await;
+    state_clone
+        .db
+        .save_generated_images(&reply_id, &recorded.images, |path, bytes| {
+            crate::storage::write_binary(app, path, bytes)
+        })
+        .await;
 
     let assistant_message = match state_clone.db.get_message(&reply_id).await {
         Ok(Some(message)) => message,
@@ -1407,86 +1412,6 @@ async fn run_agent_stream<R: tauri::Runtime>(
     {
         let mut tasks = state_clone.generation_tasks.write().await;
         tasks.remove(&conversation_id_clone);
-    }
-}
-
-/// Store generated images (data URLs) as file attachments of `message_id`,
-/// deduplicated by content hash.
-async fn save_generated_images<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    state: &AppState,
-    message_id: &str,
-    images: &[String],
-) {
-    for (i, data_url) in images.iter().enumerate() {
-        // Parse data URL: "data:image/png;base64,<base64data>"
-        let (mime_type, bytes) = match parse_image_data_url(data_url) {
-            Ok(parsed) => parsed,
-            Err(ImageDataUrlError::MissingPrefix) => {
-                tracing::error!("Generated image {} is not a data URL, skipping", i + 1);
-                continue;
-            }
-            Err(ImageDataUrlError::MissingComma) => {
-                tracing::error!("Invalid data URL format for generated image {}", i + 1);
-                continue;
-            }
-            Err(ImageDataUrlError::Decode(e)) => {
-                tracing::error!("Failed to decode generated image {}: {}", i + 1, e);
-                continue;
-            }
-        };
-
-        let content_hash = crate::storage::hash_bytes(&bytes);
-        let ext = crate::storage::get_extension_for_content_type(&mime_type);
-        let file_name = format!("generated-image-{}.{}", i + 1, ext);
-
-        // Check for deduplication
-        let storage_path =
-            if let Ok(Some(existing)) = state.db.find_file_by_hash(&content_hash).await {
-                existing.storage_path.clone()
-            } else {
-                let path = crate::storage::generate_file_storage_path(&content_hash, ext);
-                if let Err(e) = crate::storage::write_binary(app, &path, &bytes) {
-                    tracing::error!("Failed to save generated image {}: {}", i + 1, e);
-                    continue;
-                }
-                path
-            };
-
-        match state
-            .db
-            .create_file_attachment(CreateFileAttachmentRequest {
-                file_name: file_name.clone(),
-                file_size: bytes.len() as i64,
-                mime_type: mime_type.clone(),
-                storage_path: storage_path.clone(),
-                content_hash,
-            })
-            .await
-        {
-            Ok(file_attachment) => {
-                if let Err(e) = state
-                    .db
-                    .link_message_attachment(message_id, &file_attachment.id, Some(i as i32))
-                    .await
-                {
-                    tracing::error!("Failed to link generated image to message: {}", e);
-                } else {
-                    tracing::info!(
-                        "🖼️ [streaming] Saved generated image attachment: {} -> {}",
-                        file_name,
-                        file_attachment.id
-                    );
-                }
-            }
-            Err(e) => {
-                tracing::error!(
-                    "Failed to create file record for generated image {}: {}",
-                    i + 1,
-                    e
-                );
-            }
-        }
     }
 }
 
@@ -1621,48 +1546,6 @@ async fn load_mcp_tools_by_ids(
     loaded
 }
 
-/// Collect MCP server IDs: enabled tool IDs that are not built-in tools.
-fn collect_mcp_server_ids(all_enabled_tool_ids: &[String]) -> Vec<String> {
-    all_enabled_tool_ids
-        .iter()
-        .filter(|id| {
-            *id != &BUILTIN_WEB_SEARCH_ID.to_string()
-                && *id != &BUILTIN_WEB_FETCH_ID.to_string()
-                && *id != &BUILTIN_BASH_ID.to_string()
-                && *id != &BUILTIN_KILL_SHELL_ID.to_string()
-                && *id != &BUILTIN_READ_ID.to_string()
-                && *id != &BUILTIN_EDIT_ID.to_string()
-                && *id != &BUILTIN_WRITE_ID.to_string()
-                && *id != &BUILTIN_GREP_ID.to_string()
-                && *id != &BUILTIN_GLOB_ID.to_string()
-        })
-        .cloned()
-        .collect()
-}
-
-/// Why parsing a generated-image data URL failed.
-#[derive(Debug)]
-enum ImageDataUrlError {
-    MissingPrefix,
-    MissingComma,
-    Decode(base64::DecodeError),
-}
-
-/// Parse a `data:<mime>;base64,<payload>` URL into its MIME type and decoded
-/// bytes. The MIME type defaults to `image/png` when the header is empty.
-fn parse_image_data_url(data_url: &str) -> Result<(String, Vec<u8>), ImageDataUrlError> {
-    let rest = data_url
-        .strip_prefix("data:")
-        .ok_or(ImageDataUrlError::MissingPrefix)?;
-    let (header, base64_data) = rest
-        .split_once(",")
-        .ok_or(ImageDataUrlError::MissingComma)?;
-    let mime_type = header.split(';').next().unwrap_or("image/png").to_string();
-    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, base64_data)
-        .map_err(ImageDataUrlError::Decode)?;
-    Ok((mime_type, bytes))
-}
-
 /// Format the `<image_attachments>` block appended to the final user
 /// message when a text-only model's images are stripped from direct input.
 ///
@@ -1716,63 +1599,6 @@ mod tests {
     }
 
     // ---- Tier 1: extracted pure logic ----
-
-    #[test]
-    fn collect_mcp_server_ids_filters_builtin_tools() {
-        let ids = vec![
-            BUILTIN_READ_ID.to_string(),
-            "mcp-filesystem".to_string(),
-            BUILTIN_BASH_ID.to_string(),
-            BUILTIN_WEB_SEARCH_ID.to_string(),
-            BUILTIN_WEB_FETCH_ID.to_string(),
-            BUILTIN_KILL_SHELL_ID.to_string(),
-            BUILTIN_EDIT_ID.to_string(),
-            BUILTIN_WRITE_ID.to_string(),
-            BUILTIN_GREP_ID.to_string(),
-            BUILTIN_GLOB_ID.to_string(),
-            "mcp-github".to_string(),
-        ];
-        assert_eq!(
-            collect_mcp_server_ids(&ids),
-            vec!["mcp-filesystem".to_string(), "mcp-github".to_string()]
-        );
-        assert!(collect_mcp_server_ids(&[]).is_empty());
-    }
-
-    #[test]
-    fn parse_image_data_url_decodes_valid_urls() {
-        let (mime, bytes) = parse_image_data_url("data:image/png;base64,aGVsbG8=").unwrap();
-        assert_eq!(mime, "image/png");
-        assert_eq!(bytes, b"hello");
-
-        // The part before the first ';' is the MIME type
-        let (mime, bytes) = parse_image_data_url("data:image/jpeg;base64,eA==").unwrap();
-        assert_eq!(mime, "image/jpeg");
-        assert_eq!(bytes, b"x");
-
-        // A header without parameters still parses
-        let (mime, _) = parse_image_data_url("data:image/gif,R0lGODlh").unwrap();
-        assert_eq!(mime, "image/gif");
-    }
-
-    #[test]
-    fn parse_image_data_url_rejects_malformed_urls() {
-        // Not a data URL at all
-        assert!(matches!(
-            parse_image_data_url("https://example.com/img.png"),
-            Err(ImageDataUrlError::MissingPrefix)
-        ));
-        // Missing comma separating header from payload
-        assert!(matches!(
-            parse_image_data_url("data:image/png;base64"),
-            Err(ImageDataUrlError::MissingComma)
-        ));
-        // Invalid base64 payload
-        assert!(matches!(
-            parse_image_data_url("data:image/png;base64,!!!not-base64!!!"),
-            Err(ImageDataUrlError::Decode(_))
-        ));
-    }
 
     #[test]
     fn empty_input_renders_nothing() {

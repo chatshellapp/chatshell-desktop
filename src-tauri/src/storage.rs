@@ -7,7 +7,7 @@ use tauri::Manager;
 
 /// Hash binary content using Blake3 (for files, images)
 pub fn hash_bytes(data: &[u8]) -> String {
-    blake3::hash(data).to_hex().to_string()
+    chatshell_agent_core::blob_sync::blob_hash(data)
 }
 
 /// Hash string content using Blake3 (for web pages, markdown)
@@ -61,12 +61,7 @@ pub fn get_extension_for_content_type(content_type: &str) -> &'static str {
 /// Generate storage path for a file attachment using content hash for deduplication
 /// Uses hash as filename to enable content-based deduplication
 pub fn generate_file_storage_path(content_hash: &str, original_ext: &str) -> String {
-    let ext = if let Some(stripped) = original_ext.strip_prefix('.') {
-        stripped
-    } else {
-        original_ext
-    };
-    format!("files/{}.{}", content_hash, ext)
+    chatshell_agent_core::blob_sync::file_storage_path(content_hash, original_ext)
 }
 
 /// Get full path for a storage path
