@@ -8,7 +8,7 @@ use super::AppState;
 use super::attachment_processing::{self, StoredFile};
 use crate::llm::{self, ChatMessage, ToolCallData};
 use crate::prompts;
-use chatshell_agent_core::attachment_projection::{self as ap, Projection};
+use chatshell_agent_core::attachment_projection as ap;
 use chatshell_agent_core::request_history::{BashPath, HistoryOptions, build_request_history};
 use chatshell_agent_core::types::{ChatMessage as CoreChatMessage, MessageRole as CoreMessageRole};
 use std::collections::HashMap;
@@ -35,7 +35,10 @@ fn render_attachment_manifest(entries: &[ManifestAttachment]) -> String {
 }
 
 #[cfg(test)]
-fn attachment_projection_plan(files: &[llm::FileData], read_available: bool) -> Vec<Projection> {
+fn attachment_projection_plan(
+    files: &[llm::FileData],
+    read_available: bool,
+) -> Vec<ap::Projection> {
     let plan_files: Vec<ap::PlanFile<'_>> = files
         .iter()
         .map(|file| ap::PlanFile {
@@ -235,6 +238,7 @@ fn chat_message(message: CoreChatMessage, tool_outputs: &HashMap<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chatshell_agent_core::attachment_projection::Projection;
 
     fn file_data(name: &str, chars: usize) -> llm::FileData {
         llm::FileData {
