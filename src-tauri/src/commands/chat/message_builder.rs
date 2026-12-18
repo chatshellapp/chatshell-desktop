@@ -14,20 +14,8 @@ use chatshell_agent_core::types::{ChatMessage as CoreChatMessage, MessageRole as
 use std::collections::HashMap;
 
 /// One attachment listed in the manifest sent to the model, with where the
-/// app stored it.
-struct ManifestAttachment {
-    entry: ap::ManifestEntry,
-    /// Attachments-relative storage path (not rendered).
-    storage_path: String,
-}
-
-impl std::ops::Deref for ManifestAttachment {
-    type Target = ap::ManifestEntry;
-
-    fn deref(&self) -> &ap::ManifestEntry {
-        &self.entry
-    }
-}
+/// app stored it (core's projected entry).
+type ManifestAttachment = ap::ProjectedEntry;
 
 pub(crate) use ap::has_text_layer;
 
@@ -37,68 +25,16 @@ fn is_opaque_binary(file: &llm::FileData) -> bool {
     file.bytes.is_some() && !has_text_layer(&file.content)
 }
 
-fn is_pdf(file: &llm::FileData) -> bool {
-    file.media_type.eq_ignore_ascii_case("application/pdf")
-}
-
-fn is_video(file: &llm::FileData) -> bool {
-    file.media_type.to_ascii_lowercase().starts_with("video/")
-}
-
-/// Where data-file attachments are copied so bash can compute over them:
-/// the attachments store itself is a private read root.
-pub(crate) struct BashCopies<'a> {
-    pub attachments_dir: &'a std::path::Path,
-    pub target_dir: &'a std::path::Path,
-}
-
-impl BashCopies<'_> {
-    /// Copy `storage_path` (named `name`) into the target directory, once.
-    fn copy(&self, storage_path: &str, name: &str) -> Option<String> {
-        let source = self.attachments_dir.join(storage_path);
-        let stem = std::path::Path::new(storage_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file");
-        let prefix: String = stem.chars().take(8).collect();
-        let safe_name: String = name
-            .chars()
-            .map(|c| {
-                if c == '/' || c == '\\' || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let target = self.target_dir.join(format!("{prefix}-{safe_name}"));
-        let current = std::fs::metadata(&target).ok().map(|m| m.len());
-        let wanted = std::fs::metadata(&source).ok()?.len();
-        if current != Some(wanted) {
-            std::fs::create_dir_all(self.target_dir).ok()?;
-            if let Err(e) = std::fs::copy(&source, &target) {
-                tracing::warn!("📎 [attachment] Could not copy {} for bash: {}", name, e);
-                return None;
-            }
-        }
-        Some(target.to_string_lossy().into_owned())
-    }
-
-    fn apply(&self, entries: &mut [ManifestAttachment]) {
-        for entry in entries
-            .iter_mut()
-            .filter(|e| ap::is_data_file(&e.entry.name))
-        {
-            entry.entry.bash_path = self.copy(&entry.storage_path, &entry.entry.name);
-        }
-    }
-}
+/// Where data-file attachments are copied so bash can compute over them
+/// (core's [`ap::BashCopies`]).
+pub(crate) use ap::BashCopies;
 
 fn render_attachment_manifest(entries: &[ManifestAttachment]) -> String {
     let entries: Vec<ap::ManifestEntry> = entries.iter().map(|e| e.entry.clone()).collect();
     ap::render_manifest(&entries)
 }
 
+#[cfg(test)]
 fn attachment_projection_plan(files: &[llm::FileData], read_available: bool) -> Vec<Projection> {
     let plan_files: Vec<ap::PlanFile<'_>> = files
         .iter()
@@ -111,87 +47,50 @@ fn attachment_projection_plan(files: &[llm::FileData], read_available: bool) -> 
     ap::plan(&plan_files, read_available)
 }
 
-/// Split the current turn's files into inline content and lazy manifests.
-/// Inlining falls back on the original behavior when the read tool is not
-/// available, or when a large file could not be persisted.
+/// Split the current turn's files into inline content and lazy manifests
+/// (core's [`ap::project_files`]). Inlining falls back on the original
+/// behavior when the read tool is not available, or when a large file
+/// could not be persisted.
 fn project_file_attachments(
     reference: &dyn Fn(&str) -> Option<String>,
     files: &[llm::FileData],
     stored_files: &[Option<StoredFile>],
     read_available: bool,
 ) -> (Vec<llm::FileData>, Vec<ManifestAttachment>) {
-    let plan = attachment_projection_plan(files, read_available);
-    let mut inline = Vec::new();
-    let mut manifest = Vec::new();
-
-    for (index, file) in files.iter().enumerate() {
-        let stored_path = stored_files
-            .get(index)
-            .and_then(|stored| stored.as_ref())
-            .and_then(|stored| reference(&stored.storage_path));
-
-        if plan[index] != Projection::Inline
-            && let Some(path) = stored_path
-        {
-            let binary = file.bytes.as_ref();
-            let preview = match plan[index] {
-                Projection::Head { lines, total_lines } => {
-                    inline.push(llm::FileData {
-                        name: file.name.clone(),
-                        content: ap::head_content(
-                            &file.content,
-                            &path,
-                            is_pdf(file),
-                            lines,
-                            total_lines,
-                        ),
-                        media_type: file.media_type.clone(),
-                        bytes: None,
-                    });
-                    None
-                }
-                _ if is_opaque_binary(file) => None,
-                _ => Some(ap::manifest_preview(&file.name, &file.content)),
-            };
-            manifest.push(ManifestAttachment {
-                entry: ap::ManifestEntry {
-                    name: file.name.clone(),
-                    mime_type: file.media_type.clone(),
-                    size: binary.map(Vec::len).unwrap_or_else(|| file.content.len()) as u64,
-                    path,
-                    preview,
-                    bash_path: None,
-                    note: if is_pdf(file) && is_opaque_binary(file) {
-                        Some(ap::scanned_pdf_note(0))
-                    } else if is_video(file) {
-                        Some(ap::VIDEO_NOTE.to_string())
-                    } else {
-                        None
-                    },
-                },
-                storage_path: stored_files[index]
-                    .as_ref()
-                    .map(|stored| stored.storage_path.clone())
-                    .unwrap_or_default(),
-            });
-            continue;
-        }
-
-        // A binary document the model cannot open would otherwise vanish
-        // from the prompt; say so instead of silently dropping it.
-        if is_opaque_binary(file) {
-            inline.push(llm::FileData {
-                name: file.name.clone(),
-                content: ap::unreadable_document_note(&file.name, &file.media_type),
-                media_type: "text/plain".to_string(),
+    let stored = |index: usize| stored_files.get(index).and_then(|s| s.as_ref());
+    let references: Vec<Option<String>> = (0..files.len())
+        .map(|index| stored(index).and_then(|s| reference(&s.storage_path)))
+        .collect();
+    let project: Vec<ap::ProjectFile<'_>> = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| ap::ProjectFile {
+            name: &file.name,
+            mime_type: &file.media_type,
+            content: &file.content,
+            byte_len: file.bytes.as_ref().map(Vec::len),
+            opaque: is_opaque_binary(file),
+            reference: references[index].as_deref(),
+            storage_path: stored(index).map(|s| s.storage_path.as_str()),
+        })
+        .collect();
+    let (inline, manifest) = ap::project_files(&project, read_available);
+    let inline = inline
+        .into_iter()
+        .map(|part| match part {
+            ap::InlineFile::Keep(index) => files[index].clone(),
+            ap::InlineFile::Text {
+                index,
+                content,
+                mime_type,
+            } => llm::FileData {
+                name: files[index].name.clone(),
+                content,
+                media_type: mime_type,
                 bytes: None,
-            });
-            continue;
-        }
-
-        inline.push(file.clone());
-    }
-
+            },
+        })
+        .collect();
     (inline, manifest)
 }
 
