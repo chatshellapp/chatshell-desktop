@@ -2,16 +2,15 @@
 //! the aux summarizer, then runs the core trigger
 //! (`chatshell_agent_core::compaction::runner`), which estimates the
 //! context from the store and records a snapcompact archive or a soft
-//! summary. The projection helpers live in core too; frame images are
-//! converted to this host's image type here.
+//! summary. The request history's boundary message is built in core
+//! (`request_history`); the snapcompact evals convert frame images to this
+//! host's image type here.
 
 use anyhow::Result;
 use chatshell_agent_core::compaction::runner::{self, CompactionModel};
-use chatshell_agent_core::snapcompact::SnapcompactArchive;
 
-pub use chatshell_agent_core::compaction::runner::{
-    archive_for_projection, parse_archive, summary_message_text,
-};
+#[cfg(test)]
+pub use chatshell_agent_core::compaction::runner::summary_message_text;
 
 use super::AppState;
 use super::aux_models;
@@ -85,7 +84,10 @@ async fn run_post_turn_compaction_inner(state: &AppState, conversation_id: &str)
 }
 
 /// Frame images for the summary message (snapcompact archives).
-pub fn archive_images(archive: &SnapcompactArchive) -> Vec<crate::llm::ImageData> {
+#[cfg(test)]
+pub fn archive_images(
+    archive: &chatshell_agent_core::snapcompact::SnapcompactArchive,
+) -> Vec<crate::llm::ImageData> {
     archive
         .frames
         .iter()
