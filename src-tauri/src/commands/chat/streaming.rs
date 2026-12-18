@@ -133,209 +133,92 @@ pub(crate) async fn handle_agent_streaming(
     // Start with the base system prompt
     let mut effective_system_prompt = system_prompt.clone().unwrap_or_default();
 
-    // Collect all enabled tool IDs from:
-    // 1. Assistant's configured tools
-    // 2. Skill-required tools
-    // 3. Conversation settings (per-conversation overrides)
-    let mut all_enabled_tool_ids: Vec<String> = Vec::new();
-
-    // Collect enabled skills for the catalog (assistant + conversation level)
-    // Instead of injecting full instructions, we build a compact catalog
-    // and let the LLM use the `read` tool to load SKILL.md on demand.
-    struct SkillEntry {
-        name: String,
-        description: Option<String>,
-        path: String,
-    }
-    let mut skill_entries: Vec<SkillEntry> = Vec::new();
-    // `skills.path` is relative to the source root; only skills whose files
-    // are on this device can be offered (a synced skill may still be
-    // fetching).
+    // What the turn offers (builtin tools, MCP servers, skills) follows the
+    // core rule every app shares (ADR 14 decision 6): the assistant's
+    // bindings, the conversation's selection, and the tools kept skills
+    // require. Desktop runs every builtin; a skill is offered when its
+    // files are on this device (a synced skill may still be fetching).
     let skill_roots = crate::skills::roots_from_app(&app).ok();
     let local_skill_md = |skill: &crate::models::Skill| -> Option<String> {
-        let md = skill_roots
+        skill_roots
             .as_ref()?
-            .local_skill_md(&skill.source, &skill.path);
-        if md.is_none() {
-            tracing::info!(
-                "📋 [agent_streaming] Skill '{}' has no files on this device; skipping",
-                skill.name
-            );
-        }
-        md.map(|p| p.to_string_lossy().to_string())
+            .local_skill_md(&skill.source, &skill.path)
+            .map(|p| p.to_string_lossy().to_string())
     };
 
-    if disable_tools {
-        tracing::info!(
-            "🚫 [agent_streaming] Tools disabled (e.g. translation mode); skipping all tool and skill loading"
-        );
-    } else {
-        // Load assistant's configured tools and skills
-        if let Some(ref assistant_id) = assistant_db_id {
-            match state_clone.db.get_assistant_tool_ids(assistant_id).await {
-                Ok(ids) => {
-                    if !ids.is_empty() {
-                        tracing::info!(
-                            "🛠️ [agent_streaming] Assistant has {} configured tool(s)",
-                            ids.len()
-                        );
-                        all_enabled_tool_ids.extend(ids);
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("⚠️ [agent_streaming] Failed to load assistant tools: {}", e);
-                }
-            }
-
-            // Load assistant skills: collect catalog entries + auto-enable required tools
-            match state_clone.db.get_assistant_skill_ids(assistant_id).await {
-                Ok(skill_ids) => {
-                    if !skill_ids.is_empty() {
-                        tracing::info!(
-                            "📋 [agent_streaming] Assistant has {} configured skill(s)",
-                            skill_ids.len()
-                        );
-                    }
-                    for skill_id in &skill_ids {
-                        if let Ok(Some(skill)) = state_clone.db.get_skill(skill_id).await
-                            && skill.offered_to_model()
-                            && let Some(skill_md_path) = local_skill_md(&skill)
-                        {
-                            tracing::info!(
-                                "📋 [agent_streaming] Adding skill '{}' to catalog (path: {})",
-                                skill.name,
-                                skill_md_path
-                            );
-                            skill_entries.push(SkillEntry {
-                                name: skill.name.clone(),
-                                description: skill.description.clone(),
-                                path: skill_md_path,
-                            });
-                            for tool_id in &skill.required_tool_ids {
-                                if !all_enabled_tool_ids.contains(tool_id) {
-                                    tracing::info!(
-                                        "🔧 [agent_streaming] Auto-enabling tool '{}' required by skill '{}'",
-                                        tool_id,
-                                        skill.name
-                                    );
-                                    all_enabled_tool_ids.push(tool_id.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "⚠️ [agent_streaming] Failed to load assistant skills: {}",
-                        e
-                    );
-                }
-            }
-        }
-    }
-
-    // Load conversation-level tool overrides (additive)
     let conv_settings = state_clone
         .db
         .get_conversation_settings(&conversation_id_clone)
         .await
         .ok();
 
-    if !disable_tools {
-        if let Some(ref settings) = conv_settings {
-            for id in &settings.enabled_mcp_server_ids {
-                if !all_enabled_tool_ids.contains(id) {
-                    all_enabled_tool_ids.push(id.clone());
-                }
-            }
-
-            // Load conversation-level skills into catalog
-            if !settings.enabled_skill_ids.is_empty() {
-                tracing::info!(
-                    "📋 [agent_streaming] Conversation has {} enabled skill(s)",
-                    settings.enabled_skill_ids.len()
-                );
-                for skill_id in &settings.enabled_skill_ids {
-                    match state_clone.db.get_skill(skill_id).await {
-                        Ok(Some(skill)) => {
-                            if skill.offered_to_model()
-                                && let Some(skill_md_path) = local_skill_md(&skill)
-                            {
-                                // Avoid duplicates (skill may already be in catalog from assistant)
-                                if !skill_entries.iter().any(|e| e.path == skill_md_path) {
-                                    tracing::info!(
-                                        "📋 [agent_streaming] Adding conversation skill '{}' to catalog",
-                                        skill.name
-                                    );
-                                    skill_entries.push(SkillEntry {
-                                        name: skill.name.clone(),
-                                        description: skill.description.clone(),
-                                        path: skill_md_path,
-                                    });
-                                }
-                                for tool_id in &skill.required_tool_ids {
-                                    if !all_enabled_tool_ids.contains(tool_id) {
-                                        tracing::info!(
-                                            "🔧 [agent_streaming] Auto-enabling tool '{}' required by conversation skill '{}'",
-                                            tool_id,
-                                            skill.name
-                                        );
-                                        all_enabled_tool_ids.push(tool_id.clone());
-                                    }
-                                }
-                            }
-                        }
-                        Ok(None) => {
-                            tracing::warn!(
-                                "⚠️ [agent_streaming] Conversation skill '{}' not found",
-                                skill_id
-                            );
-                        }
-                        Err(e) => {
-                            tracing::warn!(
-                                "⚠️ [agent_streaming] Failed to load conversation skill '{}': {}",
-                                skill_id,
-                                e
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Check model capabilities and strip unsupported features
+    // Check model capabilities: a model without tool use gets no tools.
     let capabilities = state_clone
         .capabilities_cache
         .resolve(&provider_type, &model_id);
 
-    if capabilities.supports_tool_use == Some(false) {
-        if !all_enabled_tool_ids.is_empty() || !skill_entries.is_empty() {
-            tracing::info!(
-                "🚫 [agent_streaming] Model '{}' does not support tool use; skipping {} tool(s) and {} skill(s)",
-                model_id,
-                all_enabled_tool_ids.len(),
-                skill_entries.len()
-            );
-        }
-        all_enabled_tool_ids.clear();
-        skill_entries.clear();
-    }
+    let turn_tools = if disable_tools {
+        tracing::info!(
+            "🚫 [agent_streaming] Tools disabled (e.g. translation mode); skipping all tool and skill loading"
+        );
+        chatshell_agent_core::store::turn_tools::TurnTools::default()
+    } else {
+        state_clone
+            .db
+            .turn_tools(
+                &conversation_id_clone,
+                assistant_db_id.as_deref(),
+                chatshell_agent_core::store::turn_tools::ToolSupport {
+                    builtin_tool_ids: None,
+                    supports_tool_use: capabilities.supports_tool_use,
+                },
+                |skill| {
+                    let local = local_skill_md(skill).is_some();
+                    if !local {
+                        tracing::info!(
+                            "📋 [agent_streaming] Skill '{}' has no files on this device; skipping",
+                            skill.name
+                        );
+                    }
+                    local
+                },
+            )
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    "⚠️ [agent_streaming] Failed to resolve the turn's tools: {}",
+                    e
+                );
+                chatshell_agent_core::store::turn_tools::TurnTools::default()
+            })
+    };
+    tracing::info!(
+        "🛠️ [agent_streaming] Turn offers {} builtin tool(s), {} MCP server(s), {} skill(s)",
+        turn_tools.builtin_tool_ids.len(),
+        turn_tools.mcp_server_ids.len(),
+        turn_tools.skill_ids.len()
+    );
 
     // Build skill tool with embedded catalog (progressive disclosure via tool description)
+    let mut skill_entries: Vec<SkillCatalogEntry> = Vec::new();
+    for skill_id in &turn_tools.skill_ids {
+        if let Ok(Some(skill)) = state_clone.db.get_skill(skill_id).await
+            && let Some(path) = local_skill_md(&skill)
+        {
+            skill_entries.push(SkillCatalogEntry::on_disk(
+                skill.name.clone(),
+                skill.description.clone(),
+                path,
+            ));
+        }
+    }
     if !skill_entries.is_empty() {
-        let catalog: Vec<SkillCatalogEntry> = skill_entries
-            .iter()
-            .map(|e| {
-                SkillCatalogEntry::on_disk(e.name.clone(), e.description.clone(), e.path.clone())
-            })
-            .collect();
-        config = config.with_skill_tool(SkillTool::new(catalog));
+        config = config.with_skill_tool(SkillTool::new(skill_entries.clone()));
     }
 
     // Determine which builtin tools are enabled
-    let web_search_enabled = all_enabled_tool_ids.contains(&BUILTIN_WEB_SEARCH_ID.to_string());
-    let web_fetch_enabled = all_enabled_tool_ids.contains(&BUILTIN_WEB_FETCH_ID.to_string());
+    let web_search_enabled = turn_tools.offers(BUILTIN_WEB_SEARCH_ID);
+    let web_fetch_enabled = turn_tools.offers(BUILTIN_WEB_FETCH_ID);
     // Without a shell (Windows with no PowerShell) the bash tool is not
     // registered (ADR 11 INV-PS-2).
     // (Resolution probes the PowerShell version once per path: blocking.)
@@ -344,15 +227,14 @@ pub(crate) async fn handle_agent_streaming(
     })
     .await
     .unwrap_or(false);
-    let bash_enabled =
-        all_enabled_tool_ids.contains(&BUILTIN_BASH_ID.to_string()) && shell_available;
-    let kill_shell_enabled = all_enabled_tool_ids.contains(&BUILTIN_KILL_SHELL_ID.to_string());
-    let read_enabled = all_enabled_tool_ids.contains(&BUILTIN_READ_ID.to_string());
-    let edit_enabled = all_enabled_tool_ids.contains(&BUILTIN_EDIT_ID.to_string());
-    let write_enabled = all_enabled_tool_ids.contains(&BUILTIN_WRITE_ID.to_string());
-    let grep_enabled = all_enabled_tool_ids.contains(&BUILTIN_GREP_ID.to_string());
-    let glob_enabled = all_enabled_tool_ids.contains(&BUILTIN_GLOB_ID.to_string());
-    let ask_user_enabled = all_enabled_tool_ids.contains(&BUILTIN_ASK_USER_ID.to_string());
+    let bash_enabled = turn_tools.offers(BUILTIN_BASH_ID) && shell_available;
+    let kill_shell_enabled = turn_tools.offers(BUILTIN_KILL_SHELL_ID);
+    let read_enabled = turn_tools.offers(BUILTIN_READ_ID);
+    let edit_enabled = turn_tools.offers(BUILTIN_EDIT_ID);
+    let write_enabled = turn_tools.offers(BUILTIN_WRITE_ID);
+    let grep_enabled = turn_tools.offers(BUILTIN_GREP_ID);
+    let glob_enabled = turn_tools.offers(BUILTIN_GLOB_ID);
+    let ask_user_enabled = turn_tools.offers(BUILTIN_ASK_USER_ID);
 
     if web_search_enabled {
         let search_provider = state_clone.db.get_search_provider().await;
@@ -773,7 +655,7 @@ pub(crate) async fn handle_agent_streaming(
     config = config.with_permission_gate(gate);
 
     // Collect MCP server IDs (non-builtin tools)
-    let mcp_server_ids: Vec<String> = crate::db::tools::mcp_server_ids(&all_enabled_tool_ids);
+    let mcp_server_ids: Vec<String> = turn_tools.mcp_server_ids.clone();
     // Load MCP tools from enabled servers and build McpSchemaTool + McpToolUseTool
     let mcp_tool_name_to_server_name: Arc<HashMap<String, String>> = if !mcp_server_ids.is_empty() {
         // Record the root before connecting, so a server asking during
