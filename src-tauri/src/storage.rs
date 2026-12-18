@@ -215,13 +215,6 @@ pub fn file_exists(app_handle: &tauri::AppHandle, storage_path: &str) -> Result<
     Ok(full_path.exists())
 }
 
-/// Get file size at a storage path
-pub fn get_file_size(app_handle: &tauri::AppHandle, storage_path: &str) -> Result<u64> {
-    let full_path = get_full_path(app_handle, storage_path)?;
-    let metadata = fs::metadata(&full_path)?;
-    Ok(metadata.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

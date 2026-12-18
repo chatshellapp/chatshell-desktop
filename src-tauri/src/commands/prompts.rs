@@ -12,11 +12,6 @@ pub async fn create_prompt(
 }
 
 #[tauri::command]
-pub async fn get_prompt(state: State<'_, AppState>, id: String) -> Result<Option<Prompt>, String> {
-    state.db.get_prompt(&id).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn list_prompts(state: State<'_, AppState>) -> Result<Vec<Prompt>, String> {
     state.db.list_prompts().await.map_err(|e| e.to_string())
 }

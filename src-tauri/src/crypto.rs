@@ -1,42 +1,10 @@
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose};
-use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 use chatshell_agent_core::store::keys;
 
 use crate::keychain;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GeneratedKeyPair {
-    pub public_key: String,
-    pub private_key: String,
-}
-
-/// Generate a new keypair for sync functionality
-pub fn generate_keypair() -> Result<GeneratedKeyPair> {
-    let public_key = chatshell_agent_core::crypto::generate_master_key();
-    let private_key = chatshell_agent_core::crypto::generate_master_key();
-
-    Ok(GeneratedKeyPair {
-        public_key: general_purpose::STANDARD.encode(public_key),
-        private_key: general_purpose::STANDARD.encode(private_key),
-    })
-}
-
-/// Export keypair to JSON string
-pub fn export_keypair(public_key: &str, private_key: &str) -> Result<String> {
-    let keypair = GeneratedKeyPair {
-        public_key: public_key.to_string(),
-        private_key: private_key.to_string(),
-    };
-    Ok(serde_json::to_string(&keypair)?)
-}
-
-/// Import keypair from JSON string
-pub fn import_keypair(json: &str) -> Result<GeneratedKeyPair> {
-    Ok(serde_json::from_str(json)?)
-}
 
 const MASTER_KEY_NAME: &str = "master_encryption_key";
 /// Device-local slot holding the key this device used before the last
@@ -209,25 +177,4 @@ pub fn get_master_key_b64() -> Result<String> {
 pub fn clear_previous_key() {
     keys::clear_previous_key();
     let _ = keychain::delete_secret(PREVIOUS_MASTER_KEY_NAME);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_keypair_generation() {
-        let keypair = generate_keypair().unwrap();
-        assert!(!keypair.public_key.is_empty());
-        assert!(!keypair.private_key.is_empty());
-    }
-
-    #[test]
-    fn test_keypair_export_import() {
-        let keypair = generate_keypair().unwrap();
-        let json = export_keypair(&keypair.public_key, &keypair.private_key).unwrap();
-        let imported = import_keypair(&json).unwrap();
-        assert_eq!(keypair.public_key, imported.public_key);
-        assert_eq!(keypair.private_key, imported.private_key);
-    }
 }

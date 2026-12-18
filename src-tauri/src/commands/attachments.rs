@@ -1,36 +1,12 @@
 use super::AppState;
 use crate::blob_sync;
-use crate::models::{BlobFetchStatus, FileAttachment, UserAttachment};
+use crate::models::BlobFetchStatus;
 use tauri::Manager as _;
 use tauri::State;
 
 // ==========================================================================
 // CATEGORY 1: USER ATTACHMENTS (user-provided files)
 // ==========================================================================
-
-#[tauri::command]
-pub async fn get_message_attachments(
-    state: State<'_, AppState>,
-    message_id: String,
-) -> Result<Vec<UserAttachment>, String> {
-    state
-        .db
-        .get_message_attachments(&message_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn get_file_attachment(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<FileAttachment, String> {
-    state
-        .db
-        .get_file_attachment(&id)
-        .await
-        .map_err(|e| e.to_string())
-}
 
 /// Fetch-on-open blob pass (plan §5): materialize the attachment bytes this
 /// conversation references, newest-first, within the fetch budget. Returns a

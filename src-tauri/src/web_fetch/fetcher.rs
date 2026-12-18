@@ -10,8 +10,8 @@ use futures::future::BoxFuture;
 use tokio::sync::mpsc;
 
 use chatshell_agent_core::web_fetch_chain::{
-    FetchMode as CoreMode, FetchOptions, HtmlRenderer, PageRenderer, fetch_resource,
-    fetch_resources_unordered, obscura_renderer,
+    FetchMode as CoreMode, FetchOptions, HtmlRenderer, PageRenderer, fetch_resources_unordered,
+    obscura_renderer,
 };
 
 use super::headless::fetch_with_headless_browser;
@@ -140,7 +140,7 @@ async fn fetch_web_resource_with_config(
 ) -> FetchedWebResource {
     let (options, tiers) = chain_for(config, max_chars);
     let renderers: Vec<&dyn PageRenderer> = tiers.iter().map(|(_, r)| r.as_ref()).collect();
-    fetch_resource(url, &options, &renderers).await
+    chatshell_agent_core::web_fetch_chain::fetch_resource(url, &options, &renderers).await
 }
 
 /// Fetch several pages at once, sending each result through the channel as

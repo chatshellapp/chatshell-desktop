@@ -1,38 +1,7 @@
 //! Web search commands
 
-use crate::web_search::{SearchProvider, WebSearchResponse};
+use crate::web_search::SearchProvider;
 use ts_rs::TS;
-
-/// Perform a web search using the specified provider
-#[tauri::command]
-pub async fn perform_web_search(
-    query: String,
-    max_results: Option<usize>,
-    provider: Option<String>,
-) -> Result<WebSearchResponse, String> {
-    let max = max_results.unwrap_or(5);
-    let search_provider = provider
-        .as_deref()
-        .and_then(SearchProvider::from_id)
-        .unwrap_or_else(SearchProvider::region_default);
-
-    tracing::info!(
-        "🔍 [perform_web_search] Searching for: {} (max {}, provider: {})",
-        query,
-        max,
-        search_provider.display_name()
-    );
-
-    crate::web_search::search(search_provider, &query, max)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Extract search keywords from user input
-#[tauri::command]
-pub async fn extract_search_keywords(user_input: String) -> Result<String, String> {
-    Ok(crate::web_search::extract_search_keywords(&user_input))
-}
 
 /// Get the list of available search providers
 #[tauri::command]

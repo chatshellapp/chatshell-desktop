@@ -448,21 +448,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Provider commands
             commands::create_provider,
-            commands::get_provider,
             commands::list_providers,
             commands::update_provider,
             commands::delete_provider,
             // Model commands
             commands::create_model,
-            commands::get_model,
-            commands::list_models,
             commands::list_all_models,
             commands::update_model,
             commands::delete_model,
             // Model Parameter Preset commands
             commands::list_model_parameter_presets,
-            commands::get_model_parameter_preset,
-            commands::get_default_model_parameter_preset,
             commands::create_model_parameter_preset,
             commands::update_model_parameter_preset,
             commands::set_default_model_parameter_preset,
@@ -475,7 +470,6 @@ pub fn run() {
             commands::delete_assistant,
             // Prompt commands
             commands::create_prompt,
-            commands::get_prompt,
             commands::list_prompts,
             commands::list_prompts_by_category,
             commands::update_prompt,
@@ -490,8 +484,6 @@ pub fn run() {
             commands::delete_translation_history_entry,
             commands::clear_translation_history,
             // User commands
-            commands::create_user,
-            commands::get_user,
             commands::get_self_user,
             commands::list_users,
             // Conversation commands
@@ -540,20 +532,11 @@ pub fn run() {
             commands::list_recent_reply_senders,
             commands::search_chat_history,
             // User Attachments (files)
-            commands::get_message_attachments,
-            commands::get_file_attachment,
             commands::fetch_conversation_blobs,
             // Context Enrichments (search results, fetch results)
-            commands::get_message_contexts,
-            commands::get_search_result,
             commands::get_search_result_items,
-            commands::get_fetch_result,
-            commands::get_fetch_results_by_source,
             commands::get_fetch_results_by_message,
             // Process Steps (thinking, decisions, tool calls)
-            commands::get_message_steps,
-            commands::get_thinking_step,
-            commands::get_search_decision,
             // Combined resources
             commands::get_message_resources,
             commands::get_message_resources_batch,
@@ -591,9 +574,6 @@ pub fn run() {
             commands::get_today_log_paths,
             commands::set_log_max_total_mb,
             // Crypto commands
-            commands::generate_keypair,
-            commands::export_keypair,
-            commands::import_keypair,
             commands::is_keychain_available,
             // Model fetching commands
             commands::fetch_provider_models,
@@ -608,13 +588,10 @@ pub fn run() {
             commands::regenerate_message,
             commands::stop_generation,
             // Web search commands
-            commands::chat::web_search::perform_web_search,
-            commands::chat::web_search::extract_search_keywords,
             commands::chat::web_search::get_search_providers,
             // MCP commands
             commands::create_mcp_server,
             commands::list_mcp_servers,
-            commands::get_mcp_server,
             commands::update_mcp_server,
             commands::delete_mcp_server,
             commands::toggle_mcp_server,
@@ -634,7 +611,6 @@ pub fn run() {
             commands::test_mcp_stdio_connection,
             commands::disconnect_mcp_server,
             commands::list_mcp_server_tools,
-            commands::get_conversation_mcp_servers,
             commands::start_mcp_oauth,
             commands::complete_mcp_oauth,
             commands::check_mcp_oauth_status,
@@ -643,9 +619,6 @@ pub fn run() {
             commands::probe_mcp_endpoint,
             // Skill commands
             commands::list_skills,
-            commands::get_skill,
-            commands::create_skill,
-            commands::update_skill,
             commands::delete_skill,
             commands::toggle_skill,
             commands::set_all_skills_enabled,

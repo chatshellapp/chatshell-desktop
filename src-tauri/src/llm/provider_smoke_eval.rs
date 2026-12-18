@@ -86,7 +86,7 @@
 //! - `CHATSHELL_SMOKE_API_KEY`    optional; default `smoke-key` for the mock
 //! - `CHATSHELL_SMOKE_API_STYLE`  optional; default `chat_completions`
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 
 use super::tools::VisionModelResponder;
 use super::{ChatMessage, call_provider};

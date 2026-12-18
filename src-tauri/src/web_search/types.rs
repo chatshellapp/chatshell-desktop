@@ -1,28 +1,8 @@
 //! Common types for web search functionality
 
-use serde::{Deserialize, Serialize};
-
 #[cfg(test)]
 use chatshell_agent_core::store::search_provider::CN_TIMEZONES;
 pub use chatshell_agent_core::store::search_provider::SearchProvider;
-
-/// A single search result item
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SearchResultItem {
-    pub title: String,
-    pub url: String,
-    pub snippet: String,
-}
-
-/// Generic response from web search (works for all providers)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WebSearchResponse {
-    pub query: String,
-    pub results: Vec<SearchResultItem>,
-    pub total_results: usize,
-    pub searched_at: String,
-    pub provider: SearchProvider,
-}
 
 #[cfg(test)]
 mod tests {
@@ -142,55 +122,5 @@ mod tests {
         assert!(serde_json::from_str::<SearchProvider>("\"DuckDuckGo\"").is_err());
         assert!(serde_json::from_str::<SearchProvider>("\"google\"").is_err());
         assert!(serde_json::from_str::<SearchProvider>("null").is_err());
-    }
-
-    // ---- response payloads ----
-
-    fn sample_item() -> SearchResultItem {
-        SearchResultItem {
-            title: "Rust".to_string(),
-            url: "https://www.rust-lang.org/".to_string(),
-            snippet: "A language empowering everyone".to_string(),
-        }
-    }
-
-    #[test]
-    fn search_result_item_serde_roundtrip() {
-        let item = sample_item();
-        let parsed: SearchResultItem =
-            serde_json::from_str(&serde_json::to_string(&item).unwrap()).unwrap();
-        assert_eq!(parsed.title, item.title);
-        assert_eq!(parsed.url, item.url);
-        assert_eq!(parsed.snippet, item.snippet);
-        // Missing a required field is an error, not a default.
-        assert!(serde_json::from_str::<SearchResultItem>(r#"{"title": "t"}"#).is_err());
-    }
-
-    #[test]
-    fn web_search_response_serde_roundtrip() {
-        let response = WebSearchResponse {
-            query: "rust async".to_string(),
-            results: vec![sample_item()],
-            total_results: 1,
-            searched_at: "2026-10-20T00:00:00Z".to_string(),
-            provider: SearchProvider::Yahoo,
-        };
-        let parsed: WebSearchResponse =
-            serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
-        assert_eq!(parsed.query, "rust async");
-        assert_eq!(parsed.total_results, 1);
-        assert_eq!(parsed.searched_at, "2026-10-20T00:00:00Z");
-        assert_eq!(parsed.provider, SearchProvider::Yahoo);
-        assert_eq!(parsed.results.len(), 1);
-        assert_eq!(parsed.results[0].url, "https://www.rust-lang.org/");
-
-        // Malformed provider identifier is an error.
-        let bad_provider = serde_json::to_string(&response)
-            .unwrap()
-            .replace("yahoo", "altavista");
-        assert!(serde_json::from_str::<WebSearchResponse>(&bad_provider).is_err());
-        // Missing required field is an error.
-        let missing = r#"{"query": "q", "results": [], "total_results": 0, "searched_at": "t"}"#;
-        assert!(serde_json::from_str::<WebSearchResponse>(missing).is_err());
     }
 }

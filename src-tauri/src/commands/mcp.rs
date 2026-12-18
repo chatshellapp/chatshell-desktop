@@ -264,12 +264,6 @@ pub async fn list_mcp_servers(state: State<'_, AppState>) -> Result<Vec<Tool>, S
     state.db.list_tools().await.map_err(|e| e.to_string())
 }
 
-/// Get a specific MCP server
-#[tauri::command]
-pub async fn get_mcp_server(state: State<'_, AppState>, id: String) -> Result<Tool, String> {
-    state.db.get_tool(&id).await.map_err(|e| e.to_string())
-}
-
 /// Update an MCP server configuration
 #[tauri::command]
 pub async fn update_mcp_server(
@@ -479,29 +473,6 @@ pub async fn list_mcp_server_tools(
             description: t.description.map(|d| d.to_string()),
         })
         .collect())
-}
-
-/// Get MCP servers enabled for a conversation
-#[tauri::command]
-pub async fn get_conversation_mcp_servers(
-    state: State<'_, AppState>,
-    conversation_id: String,
-) -> Result<Vec<Tool>, String> {
-    let settings = state
-        .db
-        .get_conversation_settings(&conversation_id)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if settings.enabled_mcp_server_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    state
-        .db
-        .get_tools_by_ids(&settings.enabled_mcp_server_ids)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 // --- OAuth commands ---

@@ -1,5 +1,5 @@
 use super::AppState;
-use crate::models::{CreateSkillRequest, Skill};
+use crate::models::Skill;
 use crate::skills::{
     BlobAccess, EXTERNAL_SKILL_SOURCES, ReconcileReport, SOURCE_BUILTIN, SOURCE_USER,
     ScanDirectory, SkillRoots,
@@ -18,17 +18,6 @@ pub async fn list_skills(
     Ok(with_local_paths(skills, &roots))
 }
 
-#[tauri::command]
-pub async fn get_skill(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-    id: String,
-) -> Result<Option<Skill>, String> {
-    let roots = SkillRoots::from_app(&app)?;
-    let skill = state.db.get_skill(&id).await.map_err(|e| e.to_string())?;
-    Ok(skill.map(|s| with_local_path(s, &roots)))
-}
-
 /// Fill `local_path` for skills whose files are present on this device.
 pub fn with_local_paths(skills: Vec<Skill>, roots: &SkillRoots) -> Vec<Skill> {
     skills
@@ -42,37 +31,6 @@ pub fn with_local_path(mut skill: Skill, roots: &SkillRoots) -> Skill {
         .local_skill_md(&skill.source, &skill.path)
         .and_then(|md| md.parent().map(|d| d.to_string_lossy().to_string()));
     skill
-}
-
-#[tauri::command]
-pub async fn create_skill(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-    req: CreateSkillRequest,
-) -> Result<Skill, String> {
-    let roots = SkillRoots::from_app(&app)?;
-    let skill = state
-        .db
-        .create_skill(req)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(with_local_path(skill, &roots))
-}
-
-#[tauri::command]
-pub async fn update_skill(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-    id: String,
-    req: CreateSkillRequest,
-) -> Result<Skill, String> {
-    let roots = SkillRoots::from_app(&app)?;
-    let skill = state
-        .db
-        .update_skill(&id, req)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(with_local_path(skill, &roots))
 }
 
 /// Delete one of ChatShell's own skills: its folder moves to the skills

@@ -15,14 +15,6 @@ pub async fn create_provider(
 }
 
 #[tauri::command]
-pub async fn get_provider(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Option<Provider>, String> {
-    state.db.get_provider(&id).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn list_providers(state: State<'_, AppState>) -> Result<Vec<Provider>, String> {
     state.db.list_providers().await.map_err(|e| e.to_string())
 }

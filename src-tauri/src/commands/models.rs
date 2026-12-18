@@ -11,16 +11,6 @@ pub async fn create_model(
 }
 
 #[tauri::command]
-pub async fn get_model(state: State<'_, AppState>, id: String) -> Result<Option<Model>, String> {
-    state.db.get_model(&id).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<Model>, String> {
-    state.db.list_models().await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn list_all_models(state: State<'_, AppState>) -> Result<Vec<Model>, String> {
     state.db.list_all_models().await.map_err(|e| e.to_string())
 }
