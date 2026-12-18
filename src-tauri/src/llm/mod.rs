@@ -12,7 +12,6 @@ pub mod models;
 pub mod permission;
 #[cfg(test)]
 mod provider_smoke_eval;
-pub mod references;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod tool_progress;

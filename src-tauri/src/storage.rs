@@ -129,7 +129,7 @@ pub fn file_history_dir<R: tauri::Runtime>(
 
 /// Model-facing reference for a stored attachment:
 /// `attachment://<file name>`. The read tool resolves it through the
-/// conversation-scoped resolver (`llm::references`); absolute app-data
+/// conversation-scoped resolver (core `tools::conversation_references`); absolute app-data
 /// paths never reach the model.
 pub fn attachment_reference(storage_path: &str) -> Option<String> {
     let name = std::path::Path::new(storage_path).file_name()?.to_str()?;

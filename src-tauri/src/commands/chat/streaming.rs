@@ -13,6 +13,7 @@ use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
 use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
 use chatshell_agent_core::conversation::request::RequestEvent;
 use chatshell_agent_core::conversation::session::{AgentBuild, AgentTurn, EventMap, SessionEvent};
+use chatshell_agent_core::tools::conversation_references::ConversationReferences;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -479,8 +480,8 @@ pub(crate) async fn handle_agent_streaming(
         // reads them through conversation-scoped `attachment://` references.
         match crate::storage::get_attachments_dir(&app) {
             Ok(attachments_dir) => {
-                let mut references = crate::llm::references::ConversationReferences::new(
-                    state_clone.db.clone(),
+                let mut references = ConversationReferences::new(
+                    (*state_clone.db).clone(),
                     conversation_id_clone.clone(),
                     attachments_dir,
                 );
