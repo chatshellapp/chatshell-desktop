@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react'
 import { useStreamingState } from './hooks/useStreamingState'
 import { ChatMessage } from '@/components/chat-message'
+import { CitationSourcesContext } from '@/components/markdown-content'
+import { citationSources } from '@/lib/citations'
 import {
   AttachmentPreview,
   ImageLightbox,
@@ -94,6 +96,10 @@ export function StreamingMessage({
 
   // Sort tool calls by order for proper display
   const sortedToolCalls = Object.values(streamingToolCalls).sort((a, b) => a.order - b.order)
+  const citations = useMemo(
+    () => citationSources(Object.values(streamingToolCalls)),
+    [streamingToolCalls]
+  )
 
   // Check if we have interleaved content (tool calls with content or reasoning before them)
   const hasInterleavedContent =
@@ -314,35 +320,37 @@ export function StreamingMessage({
     ) : null
 
   return (
-    <ChatMessage
-      key={isWaitingForAI ? 'waiting' : 'streaming'}
-      role="assistant"
-      content={contentWithImages}
-      timestamp={t('now')}
-      displayName={info.displayName}
-      senderType={info.senderType}
-      modelLogo={info.modelLogo}
-      assistantLogo={info.assistantLogo}
-      avatarBg={info.avatarBg}
-      avatarText={info.avatarText}
-      assistantName={info.assistantName}
-      assistantRole={info.assistantRole}
-      assistantDescription={info.assistantDescription}
-      assistantModelName={info.assistantModelName}
-      assistantModelId={info.assistantModelId}
-      userMessageAlign={CHAT_CONFIG.userMessageAlign}
-      userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
-      isLoading={isWaitingForAI}
-      // The waiting state lives in the turn header above
-      loadingContent={isWaitingForAI ? <></> : undefined}
-      isStreaming={isStreaming}
-      showStreamingIndicator={isWritingText}
-      headerContent={streamingHeaderContent}
-      footerContent={streamingImagesContent}
-      onCopy={onCopy}
-      onExportAll={onExportAll}
-      onExportConversation={onExportConversation}
-      onExportMessage={onExportMessage}
-    />
+    <CitationSourcesContext.Provider value={citations}>
+      <ChatMessage
+        key={isWaitingForAI ? 'waiting' : 'streaming'}
+        role="assistant"
+        content={contentWithImages}
+        timestamp={t('now')}
+        displayName={info.displayName}
+        senderType={info.senderType}
+        modelLogo={info.modelLogo}
+        assistantLogo={info.assistantLogo}
+        avatarBg={info.avatarBg}
+        avatarText={info.avatarText}
+        assistantName={info.assistantName}
+        assistantRole={info.assistantRole}
+        assistantDescription={info.assistantDescription}
+        assistantModelName={info.assistantModelName}
+        assistantModelId={info.assistantModelId}
+        userMessageAlign={CHAT_CONFIG.userMessageAlign}
+        userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
+        isLoading={isWaitingForAI}
+        // The waiting state lives in the turn header above
+        loadingContent={isWaitingForAI ? <></> : undefined}
+        isStreaming={isStreaming}
+        showStreamingIndicator={isWritingText}
+        headerContent={streamingHeaderContent}
+        footerContent={streamingImagesContent}
+        onCopy={onCopy}
+        onExportAll={onExportAll}
+        onExportConversation={onExportConversation}
+        onExportMessage={onExportMessage}
+      />
+    </CitationSourcesContext.Provider>
   )
 }

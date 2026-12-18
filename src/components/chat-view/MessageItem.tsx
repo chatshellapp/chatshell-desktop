@@ -1,4 +1,4 @@
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import { SiblingNavigator } from '@/components/chat-view/SiblingNavigator'
 import { invoke } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
@@ -13,7 +13,8 @@ import {
 import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
 import { ProducedFilesRow } from './ProducedFilesRow'
 import { deriveProducedFiles } from '@/lib/produced-files'
-import { MarkdownContent } from '@/components/markdown-content'
+import { CitationSourcesContext, MarkdownContent } from '@/components/markdown-content'
+import { citationSources } from '@/lib/citations'
 import type { Message, ContextEnrichment, ProcessStep, UrlStatus } from '@/types'
 import { isContentBlock, isThinkingStep, isToolCall, getDisplayOrder } from '@/types/process-step'
 import type { MessageResources } from '@/types/message-resources'
@@ -200,6 +201,11 @@ export const MessageItem = memo(function MessageItem({
 
   // Check if we have content blocks for interleaved display
   const hasContentBlocks = resources.steps.some(isContentBlock)
+  // The web results this reply can cite ([cite:id] markers in its text).
+  const citations = useMemo(
+    () => citationSources(resources.steps.filter(isToolCall)),
+    [resources.steps]
+  )
 
   // Get steps that should be displayed in order (thinking, tool calls, content blocks)
   // At same display_order, thinking steps appear before content blocks
@@ -466,48 +472,50 @@ export const MessageItem = memo(function MessageItem({
         containIntrinsicSize: `auto ${rowExtentEstimate(message.content)}px`,
       }}
     >
-      <ChatMessage
-        role={role}
-        content={hasContentBlocks ? '' : message.content}
-        timestamp={formatTimestamp(message.created_at)}
-        displayName={info.displayName}
-        senderType={info.senderType}
-        modelLogo={info.modelLogo}
-        assistantLogo={info.assistantLogo}
-        avatarBg={info.avatarBg}
-        avatarText={info.avatarText}
-        assistantName={info.assistantName}
-        assistantRole={info.assistantRole}
-        assistantDescription={info.assistantDescription}
-        assistantModelName={info.assistantModelName}
-        assistantModelId={info.assistantModelId}
-        userMessageAlign={CHAT_CONFIG.userMessageAlign}
-        userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
-        headerContent={headerContent}
-        headerExtras={
-          isAssistantMessage && message.conversation_id ? (
-            <SiblingNavigator conversationId={message.conversation_id} messageId={message.id} />
-          ) : undefined
-        }
-        footerContent={footerContent}
-        userAfterContent={userAfterContent}
-        onCopyOverride={
-          assistantImageAttachments.length > 0
-            ? handleCopyImage
-            : hasContentBlocks
-              ? handleCopyContentBlocks
-              : undefined
-        }
-        onCopy={onCopy}
-        onRevert={handleRevertClick}
-        onDeleteFromHere={handleDeleteFromHereClick}
-        onRegenerate={isAssistantMessage ? handleRegenerateClick : undefined}
-        onFork={handleForkClick}
-        onDownloadMarkdown={handleDownloadMarkdown}
-        onExportAll={onExportAll}
-        onExportConversation={handleExportConversationClick}
-        onExportMessage={handleExportMessageClick}
-      />
+      <CitationSourcesContext.Provider value={citations}>
+        <ChatMessage
+          role={role}
+          content={hasContentBlocks ? '' : message.content}
+          timestamp={formatTimestamp(message.created_at)}
+          displayName={info.displayName}
+          senderType={info.senderType}
+          modelLogo={info.modelLogo}
+          assistantLogo={info.assistantLogo}
+          avatarBg={info.avatarBg}
+          avatarText={info.avatarText}
+          assistantName={info.assistantName}
+          assistantRole={info.assistantRole}
+          assistantDescription={info.assistantDescription}
+          assistantModelName={info.assistantModelName}
+          assistantModelId={info.assistantModelId}
+          userMessageAlign={CHAT_CONFIG.userMessageAlign}
+          userMessageShowBackground={CHAT_CONFIG.userMessageShowBackground}
+          headerContent={headerContent}
+          headerExtras={
+            isAssistantMessage && message.conversation_id ? (
+              <SiblingNavigator conversationId={message.conversation_id} messageId={message.id} />
+            ) : undefined
+          }
+          footerContent={footerContent}
+          userAfterContent={userAfterContent}
+          onCopyOverride={
+            assistantImageAttachments.length > 0
+              ? handleCopyImage
+              : hasContentBlocks
+                ? handleCopyContentBlocks
+                : undefined
+          }
+          onCopy={onCopy}
+          onRevert={handleRevertClick}
+          onDeleteFromHere={handleDeleteFromHereClick}
+          onRegenerate={isAssistantMessage ? handleRegenerateClick : undefined}
+          onFork={handleForkClick}
+          onDownloadMarkdown={handleDownloadMarkdown}
+          onExportAll={onExportAll}
+          onExportConversation={handleExportConversationClick}
+          onExportMessage={handleExportMessageClick}
+        />
+      </CitationSourcesContext.Provider>
     </div>
   )
 }, messageItemPropsEqual)

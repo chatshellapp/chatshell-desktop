@@ -1,5 +1,6 @@
 // Re-export everything from the markdown-content directory
 export {
+  CitationSourcesContext,
   MarkdownContent,
   CodeBlock,
   MermaidBlock,

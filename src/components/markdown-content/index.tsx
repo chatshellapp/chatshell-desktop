@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useContext, useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -12,6 +12,8 @@ import { escapeNonMathDollars } from './math-dollars'
 import { repairSvgFences } from '@/lib/svg-figure'
 import remarkHtmlAsText from './remark-html-as-text'
 import { markdownSanitizeSchema } from './sanitize-schema'
+import { linkCitations } from '@/lib/citations'
+import { CitationSourcesContext } from './citation-context'
 import type { MarkdownContentProps } from './types'
 import type { Components } from 'react-markdown'
 
@@ -27,6 +29,11 @@ export const MarkdownContent = memo(function MarkdownContent({
   rawHtml = true,
 }: MarkdownContentProps) {
   const markdownComponents = useMarkdownComponents({ compact, flat }) as unknown as Components
+  const citations = useContext(CitationSourcesContext)
+  const shown = useMemo(
+    () => (citations ? linkCitations(content, citations) : content),
+    [content, citations]
+  )
 
   return (
     <div className={className}>
@@ -41,13 +48,14 @@ export const MarkdownContent = memo(function MarkdownContent({
       >
         {/* Fences first: the dollar escaping skips code blocks, and an open
             svg fence would hide the rest of the reply inside one. */}
-        {escapeNonMathDollars(repairSvgFences(content))}
+        {escapeNonMathDollars(repairSvgFences(shown))}
       </ReactMarkdown>
     </div>
   )
 })
 
 // Re-export components and types
+export { CitationSourcesContext } from './citation-context'
 export { CodeBlock } from './code-block'
 export { MermaidBlock } from './mermaid-block'
 export { SvgFigureBlock } from './svg-figure-block'
