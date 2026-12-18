@@ -105,3 +105,48 @@ export function grepFilePaths(output: string): string[] {
 function looksLikeBarePath(line: string): boolean {
   return !/\s/.test(line) && (line.includes('/') || /\.[A-Za-z0-9]+$/.test(line))
 }
+
+export interface WebSearchResultItem {
+  title: string
+  url: string
+  snippet: string
+}
+
+export interface ParsedWebSearchOutput {
+  query: string
+  /** The engine that served the results */
+  engine: string
+  /** Which engines failed before it, when any did */
+  note: string | null
+  results: WebSearchResultItem[]
+}
+
+/**
+ * Parse the JSON `web_search` writes (chatshell-agent core
+ * `tools::web::SearchOutput`). Returns null for anything else, such as the
+ * markdown older conversations stored, which renders as markdown instead.
+ */
+export function parseWebSearchOutput(output: string): ParsedWebSearchOutput | null {
+  let value: unknown
+  try {
+    value = JSON.parse(output)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  if (!Array.isArray(record.results)) return null
+  const text = (field: unknown) => (typeof field === 'string' ? field : '')
+  return {
+    query: text(record.query),
+    engine: text(record.engine),
+    note: typeof record.note === 'string' ? record.note : null,
+    results: record.results
+      .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+      .map((item) => ({
+        title: text(item.title),
+        url: text(item.url),
+        snippet: text(item.snippet),
+      })),
+  }
+}

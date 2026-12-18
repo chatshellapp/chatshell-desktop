@@ -4,6 +4,7 @@ import {
   isReadGap,
   countGrepMatches,
   grepFilePaths,
+  parseWebSearchOutput,
 } from '@/lib/tool-output-parse'
 
 describe('parseReadOutput', () => {
@@ -63,5 +64,34 @@ describe('grepFilePaths', () => {
 
   it('ignores separators', () => {
     expect(grepFilePaths('--\nsrc/x.ts:1:x')).toEqual(['src/x.ts'])
+  })
+})
+
+describe('parseWebSearchOutput', () => {
+  it('reads the JSON web_search writes', () => {
+    const output = JSON.stringify({
+      query: 'rust',
+      engine: 'DuckDuckGo',
+      note: 'Earlier engines returned nothing: Bing (blocked).',
+      results: [{ title: 'Rust', url: 'https://www.rust-lang.org/', snippet: 'A language.' }],
+    })
+    expect(parseWebSearchOutput(output)).toEqual({
+      query: 'rust',
+      engine: 'DuckDuckGo',
+      note: 'Earlier engines returned nothing: Bing (blocked).',
+      results: [{ title: 'Rust', url: 'https://www.rust-lang.org/', snippet: 'A language.' }],
+    })
+  })
+
+  it('leaves older markdown output and malformed JSON to the markdown renderer', () => {
+    expect(parseWebSearchOutput('## Search Results for: "rust"\n\n### 1. Rust')).toBeNull()
+    expect(parseWebSearchOutput('{"query": "rust"}')).toBeNull()
+    expect(parseWebSearchOutput('null')).toBeNull()
+  })
+
+  it('skips malformed result entries and defaults missing fields', () => {
+    const parsed = parseWebSearchOutput('{"results": [null, {"url": "https://a.example"}]}')
+    expect(parsed?.note).toBeNull()
+    expect(parsed?.results).toEqual([{ title: '', url: 'https://a.example', snippet: '' }])
   })
 })

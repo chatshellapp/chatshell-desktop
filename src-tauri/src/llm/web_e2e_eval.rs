@@ -107,12 +107,13 @@ mod tests {
             "web_search E2E output (first 500 chars): {}",
             &output[..output.len().min(500)]
         );
+        let results = chatshell_agent_core::tools::web::parse_search_output(&output);
         assert!(
-            output.contains("## Search Results for:"),
-            "results must render in the tool's markdown format: {output}"
+            output.trim_start().starts_with('{'),
+            "results must come back as the tool's JSON: {output}"
         );
         assert!(
-            output.contains("**URL:** http"),
+            results.iter().any(|r| r.url.starts_with("http")),
             "at least one result with an http(s) URL must come back: {output}"
         );
     }

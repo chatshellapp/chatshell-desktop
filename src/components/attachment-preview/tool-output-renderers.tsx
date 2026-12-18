@@ -12,6 +12,8 @@ import {
   isReadGap,
   countGrepMatches,
   grepFilePaths,
+  parseWebSearchOutput,
+  type WebSearchResultItem,
 } from '@/lib/tool-output-parse'
 
 function useCopyButton(text: string) {
@@ -188,8 +190,10 @@ interface ToolOutputProps {
 }
 
 export function WebSearchOutput({ toolInput, toolOutput }: ToolOutputProps) {
+  const { t } = useTranslation('tools')
   const query = safeParseField(toolInput, 'query') || ''
   const output = toolOutput || ''
+  const parsed = useMemo(() => parseWebSearchOutput(output), [output])
 
   return (
     <div className="space-y-1">
@@ -199,11 +203,50 @@ export function WebSearchOutput({ toolInput, toolOutput }: ToolOutputProps) {
           {output && <CopyButton text={output} />}
         </div>
       )}
-      {output && (
-        <div className="max-h-60 overflow-y-auto rounded bg-muted/30 p-2">
-          <MarkdownContent content={output} flat className="text-xs text-foreground/80" />
+      {parsed ? (
+        <div className="max-h-60 overflow-y-auto rounded bg-muted/30 p-2 space-y-2">
+          {parsed.note && <div className="text-xs text-muted-foreground/70">{parsed.note}</div>}
+          {parsed.results.length === 0 ? (
+            <div className="text-xs text-muted-foreground/70">{t('webSearch.noResults')}</div>
+          ) : (
+            parsed.results.map((result, index) => (
+              <WebSearchResultRow
+                key={`${index}-${result.url}`}
+                index={index + 1}
+                result={result}
+              />
+            ))
+          )}
         </div>
+      ) : (
+        output && (
+          // Older conversations stored the results as markdown.
+          <div className="max-h-60 overflow-y-auto rounded bg-muted/30 p-2">
+            <MarkdownContent content={output} flat className="text-xs text-foreground/80" />
+          </div>
+        )
       )}
+    </div>
+  )
+}
+
+function WebSearchResultRow({ index, result }: { index: number; result: WebSearchResultItem }) {
+  const title = result.title || result.url
+  return (
+    <div className="min-w-0 text-xs">
+      <button
+        onClick={(e) => {
+          e.stopPropagation()
+          if (result.url) openUrl(result.url)
+        }}
+        className="text-left font-medium text-foreground/90 hover:underline"
+      >
+        {index}. {title}
+      </button>
+      {result.url && (
+        <div className="text-muted-foreground/50 font-mono truncate">{result.url}</div>
+      )}
+      {result.snippet && <div className="text-foreground/70 line-clamp-3">{result.snippet}</div>}
     </div>
   )
 }

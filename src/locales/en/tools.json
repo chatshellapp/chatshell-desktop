@@ -8,6 +8,9 @@
   "copyButton": {
     "copy": "Copy"
   },
+  "webSearch": {
+    "noResults": "No results."
+  },
   "webFetch": {
     "openInBrowser": "Open in browser"
   },

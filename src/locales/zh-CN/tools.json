@@ -8,6 +8,9 @@
   "copyButton": {
     "copy": "复制"
   },
+  "webSearch": {
+    "noResults": "没有结果。"
+  },
   "webFetch": {
     "openInBrowser": "在浏览器中打开"
   },
