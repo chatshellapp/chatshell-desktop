@@ -238,7 +238,7 @@ pub async fn run_skill_reconcile(
     if report.needs_unlock
         && let Ok(app_data_dir) = app.path().app_data_dir()
     {
-        crate::sync_crypto_state::enter_needs_unlock(&app_data_dir);
+        crate::sync_crypto_state::content_keys(&app_data_dir).enter_needs_unlock();
         use tauri::Emitter;
         if let Err(err) = app.emit("sync-locked", ()) {
             tracing::warn!("Failed to emit sync-locked: {err}");

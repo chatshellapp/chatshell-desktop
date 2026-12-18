@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::blob_sync;
-use crate::sync_crypto_state::{self, CkResolution};
+use crate::sync_crypto_state;
+use chatshell_agent_core::sync_key::KeyResolution as CkResolution;
 use tauri::Manager as _;
 
 pub use chatshell_agent_core::sync::{SyncEngine, SyncOutcome};
@@ -174,8 +175,8 @@ impl SyncWiring {
     /// when the passphrase rung is reached; silent otherwise — Keychain
     /// propagation delay is normal, and the tick's cadence is the backoff.
     pub fn ensure_engine(&self, app: &tauri::AppHandle, slot: &SyncEngineHandle) {
-        let settings = sync_crypto_state::load_settings(&self.app_data_dir);
-        if !settings.enabled {
+        let keys = sync_crypto_state::content_keys(&self.app_data_dir);
+        if !keys.records().enabled {
             return;
         }
         let Some((cloud_dir, reason)) = resolve_sync_target(&self.app_data_dir) else {
@@ -194,7 +195,7 @@ impl SyncWiring {
         {
             return;
         }
-        match sync_crypto_state::resolve_content_key(&self.app_data_dir, &cloud_dir, &settings) {
+        match keys.resolve(Some(&cloud_dir)) {
             CkResolution::Ready(crypto) => match self.install_engine(slot, cloud_dir, crypto) {
                 Ok(()) => tracing::info!("Snapshot sync enabled ({reason})"),
                 Err(err) => tracing::warn!("Snapshot sync disabled: {err}"),
@@ -306,13 +307,14 @@ pub async fn run_sync_pass(
         && let Some(engine) = guard.as_ref()
         && let Some(crypto) = engine.crypto()
     {
-        let _ = sync_crypto_state::persist_chain(&app_data_dir, crypto);
+        let _ = sync_crypto_state::content_keys(&app_data_dir)
+            .persist_chain_bytes(&crypto.encode_state());
     }
 
     // A completed pass clears the surfaced failure latch (Settings drops
     // the error row; the escape hatches stay available anyway).
     if let Ok(app_data_dir) = app.path().app_data_dir() {
-        sync_crypto_state::clear_pass_error(&app_data_dir);
+        sync_crypto_state::content_keys(&app_data_dir).clear_pass_error();
     }
 
     if outcome.rows_merged > 0 {
@@ -516,7 +518,8 @@ pub async fn run_forced_publish(
                 && let Some(engine) = guard.as_ref()
                 && let Some(crypto) = engine.crypto()
             {
-                let _ = sync_crypto_state::persist_chain(&app_data_dir, crypto);
+                let _ = sync_crypto_state::content_keys(&app_data_dir)
+                    .persist_chain_bytes(&crypto.encode_state());
             }
             tracing::info!("Sync force-published the local state");
             Ok(())
@@ -541,7 +544,7 @@ async fn handle_pass_error(
         tracing::warn!("Sync content key rejected by the cloud artifact: {err:#}");
         if let Ok(app_data_dir) = app.path().app_data_dir() {
             engine.lock().ok().and_then(|mut guard| guard.take());
-            sync_crypto_state::enter_needs_unlock(&app_data_dir);
+            sync_crypto_state::content_keys(&app_data_dir).enter_needs_unlock();
             if let Err(emit_err) = app.emit("sync-locked", ()) {
                 tracing::warn!("Failed to emit sync-locked: {emit_err}");
             }
@@ -550,7 +553,7 @@ async fn handle_pass_error(
     }
     tracing::error!("Sync pass failed: {err:#}");
     if let Ok(app_data_dir) = app.path().app_data_dir() {
-        sync_crypto_state::record_pass_error(&app_data_dir, &format!("{err:#}"));
+        sync_crypto_state::content_keys(&app_data_dir).record_pass_error(&format!("{err:#}"));
     }
     if let Err(emit_err) = app.emit("sync-error", format!("{err:#}")) {
         tracing::warn!("Failed to emit sync-error: {emit_err}");

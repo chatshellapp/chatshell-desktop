@@ -53,7 +53,7 @@ pub async fn fetch_conversation_blobs(
     .map_err(|e| e.to_string())?;
     if outcome.needs_unlock {
         let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        crate::sync_crypto_state::enter_needs_unlock(&app_data_dir);
+        crate::sync_crypto_state::content_keys(&app_data_dir).enter_needs_unlock();
         use tauri::Emitter;
         if let Err(err) = app.emit("sync-locked", ()) {
             tracing::warn!("Failed to emit sync-locked: {err}");

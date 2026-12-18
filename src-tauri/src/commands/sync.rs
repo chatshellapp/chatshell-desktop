@@ -94,6 +94,18 @@ impl SyncCommandError {
         }
     }
 
+    fn map_unlock(err: chatshell_agent_core::sync_keys::UnlockError) -> Self {
+        use chatshell_agent_core::sync_keys::UnlockError;
+        match err {
+            UnlockError::WrongPassphrase => Self {
+                code: SyncErrorCode::WrongPassphrase,
+                message: "wrong passphrase".into(),
+            },
+            UnlockError::Crypto(err) => Self::map_crypto(&err.into(), "Unlock failed"),
+            other => Self::failed("Unlock failed", other),
+        }
+    }
+
     fn failed(context: &str, detail: impl std::fmt::Display) -> Self {
         Self {
             code: SyncErrorCode::Failed,
@@ -170,6 +182,7 @@ fn no_target_message() -> &'static str {
 fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncSetupState, String> {
     let wiring = wiring(app)?;
     let settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
+    let keys = sync_crypto_state::content_keys(&wiring.app_data_dir);
     let container = crate::sync::resolve_sync_target(&wiring.app_data_dir);
     let group_exists = container
         .as_ref()
@@ -180,8 +193,8 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
     let needs_passphrase = group_exists
         && container.as_ref().is_some_and(|(dir, _)| {
             matches!(
-                sync_crypto_state::resolve_content_key(&wiring.app_data_dir, dir, &settings),
-                sync_crypto_state::CkResolution::NeedPassphrase
+                keys.resolve(Some(dir)),
+                chatshell_agent_core::sync_key::KeyResolution::NeedPassphrase
             )
         });
     let engine_active = state
@@ -199,10 +212,7 @@ fn current_setup_state(app: &tauri::AppHandle, state: &AppState) -> Result<SyncS
     Ok(SyncSetupState {
         enabled: settings.enabled,
         onboarded: settings.onboarded,
-        needs_onboarding: chatshell_agent_core::sync_key::needs_onboarding(
-            settings.onboarded,
-            settings.declined_count,
-        ),
+        needs_onboarding: keys.needs_onboarding(),
         needs_passphrase,
         provider: crate::sync::SyncProvider::current(),
         sync_folder: match crate::sync::SyncProvider::current() {
@@ -269,16 +279,12 @@ pub async fn complete_sync_onboarding(
                 .into(),
         );
     }
-    let crypto = sync_crypto_state::bootstrap_group(&wiring.app_data_dir, &passphrase)
+    let crypto = sync_crypto_state::content_keys(&wiring.app_data_dir)
+        .bootstrap(&passphrase)
         .map_err(|e| format!("Failed to bootstrap sync encryption: {e:#}"))?;
     wiring
         .install_engine(&state.sync_engine, cloud_dir, crypto)
         .map_err(|e| format!("Failed to construct the sync engine: {e:#}"))?;
-    let mut settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
-    settings.enabled = true;
-    settings.onboarded = true;
-    settings.needs_unlock = false;
-    sync_crypto_state::save_settings(&wiring.app_data_dir, &settings).map_err(|e| e.to_string())?;
     tracing::info!("Sync enabled via onboarding ({reason})");
     // Ship the first pass without waiting for the startup-delayed tick.
     let engine = state.sync_engine.clone();
@@ -298,10 +304,7 @@ pub async fn decline_sync_onboarding(
     state: tauri::State<'_, AppState>,
 ) -> Result<SyncSetupState, String> {
     let wiring = wiring(&app)?;
-    let mut settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
-    settings.enabled = false;
-    settings.declined_count += 1;
-    sync_crypto_state::save_settings(&wiring.app_data_dir, &settings).map_err(|e| e.to_string())?;
+    sync_crypto_state::content_keys(&wiring.app_data_dir).decline_onboarding();
     current_setup_state(&app, &state)
 }
 /// Ladder rung 4: the user entered the sync passphrase after the
@@ -322,7 +325,8 @@ pub async fn unlock_sync(
             no_target_message(),
         ));
     };
-    match sync_crypto_state::unlock_with_passphrase(&wiring.app_data_dir, &cloud_dir, &passphrase) {
+    let keys = sync_crypto_state::content_keys(&wiring.app_data_dir);
+    match keys.unlock_now(&cloud_dir, &passphrase) {
         Ok(crypto) => {
             wiring
                 .install_engine(&state.sync_engine, cloud_dir.clone(), crypto)
@@ -332,12 +336,6 @@ pub async fn unlock_sync(
                         format_args!("{e:#}"),
                     )
                 })?;
-            let mut settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
-            settings.enabled = true;
-            settings.onboarded = true;
-            settings.needs_unlock = false;
-            sync_crypto_state::save_settings(&wiring.app_data_dir, &settings)
-                .map_err(|e| SyncCommandError::failed("Failed to persist sync settings", e))?;
             let engine = state.sync_engine.clone();
             let db = state.db.clone();
             let handle = app.clone();
@@ -358,7 +356,7 @@ pub async fn unlock_sync(
             current_setup_state(&app, &state)
                 .map_err(|e| SyncCommandError::failed("Failed to read the sync state", e))
         }
-        Err(err) => Err(SyncCommandError::map_crypto(&err, "Unlock failed")),
+        Err(err) => Err(SyncCommandError::map_unlock(err)),
     }
 }
 
@@ -379,19 +377,10 @@ pub async fn try_join_sync(
     if !sync_crypto_state::artifact_path(&cloud_dir).is_file() {
         return Err("No existing sync group on this account".into());
     }
-    let settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
-    match sync_crypto_state::resolve_content_key(&wiring.app_data_dir, &cloud_dir, &settings) {
-        sync_crypto_state::CkResolution::Ready(crypto) => {
-            // Adoption from the ladder carries no proof the item is stale;
-            // persist the chain only — never overwrite the keychain item.
-            sync_crypto_state::persist_chain(&wiring.app_data_dir, &crypto)
-                .map_err(|e| e.to_string())?;
-            let mut settings = settings;
-            settings.enabled = true;
-            settings.onboarded = true;
-            settings.needs_unlock = false;
-            sync_crypto_state::save_settings(&wiring.app_data_dir, &settings)
-                .map_err(|e| e.to_string())?;
+    // Adoption from the ladder carries no proof the item is stale: core
+    // writes the keychain item only when it is absent.
+    match sync_crypto_state::content_keys(&wiring.app_data_dir).adopt_if_ready(&cloud_dir) {
+        Some(crypto) => {
             wiring
                 .install_engine(&state.sync_engine, cloud_dir, crypto)
                 .map_err(|e| format!("Failed to construct the sync engine: {e:#}"))?;
@@ -410,7 +399,7 @@ pub async fn try_join_sync(
             tracing::info!("Joined existing sync group silently (ladder adoption)");
             current_setup_state(&app, &state)
         }
-        _ => Err("Passphrase required".into()),
+        None => Err("Passphrase required".into()),
     }
 }
 
@@ -425,14 +414,19 @@ pub async fn disable_sync(
 ) -> Result<String, String> {
     let wiring = wiring(&app)?;
     let cloud_dir = crate::sync::resolve_sync_target(&wiring.app_data_dir).map(|(dir, _)| dir);
-    let summary = sync_crypto_state::disable_sync(
-        &wiring.app_data_dir,
-        cloud_dir.as_deref(),
-        delete_cloud_data,
-    )
-    .map_err(|e| format!("Disable failed: {e:#}"))?;
+    let report = sync_crypto_state::content_keys(&wiring.app_data_dir)
+        .disable(delete_cloud_data, cloud_dir.as_deref());
     wiring.drop_engine(&state.sync_engine);
-    Ok(summary)
+    Ok(if !delete_cloud_data {
+        "Stopped publishing. Your other devices keep syncing.".into()
+    } else if !report.cloud_reachable {
+        "Stopped publishing (the sync location was not reachable).".into()
+    } else {
+        format!(
+            "Stopped publishing and deleted the cloud snapshot and blob store ({} snapshot file(s)).",
+            report.snapshots_removed
+        )
+    })
 }
 
 /// Choose (or change) the sync folder (`folder` provider: Windows, Linux).
@@ -486,12 +480,11 @@ pub async fn enable_sync(
     state: tauri::State<'_, AppState>,
 ) -> Result<SyncSetupState, String> {
     let wiring = wiring(&app)?;
-    let mut settings = sync_crypto_state::load_settings(&wiring.app_data_dir);
-    if !settings.onboarded {
+    let keys = sync_crypto_state::content_keys(&wiring.app_data_dir);
+    if !keys.records().onboarded {
         return Err("Complete onboarding first".into());
     }
-    settings.enabled = true;
-    sync_crypto_state::save_settings(&wiring.app_data_dir, &settings).map_err(|e| e.to_string())?;
+    keys.update(|r| r.enabled = true);
     wiring.ensure_engine(&app, &state.sync_engine);
     current_setup_state(&app, &state)
 }

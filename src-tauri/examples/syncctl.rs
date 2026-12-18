@@ -1,7 +1,7 @@
 //! Headless sync control for real-device testing (temporary test tooling).
 //!
 //! Drives the exact library code paths the Tauri commands use —
-//! `sync_crypto_state` (bootstrap/unlock/ladder), `blob_sync`, and the core
+//! `sync_crypto_state` (core `ContentKeys`: bootstrap/unlock/ladder), `blob_sync`, and the core
 //! `SyncEngine` — against the real app data dir, the real iCloud container,
 //! and the real keychain. No GUI, no event emission.
 //!
@@ -73,16 +73,14 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     match cmd {
-        "publish" => {
-            match sync_crypto_state::resolve_content_key(&app_data(), &cloud(), &settings()) {
-                sync_crypto_state::CkResolution::Ready(crypto) => {
-                    let mut eng = engine(crypto).unwrap();
-                    eng.publish().expect("publish");
-                    println!("published (unthrottled)");
-                }
-                other => println!("publish: ladder said {other:?}"),
+        "publish" => match sync_crypto_state::content_keys(&app_data()).resolve(Some(&cloud())) {
+            chatshell_agent_core::sync_key::KeyResolution::Ready(crypto) => {
+                let mut eng = engine(crypto).unwrap();
+                eng.publish().expect("publish");
+                println!("published (unthrottled)");
             }
-        }
+            other => println!("publish: ladder said {other:?}"),
+        },
         "stage" => {
             let out = args[1].clone();
             let path = cloud().join("snapshot.db.enc");
@@ -133,7 +131,8 @@ async fn main() {
         "bootstrap" => {
             // args: bootstrap <passphrase> — mirrors complete_sync_onboarding.
             let passphrase = args[1].clone();
-            let crypto = sync_crypto_state::bootstrap_group(&app_data(), &passphrase)
+            let crypto = sync_crypto_state::content_keys(&app_data())
+                .bootstrap(&passphrase)
                 .map_err(|e| format!("bootstrap: {e:#}"))
                 .unwrap();
             let mut eng = engine(crypto).unwrap();
@@ -143,8 +142,8 @@ async fn main() {
         }
         "join-silent" => {
             // The graded ladder without any passphrase (try_join_sync path).
-            match sync_crypto_state::resolve_content_key(&app_data(), &cloud(), &settings()) {
-                sync_crypto_state::CkResolution::Ready(crypto) => {
+            match sync_crypto_state::content_keys(&app_data()).resolve(Some(&cloud())) {
+                chatshell_agent_core::sync_key::KeyResolution::Ready(crypto) => {
                     let mut eng = engine(crypto).unwrap();
                     let out = eng.sync_now().expect("join pass");
                     outcome_line("join-silent", &out);
@@ -156,10 +155,10 @@ async fn main() {
         "join-passphrase" => {
             // args: join-passphrase <passphrase> — mirrors unlock_sync.
             let passphrase = args[1].clone();
-            let crypto =
-                sync_crypto_state::unlock_with_passphrase(&app_data(), &cloud(), &passphrase)
-                    .map_err(|e| format!("unlock: {e:#}"))
-                    .unwrap();
+            let crypto = sync_crypto_state::content_keys(&app_data())
+                .unlock_now(&cloud(), &passphrase)
+                .map_err(|e| format!("unlock: {e:#}"))
+                .unwrap();
             let mut eng = engine(crypto).unwrap();
             let out = eng.sync_now().expect("join pass");
             outcome_line("join-passphrase", &out);
@@ -169,8 +168,8 @@ async fn main() {
         "pass" => {
             // One scheduler-tick-equivalent pass with the resolved ladder,
             // including the blob upload the tick performs first.
-            match sync_crypto_state::resolve_content_key(&app_data(), &cloud(), &settings()) {
-                sync_crypto_state::CkResolution::Ready(crypto) => {
+            match sync_crypto_state::content_keys(&app_data()).resolve(Some(&cloud())) {
+                chatshell_agent_core::sync_key::KeyResolution::Ready(crypto) => {
                     if let Some(state) = chain() {
                         let key = *state.current_key();
                         let db =
@@ -200,8 +199,8 @@ async fn main() {
         "force" => {
             // Escape hatch for the counter-strand wedge: bump + republish
             // the local state unconditionally.
-            match sync_crypto_state::resolve_content_key(&app_data(), &cloud(), &settings()) {
-                sync_crypto_state::CkResolution::Ready(crypto) => {
+            match sync_crypto_state::content_keys(&app_data()).resolve(Some(&cloud())) {
+                chatshell_agent_core::sync_key::KeyResolution::Ready(crypto) => {
                     let mut eng = engine(crypto).unwrap();
                     eng.force_publish().expect("force publish");
                     println!("force-published (version bumped, full state re-shipped)");
