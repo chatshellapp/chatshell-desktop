@@ -1,8 +1,8 @@
 //! File and image attachment processing
 
 use super::super::AppState;
+use crate::db::MessageFileBytes;
 use crate::llm::{FileData, ImageData};
-use crate::models::CreateFileAttachmentRequest;
 use tauri::Emitter;
 
 use super::types::{FileAttachmentInput, ImageAttachmentInput};
@@ -191,78 +191,10 @@ pub(crate) async fn store_file_attachments(
     conversation_id: &str,
 ) -> Vec<Option<StoredFile>> {
     let mut stored = Vec::with_capacity(files.len());
-
     for file in files {
-        // Hash the stored representation: raw bytes for binary documents,
-        // text for everything else.
-        let (content_hash, stored_len) = match &file.bytes {
-            Some(bytes) => (crate::storage::hash_bytes(bytes), bytes.len()),
-            None => (
-                crate::storage::hash_content(&file.content),
-                file.content.len(),
-            ),
-        };
-
-        // Check if we already have this content (deduplication)
-        if let Ok(Some(existing)) = state.db.find_file_by_hash(&content_hash).await {
-            tracing::info!(
-                "♻️ [dedup] Reusing existing file content for {} (hash: {}...)",
-                file.name,
-                &content_hash[..16]
-            );
-
-            // Create new file record pointing to existing storage
-            match state
-                .db
-                .create_file_attachment(CreateFileAttachmentRequest {
-                    file_name: file.name.clone(),
-                    file_size: stored_len as i64,
-                    mime_type: file.media_type.clone(),
-                    storage_path: existing.storage_path.clone(),
-                    content_hash: content_hash.clone(),
-                })
-                .await
-            {
-                Ok(file_attachment) => {
-                    stored.push(Some(StoredFile {
-                        storage_path: existing.storage_path.clone(),
-                    }));
-                    // Link file to message (user attachment)
-                    if let Err(e) = state
-                        .db
-                        .link_message_attachment(user_message_id, &file_attachment.id, None)
-                        .await
-                    {
-                        tracing::error!("Failed to link file to message: {}", e);
-                    } else {
-                        tracing::info!(
-                            "📎 [attachment] Saved file attachment (dedup): {} -> {}",
-                            file.name,
-                            file_attachment.id
-                        );
-
-                        let _ = app.emit(
-                            "attachment-update",
-                            serde_json::json!({
-                                "message_id": user_message_id,
-                                "conversation_id": conversation_id,
-                                "attachment_id": file_attachment.id,
-                            }),
-                        );
-                    }
-                }
-                Err(e) => {
-                    stored.push(None);
-                    tracing::error!("Failed to create file record for {}: {}", file.name, e);
-                }
-            }
-            continue;
-        }
-
-        // Get extension from filename. A PDF that arrived as text only
-        // (no original bytes) is stored as `.txt` so the read tool opens
-        // it as text; with its bytes it stays a `.pdf` (paged reads, page
-        // images for scans).
+        // A PDF that arrived as text only (no original bytes) is stored as
+        // `.txt` so the read tool opens it as text; with its bytes it stays
+        // a `.pdf` (paged reads, page images for scans).
         let pdf = file.media_type.eq_ignore_ascii_case("application/pdf");
         let ext = match (pdf, file.bytes.is_some()) {
             (true, true) => "pdf",
@@ -272,71 +204,69 @@ pub(crate) async fn store_file_attachments(
                 .and_then(|e| e.to_str())
                 .unwrap_or("txt"),
         };
+        // The stored representation: raw bytes for binary documents, text
+        // for everything else.
+        let bytes = file.bytes.as_deref().unwrap_or(file.content.as_bytes());
+        let result = store_attachment(
+            state,
+            app,
+            MessageFileBytes {
+                message_id: user_message_id,
+                file_name: &file.name,
+                mime_type: &file.media_type,
+                ext,
+                bytes,
+                display_order: None,
+            },
+            conversation_id,
+        )
+        .await;
+        stored.push(result.map(|storage_path| StoredFile { storage_path }));
+    }
+    stored
+}
 
-        // Generate storage path using content hash for deduplication
-        let storage_path = crate::storage::generate_file_storage_path(&content_hash, ext);
-
-        // Write file content to filesystem
-        let write_result = match &file.bytes {
-            Some(bytes) => crate::storage::write_binary(app, &storage_path, bytes),
-            None => crate::storage::write_content(app, &storage_path, &file.content),
-        };
-        if let Err(e) = write_result {
-            stored.push(None);
-            tracing::error!("Failed to save file {}: {}", file.name, e);
-            continue;
+/// Store one attachment of the user message through the core store
+/// (deduplicated by content hash) and tell the UI. Returns the
+/// attachments-relative storage path, or `None` when it failed (logged).
+async fn store_attachment(
+    state: &AppState,
+    app: &tauri::AppHandle,
+    file: MessageFileBytes<'_>,
+    conversation_id: &str,
+) -> Option<String> {
+    let stored = state
+        .db
+        .store_message_file(
+            file,
+            |path, bytes| crate::storage::write_binary(app, path, bytes),
+            |path| {
+                let _ = crate::storage::delete_file(app, path);
+            },
+        )
+        .await;
+    match stored {
+        Ok(record) => {
+            tracing::info!(
+                "📎 [attachment] Saved attachment: {} -> {}",
+                file.file_name,
+                record.id
+            );
+            let _ = app.emit(
+                "attachment-update",
+                serde_json::json!({
+                    "message_id": file.message_id,
+                    "conversation_id": conversation_id,
+                    "attachment_id": record.id,
+                }),
+            );
+            Some(record.storage_path)
         }
-
-        // Create file record in database
-        match state
-            .db
-            .create_file_attachment(CreateFileAttachmentRequest {
-                file_name: file.name.clone(),
-                file_size: stored_len as i64,
-                mime_type: file.media_type.clone(),
-                storage_path: storage_path.clone(),
-                content_hash: content_hash.clone(),
-            })
-            .await
-        {
-            Ok(file_attachment) => {
-                stored.push(Some(StoredFile {
-                    storage_path: storage_path.clone(),
-                }));
-                // Link file to message (user attachment)
-                if let Err(e) = state
-                    .db
-                    .link_message_attachment(user_message_id, &file_attachment.id, None)
-                    .await
-                {
-                    tracing::error!("Failed to link file to message: {}", e);
-                } else {
-                    tracing::info!(
-                        "📎 [attachment] Saved file attachment: {} -> {}",
-                        file.name,
-                        file_attachment.id
-                    );
-
-                    // Emit attachment-update so UI refreshes and shows the file
-                    let _ = app.emit(
-                        "attachment-update",
-                        serde_json::json!({
-                            "message_id": user_message_id,
-                            "conversation_id": conversation_id,
-                            "attachment_id": file_attachment.id,
-                        }),
-                    );
-                }
-            }
-            Err(e) => {
-                stored.push(None);
-                tracing::error!("Failed to create file record for {}: {}", file.name, e);
-                let _ = crate::storage::delete_file(app, &storage_path);
-            }
+        Err(e) => {
+            tracing::error!("Failed to store attachment {}: {e:#}", file.file_name);
+            None
         }
     }
-
-    stored
 }
 
 /// Store image attachments to filesystem and database (with deduplication).
@@ -351,152 +281,34 @@ pub(crate) async fn store_image_attachments(
 ) -> Vec<StoredImage> {
     let mut stored = Vec::new();
     for image in images {
-        let file_name = &image.name;
-        let img = &image.data;
-
-        // Decode base64 to bytes first (needed for hashing)
-        let bytes =
-            match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &img.base64) {
-                Ok(b) => b,
-                Err(e) => {
-                    tracing::error!("Failed to decode image {}: {}", file_name, e);
-                    continue;
-                }
-            };
-
-        // Hash image bytes for deduplication
-        let content_hash = crate::storage::hash_bytes(&bytes);
-
-        // Check if we already have this image (deduplication)
-        if let Ok(Some(existing)) = state.db.find_file_by_hash(&content_hash).await {
-            tracing::info!(
-                "♻️ [dedup] Reusing existing image content for {} (hash: {}...)",
-                file_name,
-                &content_hash[..16]
-            );
-
-            // Create new file record pointing to existing storage
-            match state
-                .db
-                .create_file_attachment(CreateFileAttachmentRequest {
-                    file_name: file_name.clone(),
-                    file_size: bytes.len() as i64,
-                    mime_type: img.media_type.clone(),
-                    storage_path: existing.storage_path.clone(),
-                    content_hash: content_hash.clone(),
-                })
-                .await
-            {
-                Ok(file_attachment) => {
-                    // Link file (image) to message (user attachment)
-                    if let Err(e) = state
-                        .db
-                        .link_message_attachment(user_message_id, &file_attachment.id, None)
-                        .await
-                    {
-                        tracing::error!("Failed to link image to message: {}", e);
-                    } else {
-                        tracing::info!(
-                            "🖼️ [attachment] Saved image attachment (dedup): {} -> {}",
-                            file_name,
-                            file_attachment.id
-                        );
-
-                        let _ = app.emit(
-                            "attachment-update",
-                            serde_json::json!({
-                                "message_id": user_message_id,
-                                "conversation_id": conversation_id,
-                                "attachment_id": file_attachment.id,
-                            }),
-                        );
-                        stored.push(StoredImage {
-                            name: file_name.clone(),
-                            storage_path: existing.storage_path.clone(),
-                        });
-                    }
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Failed to create file record for image {}: {}",
-                        file_name,
-                        e
-                    );
-                }
-            }
-            continue;
-        }
-
-        // Get extension from mime type
-        let ext = crate::storage::get_extension_for_content_type(&img.media_type);
-
-        // Generate storage path using content hash for deduplication
-        let storage_path = crate::storage::generate_file_storage_path(&content_hash, ext);
-
-        // Write image to filesystem
-        if let Err(e) = crate::storage::write_binary(app, &storage_path, &bytes) {
-            tracing::error!("Failed to save image {}: {}", file_name, e);
-            continue;
-        }
-
-        // Create file record in database with original filename
-        match state
-            .db
-            .create_file_attachment(CreateFileAttachmentRequest {
-                file_name: file_name.clone(),
-                file_size: bytes.len() as i64,
-                mime_type: img.media_type.clone(),
-                storage_path: storage_path.clone(),
-                content_hash: content_hash.clone(),
-            })
-            .await
-        {
-            Ok(file_attachment) => {
-                // Link file (image) to message (user attachment)
-                if let Err(e) = state
-                    .db
-                    .link_message_attachment(user_message_id, &file_attachment.id, None)
-                    .await
-                {
-                    tracing::error!("Failed to link image to message: {}", e);
-                } else {
-                    tracing::info!(
-                        "🖼️ [attachment] Saved image attachment: {} -> {}",
-                        file_name,
-                        file_attachment.id
-                    );
-
-                    // Emit attachment-update so UI refreshes and shows the image
-                    let _ = app.emit(
-                        "attachment-update",
-                        serde_json::json!({
-                            "message_id": user_message_id,
-                            "conversation_id": conversation_id,
-                            "attachment_id": file_attachment.id,
-                        }),
-                    );
-                    stored.push(StoredImage {
-                        name: file_name.clone(),
-                        storage_path: storage_path.clone(),
-                    });
-                }
-            }
+        let bytes = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            &image.data.base64,
+        ) {
+            Ok(b) => b,
             Err(e) => {
-                tracing::error!(
-                    "Failed to create file record for image {}: {}",
-                    file_name,
-                    e
-                );
-                let _ = crate::storage::delete_file(app, &storage_path);
+                tracing::error!("Failed to decode image {}: {}", image.name, e);
+                continue;
             }
+        };
+        let file = MessageFileBytes {
+            message_id: user_message_id,
+            file_name: &image.name,
+            mime_type: &image.data.media_type,
+            ext: crate::storage::get_extension_for_content_type(&image.data.media_type),
+            bytes: &bytes,
+            display_order: None,
+        };
+        if let Some(storage_path) = store_attachment(state, app, file, conversation_id).await {
+            stored.push(StoredImage {
+                name: image.name.clone(),
+                storage_path,
+            });
         }
     }
     stored
 }
 
-/// A user turn's attachments rebuilt from storage, shaped exactly like a
-/// fresh send after parse + store. Regenerate projects these so a retried
-/// turn sends the same images and files the user originally attached.
 #[derive(Default)]
 pub(crate) struct PersistedTurn {
     pub images: Vec<ParsedImage>,
@@ -631,6 +443,7 @@ pub(crate) async fn load_persisted_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::CreateFileAttachmentRequest;
 
     fn input(name: &str, content: &str, base64: Option<&str>) -> FileAttachmentInput {
         FileAttachmentInput {
