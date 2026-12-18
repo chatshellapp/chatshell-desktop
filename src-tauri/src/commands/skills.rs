@@ -2,7 +2,7 @@ use super::AppState;
 use crate::models::Skill;
 use crate::skills::{
     BlobAccess, EXTERNAL_SKILL_SOURCES, ReconcileReport, SOURCE_BUILTIN, SOURCE_USER,
-    ScanDirectory, SkillRoots,
+    ScanDirectory, SkillRoots, roots_from_app,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
@@ -13,7 +13,7 @@ pub async fn list_skills(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<Skill>, String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let skills = state.db.list_skills().await.map_err(|e| e.to_string())?;
     Ok(with_local_paths(skills, &roots))
 }
@@ -55,7 +55,7 @@ pub async fn delete_skill(
             skill.source
         ));
     }
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     if let Some(dir) = roots.skill_dir(SOURCE_USER, &skill.path)
         && dir.exists()
     {
@@ -79,7 +79,7 @@ pub async fn toggle_skill(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<Skill, String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let skill = state
         .db
         .toggle_skill(&id)
@@ -94,7 +94,7 @@ pub async fn set_all_skills_enabled(
     app: tauri::AppHandle,
     enabled: bool,
 ) -> Result<Vec<Skill>, String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let skills = state
         .db
         .set_all_skills_enabled(enabled)
@@ -110,7 +110,7 @@ pub async fn set_skills_enabled(
     ids: Vec<String>,
     enabled: bool,
 ) -> Result<Vec<Skill>, String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let skills = state
         .db
         .set_skills_enabled(&ids, enabled)
@@ -149,7 +149,7 @@ pub async fn get_skill_sources(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<SkillSourceInfo>, String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let mut sources = vec![SkillSourceInfo {
         source: SOURCE_USER.to_string(),
         path: roots.user.to_string_lossy().to_string(),
@@ -228,7 +228,7 @@ pub async fn run_skill_reconcile(
     state: &AppState,
     app: &tauri::AppHandle,
 ) -> Result<ReconcileReport, String> {
-    let roots = SkillRoots::from_app(app)?;
+    let roots = roots_from_app(app)?;
     let dirs = build_scan_directories(state, &roots).await;
     let blobs = crate::sync::blob_access(&state.sync_engine)
         .map(|(cloud_dir, key)| BlobAccess { cloud_dir, key });
@@ -254,7 +254,7 @@ pub async fn scan_skills(
     app: tauri::AppHandle,
 ) -> Result<Vec<Skill>, String> {
     run_skill_reconcile(&state, &app).await?;
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let skills = state.db.list_skills().await.map_err(|e| e.to_string())?;
     Ok(with_local_paths(skills, &roots))
 }
@@ -262,7 +262,7 @@ pub async fn scan_skills(
 /// Open a skill source directory in the system file manager
 #[tauri::command]
 pub async fn open_skills_directory(app: tauri::AppHandle, source: String) -> Result<(), String> {
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let dir = match source.as_str() {
         SOURCE_BUILTIN => return Err("Builtin skills ship inside the app".to_string()),
         other => roots
@@ -291,7 +291,7 @@ pub async fn open_skill_folder(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Skill not found".to_string())?;
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let dir = roots
         .local_skill_md(&skill.source, &skill.path)
         .and_then(|md| md.parent().map(|d| d.to_path_buf()))
@@ -313,7 +313,7 @@ pub async fn read_skill_content(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Skill not found".to_string())?;
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     match roots.local_skill_md(&skill.source, &skill.path) {
         Some(md) => tokio::fs::read_to_string(&md)
             .await
@@ -331,7 +331,7 @@ pub async fn create_user_skill(
     content: String,
 ) -> Result<Skill, String> {
     let dir_name = dir_name.trim().to_string();
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let dir = roots
         .skill_dir(SOURCE_USER, &dir_name)
         .ok_or_else(|| format!("Invalid skill folder name: {dir_name:?}"))?;
@@ -369,7 +369,7 @@ pub async fn save_skill_content(
     if skill.source != SOURCE_USER {
         return Err("Only ChatShell's own skills can be edited here".to_string());
     }
-    let roots = SkillRoots::from_app(&app)?;
+    let roots = roots_from_app(&app)?;
     let md = roots
         .local_skill_md(SOURCE_USER, &skill.path)
         .ok_or_else(|| "This skill's files are not on this device yet".to_string())?;

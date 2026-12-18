@@ -326,10 +326,10 @@ impl PassHooks for DesktopHooks<'_> {
         key: &'a [u8; chatshell_agent_core::sync_crypto::CK_LEN],
     ) -> futures::future::BoxFuture<'a, ()> {
         Box::pin(async move {
-            match crate::skills::SkillRoots::from_app(self.app) {
+            match crate::skills::roots_from_app(self.app) {
                 Ok(roots) => {
                     if let Err(err) =
-                        blob_sync::ensure_skill_blobs_uploaded(self.db, cloud_dir, &roots, key)
+                        crate::skills::ensure_skill_blobs_uploaded(self.db, cloud_dir, &roots, key)
                             .await
                     {
                         tracing::warn!("Skill blob upload before sync failed: {err:#}");

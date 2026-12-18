@@ -151,7 +151,7 @@ pub(crate) async fn handle_agent_streaming(
     // `skills.path` is relative to the source root; only skills whose files
     // are on this device can be offered (a synced skill may still be
     // fetching).
-    let skill_roots = crate::skills::SkillRoots::from_app(&app).ok();
+    let skill_roots = crate::skills::roots_from_app(&app).ok();
     let local_skill_md = |skill: &crate::models::Skill| -> Option<String> {
         let md = skill_roots
             .as_ref()?
