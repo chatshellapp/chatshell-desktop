@@ -5,16 +5,14 @@
 
 use std::sync::Arc;
 
-use futures::StreamExt;
 use futures::future::BoxFuture;
-use tokio::sync::mpsc;
 
 use chatshell_agent_core::web_fetch_chain::{
-    FetchMode as CoreMode, FetchOptions, HtmlRenderer, PageRenderer, fetch_resources_unordered,
-    obscura_renderer,
+    FetchMode as CoreMode, FetchOptions, HtmlRenderer, PageRenderer, obscura_renderer,
 };
 
 use super::headless::fetch_with_headless_browser;
+#[cfg(test)]
 use super::types::FetchedWebResource;
 use super::webview_fetch;
 
@@ -143,67 +141,11 @@ async fn fetch_web_resource_with_config(
     chatshell_agent_core::web_fetch_chain::fetch_resource(url, &options, &renderers).await
 }
 
-/// Fetch several pages at once, sending each result through the channel as
-/// it completes so the UI can show them as they arrive.
-pub async fn fetch_urls_with_config(
-    urls: &[String],
-    max_chars: Option<usize>,
-    config: FetchConfig,
-) -> (
-    mpsc::Receiver<FetchedWebResource>,
-    tokio::task::JoinHandle<()>,
-) {
-    let (tx, rx) = mpsc::channel(urls.len().max(1));
-    let (options, tiers) = chain_for(&config, max_chars);
-    let renderers = tiers.into_iter().map(|(_, r)| r).collect();
-    let mut pages = fetch_resources_unordered(urls.to_vec(), options, renderers, urls.len());
-    tracing::info!("🌐 [fetcher] Fetching {} URLs (streaming)", urls.len());
-    let handle = tokio::spawn(async move {
-        while let Some(page) = pages.next().await {
-            tracing::info!(
-                "✅ [fetcher] Completed: {} (error: {:?})",
-                page.url,
-                page.extraction_error
-            );
-            if tx.send(page).await.is_err() {
-                break; // Receiver dropped
-            }
-        }
-    });
-    (rx, handle)
-}
-
-/// Build LLM content with fetched web resources as attachments
-pub fn build_llm_content_with_attachments(
-    original_content: &str,
-    fetched_resources: &[FetchedWebResource],
-) -> String {
-    if fetched_resources.is_empty() {
-        return original_content.to_string();
-    }
-
-    let mut content = original_content.to_string();
-
-    for resource in fetched_resources {
-        if resource.extraction_error.is_some() {
-            content.push_str(&format!(
-                "\n\n---\n**Note:** Could not fetch content from {}: {}",
-                resource.url,
-                resource
-                    .extraction_error
-                    .as_deref()
-                    .unwrap_or("Unknown error")
-            ));
-        } else {
-            content.push_str(&format!(
-                "\n\n---\n**Content from {}:**\n\n{}",
-                resource.url,
-                resource.content.trim()
-            ));
-        }
-    }
-
-    content
+/// The chain the user's settings select, for attaching web pages to a
+/// message (core `link_attachments`).
+pub fn link_chain(config: &FetchConfig) -> (FetchOptions, Vec<Arc<dyn PageRenderer>>) {
+    let (options, tiers) = chain_for(config, None);
+    (options, tiers.into_iter().map(|(_, r)| r).collect())
 }
 
 #[cfg(test)]
@@ -247,14 +189,6 @@ mod tests {
 
     async fn serve_one_response(content_type: &str, body: Vec<u8>, declared_len: u64) -> String {
         serve_raw_response("200 OK", Some(content_type), body, declared_len).await
-    }
-
-    /// Loopback URL with nothing listening: connects are refused outright.
-    fn dead_loopback_url() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        format!("http://{}/resource", address)
     }
 
     fn fetch_only_config() -> FetchConfig {
@@ -344,104 +278,5 @@ mod tests {
         // availability and output depend on the developer machine, so no
         // offline-deterministic assertion exists for them. FetchMode::Api
         // likewise requires the real r.jina.ai endpoint.
-    }
-
-    // ---- fetch_urls_with_config ----
-
-    #[tokio::test]
-    async fn fetch_urls_empty_list_completes_immediately() {
-        let (mut rx, handle) = fetch_urls_with_config(&[], None, fetch_only_config()).await;
-
-        assert!(rx.recv().await.is_none());
-        handle.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn fetch_urls_streams_every_result_then_ends() {
-        let body_a = b"alpha body".to_vec();
-        let body_b = b"beta body".to_vec();
-        let url_a = serve_one_response("text/plain", body_a.clone(), body_a.len() as u64).await;
-        let url_b = serve_one_response("text/plain", body_b.clone(), body_b.len() as u64).await;
-
-        let (mut rx, handle) =
-            fetch_urls_with_config(&[url_a, url_b], None, fetch_only_config()).await;
-
-        let mut contents = Vec::new();
-        while let Some(result) = rx.recv().await {
-            assert_eq!(result.extraction_error, None);
-            assert_eq!(result.metadata.tier.as_deref(), Some("http"));
-            contents.push(result.content);
-        }
-        handle.await.unwrap();
-
-        assert_eq!(contents.len(), 2);
-        assert!(contents.contains(&"alpha body".to_string()));
-        assert!(contents.contains(&"beta body".to_string()));
-    }
-
-    #[tokio::test]
-    async fn fetch_urls_stops_cleanly_when_receiver_drops() {
-        let urls = vec![dead_loopback_url(), dead_loopback_url()];
-
-        let (rx, handle) = fetch_urls_with_config(&urls, None, fetch_only_config()).await;
-        drop(rx); // first send fails; the sender task must break, not panic
-
-        handle.await.unwrap();
-    }
-
-    // ---- build_llm_content_with_attachments ----
-
-    fn text_resource(url: &str, content: &str) -> FetchedWebResource {
-        chatshell_agent_core::web_fetch::process::process_text_content(
-            url,
-            content,
-            "text/plain".to_string(),
-            None,
-            None,
-        )
-    }
-
-    #[test]
-    fn attachments_builder_returns_original_content_when_empty() {
-        assert_eq!(
-            build_llm_content_with_attachments("original", &[]),
-            "original"
-        );
-    }
-
-    #[test]
-    fn attachments_builder_formats_error_notes() {
-        let failed =
-            FetchedWebResource::error("http://x.test/a", String::new(), "boom".to_string(), None);
-
-        assert_eq!(
-            build_llm_content_with_attachments("original", &[failed]),
-            "original\n\n---\n**Note:** Could not fetch content from http://x.test/a: boom"
-        );
-    }
-
-    #[test]
-    fn attachments_builder_formats_content_blocks_with_trimmed_content() {
-        let ok = text_resource("http://x.test/b", "  padded body  \n");
-
-        assert_eq!(
-            build_llm_content_with_attachments("original", &[ok]),
-            "original\n\n---\n**Content from http://x.test/b:**\n\npadded body"
-        );
-    }
-
-    #[test]
-    fn attachments_builder_appends_each_resource_in_order() {
-        let first = text_resource("http://x.test/1", "one");
-        let failed =
-            FetchedWebResource::error("http://x.test/2", String::new(), "nope".to_string(), None);
-        let third = text_resource("http://x.test/3", "three");
-
-        assert_eq!(
-            build_llm_content_with_attachments("base", &[first, failed, third]),
-            "base\n\n---\n**Content from http://x.test/1:**\n\none\
-             \n\n---\n**Note:** Could not fetch content from http://x.test/2: nope\
-             \n\n---\n**Content from http://x.test/3:**\n\nthree"
-        );
     }
 }

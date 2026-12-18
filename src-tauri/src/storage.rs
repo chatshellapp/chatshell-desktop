@@ -12,7 +12,7 @@ pub fn hash_bytes(data: &[u8]) -> String {
 
 /// Hash string content using Blake3 (for web pages, markdown)
 pub fn hash_content(content: &str) -> String {
-    blake3::hash(content.as_bytes()).to_hex().to_string()
+    chatshell_agent_core::link_attachments::content_hash(content)
 }
 
 /// Get the attachments directory path
@@ -55,25 +55,7 @@ pub fn init_storage_dirs<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) ->
 
 /// Get the file extension for a content type
 pub fn get_extension_for_content_type(content_type: &str) -> &'static str {
-    match content_type {
-        "text/markdown" => "md",
-        "text/plain" => "txt",
-        "text/html" => "html",
-        "application/json" => "json",
-        "application/pdf" => "pdf",
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        _ => "bin",
-    }
-}
-
-/// Generate storage path for a fetch result using content hash for deduplication
-/// Uses hash as filename to enable content-based deduplication
-pub fn generate_fetch_storage_path(content_hash: &str, content_type: &str) -> String {
-    let ext = get_extension_for_content_type(content_type);
-    format!("fetch/{}.{}", content_hash, ext)
+    chatshell_agent_core::link_attachments::extension_for_content_type(content_type)
 }
 
 /// Generate storage path for a file attachment using content hash for deduplication
@@ -252,22 +234,6 @@ mod tests {
         assert_eq!(hash.len(), 64);
         // Should be consistent with hash_bytes for same content
         assert_eq!(hash, hash_bytes(content.as_bytes()));
-    }
-
-    #[test]
-    fn test_get_extension_for_content_type() {
-        assert_eq!(get_extension_for_content_type("text/markdown"), "md");
-        assert_eq!(get_extension_for_content_type("text/plain"), "txt");
-        assert_eq!(get_extension_for_content_type("application/json"), "json");
-        assert_eq!(get_extension_for_content_type("image/png"), "png");
-        assert_eq!(get_extension_for_content_type("unknown/type"), "bin");
-    }
-
-    #[test]
-    fn test_generate_fetch_storage_path() {
-        let hash = "a1b2c3d4e5f6";
-        let path = generate_fetch_storage_path(hash, "text/markdown");
-        assert_eq!(path, "fetch/a1b2c3d4e5f6.md");
     }
 
     #[test]

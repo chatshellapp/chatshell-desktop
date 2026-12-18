@@ -19,7 +19,6 @@ pub mod web_search;
 use super::AppState;
 use crate::db::tools::{BUILTIN_BASH_ID, BUILTIN_READ_ID};
 use crate::models::{CreateMessageRequest, Message};
-use crate::web_fetch;
 use tauri::{Emitter, State};
 use tokio_util::sync::CancellationToken;
 
@@ -710,7 +709,7 @@ async fn process_llm_request(
 
     // Step 2: Build LLM content with fetched resources
     let processed_content =
-        web_fetch::build_llm_content_with_attachments(&content, &fetched_resources);
+        chatshell_agent_core::link_attachments::project_links(&content, &fetched_resources);
 
     // Large attachments are projected as a path manifest only when the
     // conversation can actually fetch them back with the read tool.

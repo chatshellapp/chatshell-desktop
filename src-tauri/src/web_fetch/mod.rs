@@ -6,14 +6,11 @@ mod webview_fetch;
 mod wkwebview_delivery;
 
 // Re-export public types
-pub use types::{FetchedWebResource, HTTP_CLIENT, STEALTH_JS, WebFetchMetadata};
+pub use types::{FetchedWebResource, HTTP_CLIENT, STEALTH_JS};
 
 // Re-export public functions
 pub(crate) use fetcher::MAX_REMOTE_SOURCE_BYTES;
-pub use fetcher::{
-    FetchConfig, FetchMode, LocalMethod, agent_tool, build_llm_content_with_attachments,
-    fetch_urls_with_config,
-};
+pub use fetcher::{FetchConfig, FetchMode, LocalMethod, agent_tool, link_chain};
 pub use headless::create_new_browser;
 
 /// Browser tier shared with settings UI: Chromium-family browser presence.

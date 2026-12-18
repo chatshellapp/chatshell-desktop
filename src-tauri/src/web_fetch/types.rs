@@ -1,7 +1,7 @@
 use lazy_static::lazy_static;
 use std::sync::LazyLock;
 
-pub use chatshell_agent_core::web_fetch::{FetchedWebResource, WebFetchMetadata};
+pub use chatshell_agent_core::web_fetch::FetchedWebResource;
 
 /// Core's pooled fetch client (a clone shares its connection pool).
 pub static HTTP_CLIENT: LazyLock<reqwest::Client> =
