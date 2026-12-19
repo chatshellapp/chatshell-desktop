@@ -19,13 +19,6 @@
 //!     .with_grep()
 //!     .with_glob();
 //! ```
-//!
-//! Or enable all built-in tools at once:
-//!
-//! ```rust,ignore
-//! let config = AgentConfig::new()
-//!     .with_builtin_tools();
-//! ```
 
 pub use chatshell_agent_core::tools::{
     AskUserTool, BashSessionManager, BashTool, ImageQuestionResponder, McpAuthFailureNotifier,

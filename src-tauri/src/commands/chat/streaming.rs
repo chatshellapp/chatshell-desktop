@@ -71,6 +71,7 @@ struct AgentStreamContext {
 
 /// Handle streaming using the agent-based approach
 /// This provides built-in support for preamble, temperature, max_tokens, etc.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_agent_streaming(
     provider_type: String,
     model_id: String,
@@ -1765,7 +1766,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert_eq!(
             names(&log),
             vec!["chat-stream", "chat-complete"],
@@ -1827,7 +1828,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert_eq!(
             names(&log),
             vec![
@@ -1880,7 +1881,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let sequence = names(&log);
         assert_eq!(sequence[0], "tool-call-started");
         assert_eq!(sequence[1], "tool-call-completed");
@@ -2017,7 +2018,7 @@ mod tests {
         .await
         .expect("the turn must finish within the timeout");
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let sequence = names(&log);
         let mut collapsed = sequence.clone();
         collapsed.dedup();
@@ -2096,7 +2097,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let message_id = log.last().unwrap().payload["message"]["id"]
             .as_str()
             .unwrap()
@@ -2139,7 +2140,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert_eq!(names(&log), vec!["chat-error"]);
         assert_eq!(log[0].payload["error"], "Model returned empty response");
         assert!(state.generation_tasks.read().await.is_empty());
@@ -2172,7 +2173,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert_eq!(names(&log), vec!["chat-error"]);
         assert!(
             log[0].payload["error"]
@@ -2203,7 +2204,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let last = log.last().unwrap();
         assert_eq!(last.name, "chat-complete");
         assert!(!names(&log).contains(&"chat-error".to_string()));
@@ -2244,7 +2245,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert_eq!(names(&log), vec!["chat-complete"]);
         assert_eq!(log[0].payload["message"], serde_json::Value::Null);
         assert_eq!(log[0].payload["cancelled"], true);
@@ -2292,7 +2293,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let sequence = names(&log);
         assert!(sequence.contains(&"chat-stream".to_string()));
         assert!(sequence.contains(&"tool-call-started".to_string()));
@@ -2481,7 +2482,7 @@ mod tests {
             "wire history must answer the cancelled tool call"
         );
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         assert!(
             !names(&log).contains(&"chat-error".to_string()),
             "second send must not error, events: {:?}",
@@ -2515,7 +2516,7 @@ mod tests {
         )
         .await;
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap().clone();
         let warning = log
             .iter()
             .find(|e| e.name == "chat-warning")

@@ -212,6 +212,7 @@ pub(crate) async fn generate_conversation_title(
 }
 
 /// Helper function to auto-generate title for new conversations
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn auto_generate_title_if_needed(
     state: &AppState,
     app: &tauri::AppHandle,

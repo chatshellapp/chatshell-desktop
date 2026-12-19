@@ -29,6 +29,7 @@ pub use types::{FileAttachmentInput, ImageAttachmentInput, ParameterOverrides};
 ///
 /// This command returns immediately after saving the user message.
 /// LLM processing happens in a background task.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, AppState>,
@@ -392,6 +393,7 @@ pub async fn stop_generation(
 // Private helper functions
 // ============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn log_send_message_params(
     conversation_id: &str,
     content: &str,

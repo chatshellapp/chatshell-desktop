@@ -55,7 +55,7 @@ pub fn run() {
             tauri::http::Response::builder()
                 .header("Content-Type", "text/plain")
                 .header("Access-Control-Allow-Origin", "*")
-                .body(status.as_bytes().to_vec().into())
+                .body(status.as_bytes().to_vec())
                 .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -298,12 +298,11 @@ pub fn run() {
                             .path()
                             .app_data_dir()
                             .map(|dir| dir.join("logs"));
-                        if let Ok(log_dir) = log_dir {
-                            if let Err(e) =
+                        if let Ok(log_dir) = log_dir
+                            && let Err(e) =
                                 commands::sweep_logs(&log_dir, max_total_mb * 1024 * 1024)
-                            {
-                                tracing::warn!("Log retention sweep failed: {}", e);
-                            }
+                        {
+                            tracing::warn!("Log retention sweep failed: {}", e);
                         }
                     }
                 });
@@ -346,10 +345,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if crate::crypto::should_publish_master_key()
                 && let Some(key_b64) = &master_key_b64
+                && let Err(err) = crate::sync_keychain::set_synchronizable_master_key(key_b64)
             {
-                if let Err(err) = crate::sync_keychain::set_synchronizable_master_key(key_b64) {
-                    tracing::warn!("Failed to store sync master key: {err:?}");
-                }
+                tracing::warn!("Failed to store sync master key: {err:?}");
             }
             // Snapshot sync (ADR 04 §7): explicit opt-in — silent-on is
             // rejected. The engine exists only while sync is enabled AND

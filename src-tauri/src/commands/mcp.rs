@@ -180,7 +180,8 @@ pub async fn create_mcp_server(
                 tracing::debug!("  Stored config JSON: {}", json);
                 (None, Some(json))
             }
-            "http" | _ => {
+            // "http", and the default for an unknown transport.
+            _ => {
                 let ep = endpoint.ok_or("HTTP transport requires an endpoint URL")?;
                 tracing::info!("🔌 Creating HTTP MCP server: {} at {}", name, ep);
                 let mut mcp_config = McpConfig::http();
@@ -306,7 +307,8 @@ pub async fn update_mcp_server(
                 tracing::debug!("  Stored config JSON: {}", json);
                 (None, Some(json))
             }
-            "http" | _ => {
+            // "http", and the default for an unknown transport.
+            _ => {
                 let ep = endpoint.ok_or("HTTP transport requires an endpoint URL")?;
                 tracing::info!("📝 Updating HTTP MCP server: {} at {}", name, ep);
                 let mut mcp_config = McpConfig::http();

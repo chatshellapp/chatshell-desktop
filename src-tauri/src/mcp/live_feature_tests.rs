@@ -7,6 +7,10 @@
 //! cargo test --lib mcp::live_feature_tests -- --ignored --nocapture --test-threads=1
 //! ```
 
+// Tests hold keys_test_guard() across awaits; safe because
+// #[tokio::test] defaults to a single-threaded current-thread runtime.
+#![allow(clippy::await_holding_lock)]
+
 use std::sync::Arc;
 
 use chatshell_agent_core::mcp::{

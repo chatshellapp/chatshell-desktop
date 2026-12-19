@@ -6,6 +6,10 @@
 //! cargo test --lib mcp::live_tests -- --ignored --nocapture --test-threads=1
 //! ```
 
+// Tests hold keys_test_guard() across awaits; safe because
+// #[tokio::test] defaults to a single-threaded current-thread runtime.
+#![allow(clippy::await_holding_lock)]
+
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -267,10 +271,8 @@ async fn live_example_server_refresh_round_trip() {
 
     // 4. Mid-run: revoke the live access token, then call a tool on the
     //    cached connection -> AuthRequired + notifier, not a generic error.
-    let live = manager
-        .get_or_connect(&store.tool.lock().unwrap().clone())
-        .await
-        .unwrap();
+    let tool = store.tool.lock().unwrap().clone();
+    let live = manager.get_or_connect(&tool).await.unwrap();
     let access = grant_of(&store.tool.lock().unwrap()).unwrap().0;
     let revocation = reqwest::Client::new()
         .post(format!("{ORIGIN}//revoke"))

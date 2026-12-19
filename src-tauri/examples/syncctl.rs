@@ -277,7 +277,7 @@ async fn main() {
             println!("container blobs: {n}");
         }
         "chain" => match chain() {
-            Some(state) => println!("chain cached (single-key group)"),
+            Some(_) => println!("chain cached (single-key group)"),
             None => println!(
                 "no chain cache at {}",
                 sync_crypto_state::chain_cache_path(&app_data()).display()

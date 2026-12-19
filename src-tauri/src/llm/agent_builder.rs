@@ -386,7 +386,9 @@ impl AgentConfig {
         self
     }
 
-    /// Enable all built-in tools
+    /// Enable all built-in tools (tests; turns take theirs from core's
+    /// tool rule, `store::turn_tools`)
+    #[cfg(test)]
     pub fn with_builtin_tools(mut self) -> Self {
         self.enable_web_search = true;
         self.enable_web_fetch = true;

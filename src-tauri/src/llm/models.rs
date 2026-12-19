@@ -29,13 +29,12 @@ pub struct ModelPricing {
 
 impl From<chatshell_agent_core::RemoteModel> for ModelInfo {
     fn from(model: chatshell_agent_core::RemoteModel) -> Self {
-        let pricing =
-            (model.prompt_price.is_some() || model.completion_price.is_some()).then(|| {
-                ModelPricing {
-                    prompt: model.prompt_price,
-                    completion: model.completion_price,
-                }
-            });
+        let pricing = (model.prompt_price.is_some() || model.completion_price.is_some()).then_some(
+            ModelPricing {
+                prompt: model.prompt_price,
+                completion: model.completion_price,
+            },
+        );
         Self {
             id: model.id,
             name: model.name,
