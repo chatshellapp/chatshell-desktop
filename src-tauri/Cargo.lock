@@ -1268,7 +1268,6 @@ dependencies = [
  "jieba-rs 0.7.4",
  "libc",
  "lopdf 0.45.0",
- "nanoid",
  "pdf-extract",
  "png 0.17.16",
  "quick-xml 0.42.0",
@@ -1868,17 +1867,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
 dependencies = [
  "cipher 0.4.4",
-]
-
-[[package]]
-name = "ctrlc"
-version = "3.5.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e3856ec917bc75acd6f710368fe26b352b5d274c20642d2c0a3ee620e27f818"
-dependencies = [
- "dispatch2",
- "nix 0.31.3",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8501,7 +8489,6 @@ checksum = "21e8f95317daf2c1be47f3239bffe42798ad7879d8fd8ff83abedb55768c2d27"
 dependencies = [
  "rig-agent",
  "rig-cassette",
- "rig-cli",
  "rig-core",
  "rig-derive",
  "rig-fastembed",
@@ -8547,17 +8534,6 @@ dependencies = [
  "rig-core",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "rig-cli"
-version = "0.47.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01870b0916e8e02f6a0bbec623494e07af42df8201f92ae01a80b0dbd4eccdcf"
-dependencies = [
- "ctrlc",
- "libc",
- "rig-harness-protocol",
 ]
 
 [[package]]
@@ -8617,15 +8593,6 @@ dependencies = [
  "fastembed",
  "futures",
  "rig-core",
-]
-
-[[package]]
-name = "rig-harness-protocol"
-version = "0.47.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d59d5a33672e26c3a88036689d744f763ff5611636d97ec9564886baf2f792db"
-dependencies = [
- "toml_edit 0.25.21+spec-1.1.0",
 ]
 
 [[package]]
@@ -8711,9 +8678,7 @@ dependencies = [
  "reqwest 0.13.2",
  "rig-http",
  "thiserror 2.0.20",
- "tracing",
  "url",
- "webpki-root-certs",
 ]
 
 [[package]]
@@ -10898,15 +10863,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml_datetime"
-version = "1.1.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
-dependencies = [
- "serde_core",
-]
-
-[[package]]
 name = "toml_edit"
 version = "0.19.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10940,19 +10896,6 @@ dependencies = [
  "toml_datetime 0.7.3",
  "toml_parser",
  "winnow 0.7.13",
-]
-
-[[package]]
-name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
-dependencies = [
- "indexmap 2.14.0",
- "toml_datetime 1.1.3+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.5",
 ]
 
 [[package]]
@@ -12596,9 +12539,6 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "winreg"

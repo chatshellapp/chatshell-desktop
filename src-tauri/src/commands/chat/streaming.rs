@@ -644,9 +644,21 @@ pub(crate) async fn handle_agent_streaming(
                 .mcp_manager
                 .set_server_root(server_id, mcp_root.clone());
         }
-        let loaded =
-            load_mcp_tools_by_ids(&state_clone, &mcp_server_ids, &app, &conversation_id_clone)
-                .await;
+        // Stop works while servers connect: the turn goes on without their
+        // tools and ends at once on the cancelled token.
+        let loaded = tokio::select! {
+            loaded = load_mcp_tools_by_ids(
+                &state_clone,
+                &mcp_server_ids,
+                &app,
+                &conversation_id_clone,
+            ) => loaded,
+            _ = cancel_token.cancelled() => {
+                tracing::info!("🛑 [agent_streaming] Stopped while MCP servers connected");
+                super::preparing::emit_preparing(&app, &conversation_id_clone, None);
+                None
+            }
+        };
         if let Some(loaded) = loaded {
             for (server_id, server_name) in &loaded.needs_auth {
                 tracing::warn!(
@@ -2386,20 +2398,20 @@ mod tests {
         .await;
 
         // Projection invariant: the cancelled call is replayed AND answered
-        // by a tool-role message carrying the same call id.
-        let call_ids: Vec<&str> = chat_messages
+        // by a tool-role message carrying the same call id. The row id is a
+        // UUID v7; the provider's id rides along as the call id.
+        let calls: Vec<_> = chat_messages
             .iter()
-            .flat_map(|m| m.tool_calls.iter().map(|tc| tc.id.as_str()))
+            .flat_map(|m| m.tool_calls.iter())
             .collect();
-        assert_eq!(
-            call_ids,
-            vec!["call_8f2a9c1d7b"],
-            "cancelled call is replayed once"
-        );
+        assert_eq!(calls.len(), 1, "cancelled call is replayed once");
+        let row_id = calls[0].id.clone();
+        assert_eq!(uuid::Uuid::parse_str(&row_id).unwrap().get_version_num(), 7);
+        assert_eq!(calls[0].call_id.as_deref(), Some("call_8f2a9c1d7b"));
         assert!(
-            chat_messages
-                .iter()
-                .any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some("call_8f2a9c1d7b")),
+            chat_messages.iter().any(|m| m.role == "tool"
+                && m.tool_call_id.as_deref() == Some(row_id.as_str())
+                && m.tool_result_call_id.as_deref() == Some("call_8f2a9c1d7b")),
             "cancelled call must be answered by a tool message, got: {chat_messages:?}"
         );
 
@@ -2454,7 +2466,11 @@ mod tests {
                 _ => Vec::new(),
             })
             .collect();
-        assert_eq!(wire_call_ids.len(), 1);
+        assert_eq!(
+            wire_call_ids,
+            vec!["call_8f2a9c1d7b"],
+            "the provider's id goes back"
+        );
         assert!(
             requests[0].chat_history.iter().any(|m| match m.as_ref() {
                 RigMessage::User { content } => content.iter().any(

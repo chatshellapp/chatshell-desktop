@@ -1,194 +1,34 @@
-use rig::message::{
-    DocumentContent, DocumentData, DocumentMediaType, DocumentSourceKind, Image, ImageDetail,
-    ImageMediaType, UserContent,
-};
-
 use crate::llm::{FileData, ImageData};
 
-// Single-sourced in chatshell-agent-core: app attribution headers
-// (OpenRouter) + the explicit Content-Type that rig's streaming path does
-// not set on its own (without it, providers like Anthropic reject requests).
-
-/// Convert MIME type string to rig's ImageMediaType
-pub fn mime_to_image_media_type(mime: &str) -> Option<ImageMediaType> {
-    match mime.to_lowercase().as_str() {
-        "image/jpeg" | "image/jpg" => Some(ImageMediaType::JPEG),
-        "image/png" => Some(ImageMediaType::PNG),
-        "image/gif" => Some(ImageMediaType::GIF),
-        "image/webp" => Some(ImageMediaType::WEBP),
-        _ => None,
-    }
-}
-
-/// Convert MIME type string to rig's DocumentMediaType
-pub fn mime_to_document_media_type(mime: &str) -> Option<DocumentMediaType> {
-    match mime.to_lowercase().as_str() {
-        "text/plain" => Some(DocumentMediaType::TXT),
-        "text/markdown" => Some(DocumentMediaType::MARKDOWN),
-        "text/html" => Some(DocumentMediaType::HTML),
-        "text/css" => Some(DocumentMediaType::CSS),
-        "text/csv" => Some(DocumentMediaType::CSV),
-        "application/xml" | "text/xml" => Some(DocumentMediaType::XML),
-        "text/javascript" | "application/javascript" => Some(DocumentMediaType::Javascript),
-        "text/x-python" => Some(DocumentMediaType::Python),
-        "application/pdf" => Some(DocumentMediaType::PDF),
-        _ => Some(DocumentMediaType::TXT), // Default to TXT for unknown text types
-    }
-}
-
-/// Build UserContent from text, optional images, and optional files
+/// A user turn's content, built by the core the way every app builds it:
+/// the text, the attached documents as text, then the images.
 pub fn build_user_content(
     text: &str,
     images: &[ImageData],
     files: &[FileData],
-) -> Vec<UserContent> {
-    let mut contents: Vec<UserContent> = Vec::new();
-
-    // Add text content first
-    contents.push(UserContent::Text(text.into()));
-
-    // Add file/document contents
-    for file in files {
-        // Format file content with XML structure
-        let file_content = format!(
-            "<document>\n<filename>{}</filename>\n<content>\n{}\n</content>\n</document>",
-            file.name, file.content
-        );
-        // PDF attachments carry extracted text, not PDF bytes. Declaring a
-        // `String` source as `DocumentMediaType::PDF` makes rig's OpenAI Chat
-        // Completions adapter reject the whole request
-        // ("PDF documents must be base64-encoded, not raw strings"), and
-        // string-content-only providers would otherwise drop it. The payload
-        // is plain text, so present it as text for every provider.
-        let media_type = if file.media_type.eq_ignore_ascii_case("application/pdf") {
-            Some(DocumentMediaType::TXT)
-        } else {
-            mime_to_document_media_type(&file.media_type)
-        };
-        let document = DocumentContent {
-            data: DocumentData::Text(file_content),
-            media_type,
-            additional_params: None,
-        };
-        contents.push(UserContent::Document(document));
-    }
-
-    // Add image contents
-    for img in images {
-        let image = Image {
-            data: DocumentSourceKind::Base64(img.base64.clone()),
-            media_type: mime_to_image_media_type(&img.media_type),
-            detail: Some(ImageDetail::Auto),
-            native: None,
-        };
-        contents.push(UserContent::Image(image));
-    }
-
-    contents
+) -> Vec<rig::message::UserContent> {
+    let images: Vec<_> = images
+        .iter()
+        .map(|image| chatshell_agent_core::ChatMessageImage {
+            base64: image.base64.clone(),
+            media_type: image.media_type.clone(),
+        })
+        .collect();
+    let documents: Vec<_> = files
+        .iter()
+        .map(|file| chatshell_agent_core::ChatMessageDocument {
+            name: file.name.clone(),
+            content: file.content.clone(),
+            media_type: file.media_type.clone(),
+        })
+        .collect();
+    chatshell_agent_core::user_content(text, &images, &documents)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use chatshell_agent_core::format_model_display_name;
-
-    #[test]
-    fn test_mime_to_image_media_type() {
-        assert_eq!(
-            mime_to_image_media_type("image/jpeg"),
-            Some(ImageMediaType::JPEG)
-        );
-        assert_eq!(
-            mime_to_image_media_type("image/jpg"),
-            Some(ImageMediaType::JPEG)
-        );
-        assert_eq!(
-            mime_to_image_media_type("image/png"),
-            Some(ImageMediaType::PNG)
-        );
-        assert_eq!(
-            mime_to_image_media_type("image/gif"),
-            Some(ImageMediaType::GIF)
-        );
-        assert_eq!(
-            mime_to_image_media_type("image/webp"),
-            Some(ImageMediaType::WEBP)
-        );
-        assert_eq!(mime_to_image_media_type("image/bmp"), None);
-        assert_eq!(mime_to_image_media_type("text/plain"), None);
-    }
-
-    #[test]
-    fn test_mime_to_image_media_type_case_insensitive() {
-        assert_eq!(
-            mime_to_image_media_type("IMAGE/JPEG"),
-            Some(ImageMediaType::JPEG)
-        );
-        assert_eq!(
-            mime_to_image_media_type("Image/Png"),
-            Some(ImageMediaType::PNG)
-        );
-    }
-
-    #[test]
-    fn test_mime_to_document_media_type() {
-        assert_eq!(
-            mime_to_document_media_type("text/plain"),
-            Some(DocumentMediaType::TXT)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/markdown"),
-            Some(DocumentMediaType::MARKDOWN)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/html"),
-            Some(DocumentMediaType::HTML)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/css"),
-            Some(DocumentMediaType::CSS)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/csv"),
-            Some(DocumentMediaType::CSV)
-        );
-        assert_eq!(
-            mime_to_document_media_type("application/xml"),
-            Some(DocumentMediaType::XML)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/xml"),
-            Some(DocumentMediaType::XML)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/javascript"),
-            Some(DocumentMediaType::Javascript)
-        );
-        assert_eq!(
-            mime_to_document_media_type("application/javascript"),
-            Some(DocumentMediaType::Javascript)
-        );
-        assert_eq!(
-            mime_to_document_media_type("text/x-python"),
-            Some(DocumentMediaType::Python)
-        );
-        assert_eq!(
-            mime_to_document_media_type("application/pdf"),
-            Some(DocumentMediaType::PDF)
-        );
-    }
-
-    #[test]
-    fn test_mime_to_document_media_type_unknown_defaults_to_txt() {
-        assert_eq!(
-            mime_to_document_media_type("application/octet-stream"),
-            Some(DocumentMediaType::TXT)
-        );
-        assert_eq!(
-            mime_to_document_media_type("unknown/type"),
-            Some(DocumentMediaType::TXT)
-        );
-    }
 
     // Regression guard: PDF attachments carry extracted text, so they must
     // convert for OpenAI chat completions instead of tripping rig's
