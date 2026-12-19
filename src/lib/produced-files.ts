@@ -1,6 +1,7 @@
 // Files an assistant turn created or modified, derived from its tool calls
 // (no stored state): `write` reports "Created" for new files and "Wrote"
-// for overwrites, `edit` always modifies. Failed calls produce nothing.
+// for overwrites, `edit` always modifies. Failed calls produce nothing,
+// including denied ones that older replies saved as successful.
 // Bash-made changes are not tracked.
 
 import type { ToolCall } from '@/types'
@@ -23,8 +24,12 @@ function pathArgument(toolInput: string | undefined): string | null {
   }
 }
 
+/** The tool result of a call the permission gate denied (it never ran). */
+const PERMISSION_DENIED_PREFIX = 'Permission denied: '
+
 function roleOf(call: ToolCall): ProducedFileRole | null {
   if (call.status !== 'success') return null
+  if (call.tool_output?.startsWith(PERMISSION_DENIED_PREFIX)) return null
   if (call.tool_name === 'edit') return 'modified'
   if (call.tool_name === 'write') {
     return call.tool_output?.startsWith('Created ') ? 'created' : 'modified'

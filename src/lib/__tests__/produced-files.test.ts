@@ -37,6 +37,25 @@ describe('deriveProducedFiles', () => {
     ])
   })
 
+  it('ignores denied calls, even ones saved as successful', () => {
+    const files = deriveProducedFiles([
+      call(
+        'write',
+        { path: '/p/a.rs', content: 'x' },
+        'Permission denied: User denied this tool call',
+        1
+      ),
+      call(
+        'edit',
+        { path: '/p/b.rs' },
+        'Permission denied: User denied this tool call',
+        2,
+        'error'
+      ),
+    ])
+    expect(files).toEqual([])
+  })
+
   it('ignores failed calls, other tools, and malformed input', () => {
     const broken = { ...call('write', {}, 'Created x', 3), tool_input: 'not json' }
     expect(
