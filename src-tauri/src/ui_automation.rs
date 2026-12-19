@@ -10,6 +10,9 @@
 //!   `{"ok": bool, "value": ...}`.
 //! - `POST /window`: `{"width": w, "height": h}` sets the main window's
 //!   logical size.
+//! - `POST /snapshot`: the body is a file path; the main webview's visible
+//!   page is written there as a TIFF (WKWebView's own snapshot, so it needs
+//!   no Screen Recording permission). macOS only.
 //! - `GET /health`: `{"ok": true}`.
 //!
 //! Results travel back from the page as `POST /result` (a `text/plain`
@@ -165,6 +168,10 @@ async fn handle(
             let result = eval(&app, &pending, &request.body, timeout_ms, port).await;
             respond(&mut stream, 200, &result).await
         }
+        ("POST", "/snapshot") => {
+            let result = snapshot(&app, request.body.trim()).await;
+            respond(&mut stream, 200, &result).await
+        }
         ("POST", "/window") => {
             let size: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
             let (Some(width), Some(height)) = (
@@ -243,4 +250,58 @@ async fn eval(app: &AppHandle, pending: &Pending, body: &str, timeout_ms: u64, p
             json!({ "ok": false, "value": format!("timed out after {timeout_ms} ms") })
         }
     }
+}
+
+/// Writes the main webview's visible page to `path` as a TIFF.
+#[cfg(target_os = "macos")]
+async fn snapshot(app: &AppHandle, path: &str) -> Value {
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::NSError;
+    use objc2_web_kit::WKWebView;
+
+    if path.is_empty() {
+        return json!({ "ok": false, "value": "body must be a file path" });
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return json!({ "ok": false, "value": "no main window" });
+    };
+    let (tx, rx) = oneshot::channel::<Result<(), String>>();
+    let tx = Mutex::new(Some(tx));
+    let path = path.to_string();
+    let started = window.with_webview(move |webview| {
+        // SAFETY: on macOS, `inner()` is the live WKWebView, and this closure
+        // runs on the main thread, where WebKit must be called.
+        let view = unsafe { &*(webview.inner() as *const WKWebView) };
+        let handler = block2::RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes either a valid image or null.
+            let result = match unsafe { image.as_ref() } {
+                Some(image) => match image.TIFFRepresentation() {
+                    Some(data) => std::fs::write(&path, data.to_vec()).map_err(|e| e.to_string()),
+                    None => Err("snapshot has no TIFF representation".to_string()),
+                },
+                // SAFETY: WebKit passes either a valid error or null.
+                None => Err(unsafe { error.as_ref() }
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_else(|| "no snapshot".to_string())),
+            };
+            if let Some(tx) = tx.lock().ok().and_then(|mut slot| slot.take()) {
+                let _ = tx.send(result);
+            }
+        });
+        // SAFETY: a null configuration snapshots the visible bounds.
+        unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &handler) };
+    });
+    if let Err(e) = started {
+        return json!({ "ok": false, "value": e.to_string() });
+    }
+    match tokio::time::timeout(Duration::from_secs(10), rx).await {
+        Ok(Ok(Ok(()))) => json!({ "ok": true }),
+        Ok(Ok(Err(e))) => json!({ "ok": false, "value": e }),
+        _ => json!({ "ok": false, "value": "snapshot timed out" }),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn snapshot(_app: &AppHandle, _path: &str) -> Value {
+    json!({ "ok": false, "value": "snapshots are macOS only" })
 }
