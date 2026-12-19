@@ -441,31 +441,10 @@ pub(crate) async fn handle_agent_streaming(
     // A conversation that never chose a mode follows the device default
     // (`default_permission_mode`); its first turn pins that mode, so later
     // default changes only affect conversations that have not run yet.
-    let permission_mode = match &conv_settings {
-        Some(settings) => settings.permission_mode,
-        None => state_clone.db.default_permission_mode().await,
-    };
-    match state_clone
+    let permission_mode = state_clone
         .db
-        .stored_permission_mode(&conversation_id_clone)
-        .await
-    {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            let pin = crate::models::UpdateConversationSettingsRequest {
-                permission_mode: Some(permission_mode),
-                ..Default::default()
-            };
-            if let Err(e) = state_clone
-                .db
-                .update_conversation_settings(&conversation_id_clone, pin)
-                .await
-            {
-                tracing::warn!("⚠️ [agent_streaming] Could not pin permission mode: {e}");
-            }
-        }
-        Err(e) => tracing::warn!("⚠️ [agent_streaming] Stored permission mode unreadable: {e}"),
-    }
+        .turn_permission_mode(&conversation_id_clone)
+        .await;
     let requested_mode = chatshell_agent_core::permission::PermissionMode::from(permission_mode);
     let backend = crate::llm::permission::sandbox_backend();
     // `auto` resolves through the capability gate: judged when the
