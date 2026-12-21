@@ -69,6 +69,8 @@ export const MAX_RECENT_LANGUAGES = 5
 /** Consecutive "To X" presses on foreign text before suggesting X as primary. */
 export const PRIMARY_SUGGESTION_STREAK = 3
 const MAX_CACHE_ENTRIES = 50
+/** Translations that may stream at the same time. */
+export const MAX_PARALLEL_TRANSLATIONS = 3
 
 /** Which action-bar button a translation targets. */
 export type TargetSlot = 'primary' | 'secondary' | 'other'
@@ -97,6 +99,37 @@ interface TranslateOptions {
   bypassCache?: boolean
 }
 
+/**
+ * A translation started from the editor. It keeps running when the editor
+ * moves on to other text; a failure that happens out of view stays listed
+ * until the user opens or dismisses it.
+ */
+export interface TranslationJob {
+  id: string
+  status: 'running' | 'failed'
+  inputText: string
+  sourceLanguage: string
+  targetLanguage: string
+  modelId: string
+  outputText: string
+  error: string | null
+  startedAt: string
+}
+
+/** Per-job resources that do not belong in React state. */
+interface JobRuntime {
+  conversationId: string | null
+  unlisten: Array<() => void>
+  stopped: boolean
+}
+
+const jobRuntimes = new Map<string, JobRuntime>()
+
+/** Number of translations still streaming. */
+export function countRunningJobs(jobs: Record<string, TranslationJob>): number {
+  return Object.values(jobs).filter((job) => job.status === 'running').length
+}
+
 interface TranslationState {
   sourceLanguage: string
   primaryLanguage: string
@@ -110,15 +143,18 @@ interface TranslationState {
   defaultsHintDismissed: boolean
   inputText: string
   outputText: string
+  /** Whether the translation shown in the editor is still streaming. */
   isTranslating: boolean
-  /** Target of the translation currently streaming, if any. */
+  /** Target of the translation shown in the editor while it streams. */
   activeTargetLanguage: string | null
+  /** Translations in flight or failed out of view, by id. */
+  jobs: Record<string, TranslationJob>
+  /** The running job whose output the editor shows, if any. */
+  viewedJobId: string | null
   /** Most recent translation request, used for the direction label and retry. */
   lastAttempt: TranslationAttempt | null
   error: string | null
-  conversationId: string | null
   selectedModel: Model | null
-  unlistenFns: Array<() => void>
   canContinue: boolean
   lastTranslationContext: TranslationContext | null
   resultCache: Record<string, string>
@@ -145,8 +181,14 @@ interface TranslationActions {
   closeOtherLanguage: () => void
   retranslate: () => Promise<void>
   moveOutputToInput: () => void
-  stopTranslation: () => void
+  /** Stops one translation; without an id, the one shown in the editor. */
+  stopTranslation: (jobId?: string) => void
+  /** Shows a running or failed translation in the editor. */
+  viewJob: (jobId: string) => void
+  /** Stops a running translation or forgets a failed one. */
+  dismissJob: (jobId: string) => void
   clear: () => void
+  /** Stops listening for every translation and forgets them all. */
   cleanup: () => void
   continueInConversation: () => Promise<void>
   detectInputLanguage: () => Promise<void>
@@ -288,6 +330,42 @@ export const useTranslationStore = create<TranslationStore>()(
       persist(TRANSLATION_SETTING_KEYS.hintDismissed, 'true')
     }
 
+    /** Stops listening for a job and deletes its scratch conversation. */
+    const releaseJob = (jobId: string) => {
+      const runtime = jobRuntimes.get(jobId)
+      if (!runtime) return
+      jobRuntimes.delete(jobId)
+      runtime.stopped = true
+      runtime.unlisten.forEach((fn) => fn())
+      runtime.unlisten = []
+      if (runtime.conversationId) {
+        invoke('delete_conversation', { id: runtime.conversationId }).catch(() => {})
+      }
+    }
+
+    /**
+     * Shows the error in the editor when the job is the one shown there;
+     * otherwise keeps the job listed as failed.
+     */
+    const failJob = (jobId: string, message: string) => {
+      set((draft) => {
+        if (draft.viewedJobId === jobId) {
+          delete draft.jobs[jobId]
+          draft.viewedJobId = null
+          draft.isTranslating = false
+          draft.activeTargetLanguage = null
+          draft.error = message
+          return
+        }
+        const job = draft.jobs[jobId]
+        if (job) {
+          job.status = 'failed'
+          job.error = message
+        }
+      })
+      releaseJob(jobId)
+    }
+
     const setLastTarget = (slot: TargetSlot) => {
       set((draft) => {
         draft.lastTarget = slot
@@ -341,11 +419,11 @@ export const useTranslationStore = create<TranslationStore>()(
       outputText: '',
       isTranslating: false,
       activeTargetLanguage: null,
+      jobs: {},
+      viewedJobId: null,
       lastAttempt: null,
       error: null,
-      conversationId: null,
       selectedModel: null,
-      unlistenFns: [],
       canContinue: false,
       lastTranslationContext: null,
       resultCache: {},
@@ -430,12 +508,31 @@ export const useTranslationStore = create<TranslationStore>()(
       },
 
       translate: async (targetLanguage: string, options: TranslateOptions = {}) => {
-        const { inputText, selectedModel, isTranslating } = get()
+        const { inputText, selectedModel, jobs } = get()
         const sourceLanguage = getKnownSourceLanguage(get()) ?? AUTO_LANGUAGE
 
-        if (isTranslating || !inputText.trim()) return
+        if (!inputText.trim()) return
+
+        // The same request already streaming: show it instead of a duplicate.
+        const running = Object.values(jobs).find(
+          (job) =>
+            job.status === 'running' &&
+            job.inputText === inputText &&
+            job.sourceLanguage === sourceLanguage &&
+            job.targetLanguage === targetLanguage &&
+            job.modelId === selectedModel?.id
+        )
+        if (running) {
+          get().viewJob(running.id)
+          return
+        }
+        if (countRunningJobs(jobs) >= MAX_PARALLEL_TRANSLATIONS) return
+
         set((draft) => {
           draft.lastAttempt = { sourceLanguage, targetLanguage }
+          draft.viewedJobId = null
+          draft.isTranslating = false
+          draft.activeTargetLanguage = null
         })
         if (!selectedModel) {
           set((draft) => {
@@ -473,7 +570,22 @@ export const useTranslationStore = create<TranslationStore>()(
           return
         }
 
+        const jobId = crypto.randomUUID()
+        const runtime: JobRuntime = { conversationId: null, unlisten: [], stopped: false }
+        jobRuntimes.set(jobId, runtime)
         set((draft) => {
+          draft.jobs[jobId] = {
+            id: jobId,
+            status: 'running',
+            inputText,
+            sourceLanguage,
+            targetLanguage,
+            modelId: selectedModel.id,
+            outputText: '',
+            error: null,
+            startedAt: new Date().toISOString(),
+          }
+          draft.viewedJobId = jobId
           draft.isTranslating = true
           draft.activeTargetLanguage = targetLanguage
           draft.error = null
@@ -489,9 +601,12 @@ export const useTranslationStore = create<TranslationStore>()(
           const conversation = await invoke<{ id: string }>('create_conversation', {
             req: { title: '__translation__' },
           })
-          set((draft) => {
-            draft.conversationId = conversation.id
-          })
+          runtime.conversationId = conversation.id
+          // Stopped while the conversation was being created.
+          if (runtime.stopped) {
+            invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+            return
+          }
 
           const systemPrompt = buildSystemPrompt(sourceLanguage, targetLanguage)
           const apiKey = provider.api_key || undefined
@@ -499,32 +614,38 @@ export const useTranslationStore = create<TranslationStore>()(
           const apiStyle = provider.api_style || undefined
 
           // Register listeners before sending so early stream chunks are never
-          // missed, and store the unlisten fns synchronously so the completion
-          // handler's cleanup() can't race ahead of them and leak listeners.
+          // missed. Events are filtered by this job's conversation, so several
+          // translations can stream side by side.
           let rawOutput = ''
-          const [unlistenStream, unlistenComplete, unlistenError] = await Promise.all([
+          const unlisten = await Promise.all([
             listen<{ conversation_id: string; content: string }>('chat-stream', (event) => {
               if (event.payload.conversation_id !== conversation.id) return
               rawOutput += event.payload.content
               const stripped = restoreSpecialTokens(stripReasoningTags(rawOutput, true))
               set((draft) => {
-                draft.outputText = stripped
+                const job = draft.jobs[jobId]
+                if (job) job.outputText = stripped
+                if (draft.viewedJobId === jobId) draft.outputText = stripped
               })
             }),
             listen<{ conversation_id: string; message: Message }>('chat-complete', (event) => {
               if (event.payload.conversation_id !== conversation.id) return
               const finalOutput = restoreSpecialTokens(stripReasoningTags(rawOutput))
               set((draft) => {
-                draft.outputText = finalOutput
-                draft.isTranslating = false
-                draft.activeTargetLanguage = null
-                draft.canContinue = true
-                draft.lastTranslationContext = {
-                  sourceLanguage,
-                  targetLanguage,
-                  inputText,
-                  outputText: finalOutput,
-                  selectedModel,
+                delete draft.jobs[jobId]
+                if (draft.viewedJobId === jobId) {
+                  draft.viewedJobId = null
+                  draft.outputText = finalOutput
+                  draft.isTranslating = false
+                  draft.activeTargetLanguage = null
+                  draft.canContinue = true
+                  draft.lastTranslationContext = {
+                    sourceLanguage,
+                    targetLanguage,
+                    inputText,
+                    outputText: finalOutput,
+                    selectedModel,
+                  }
                 }
                 draft.resultCache[key] = finalOutput
                 const keys = Object.keys(draft.resultCache)
@@ -532,8 +653,7 @@ export const useTranslationStore = create<TranslationStore>()(
                   delete draft.resultCache[stale]
                 }
               })
-              get().cleanup()
-              invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+              releaseJob(jobId)
               useTranslationHistoryStore.getState().record({
                 source_text: inputText,
                 translated_text: finalOutput,
@@ -544,18 +664,15 @@ export const useTranslationStore = create<TranslationStore>()(
             }),
             listen<{ conversation_id: string; error: string }>('chat-error', (event) => {
               if (event.payload.conversation_id !== conversation.id) return
-              set((draft) => {
-                draft.isTranslating = false
-                draft.activeTargetLanguage = null
-                draft.error = event.payload.error
-              })
-              get().cleanup()
-              invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+              failJob(jobId, event.payload.error)
             }),
           ])
-          set((draft) => {
-            draft.unlistenFns = [unlistenStream, unlistenComplete, unlistenError]
-          })
+          runtime.unlisten = unlisten
+          // Stopped while the listeners were being registered.
+          if (runtime.stopped) {
+            unlisten.forEach((fn) => fn())
+            return
+          }
 
           await invoke<Message>('send_message', {
             conversationId: conversation.id,
@@ -572,23 +689,15 @@ export const useTranslationStore = create<TranslationStore>()(
             disableTools: true,
           })
         } catch (error) {
+          if (runtime.stopped) return
           logger.error('[translationStore] Translation failed:', error)
-          const convId = get().conversationId
-          get().cleanup()
-          set((draft) => {
-            draft.isTranslating = false
-            draft.activeTargetLanguage = null
-            draft.error = String(error)
-          })
-          if (convId) {
-            invoke('delete_conversation', { id: convId }).catch(() => {})
-          }
+          failJob(jobId, String(error))
         }
       },
 
       translateToSlot: async (slot: TargetSlot) => {
         const target = get().getSlotLanguage(slot)
-        if (!target || get().isTranslating) return
+        if (!target) return
         setLastTarget(slot)
         trackPrimarySuggestion(target)
         await get().translate(target)
@@ -637,28 +746,79 @@ export const useTranslationStore = create<TranslationStore>()(
         })
       },
 
-      stopTranslation: () => {
-        const { conversationId } = get()
+      stopTranslation: (jobId?: string) => {
+        const id = jobId ?? get().viewedJobId
+        const conversationId = id ? jobRuntimes.get(id)?.conversationId : null
         if (conversationId) {
           invoke('stop_generation', { conversationId }).catch(() => {})
         }
         set((draft) => {
-          draft.isTranslating = false
-          draft.activeTargetLanguage = null
+          if (id) delete draft.jobs[id]
+          if (jobId === undefined || draft.viewedJobId === id) {
+            draft.viewedJobId = null
+            draft.isTranslating = false
+            draft.activeTargetLanguage = null
+          }
         })
-        get().cleanup()
-        if (conversationId) {
-          invoke('delete_conversation', { id: conversationId }).catch(() => {})
+        if (id) releaseJob(id)
+      },
+
+      viewJob: (jobId: string) => {
+        const job = get().jobs[jobId]
+        if (!job) return
+        const failed = job.status === 'failed'
+        set((draft) => {
+          draft.inputText = job.inputText
+          // Detection re-runs on the shown text; the job's direction still
+          // drives the label and retry.
+          draft.sourceLanguage = AUTO_LANGUAGE
+          draft.detection = null
+          draft.lastAttempt = {
+            sourceLanguage: job.sourceLanguage,
+            targetLanguage: job.targetLanguage,
+          }
+          draft.outputText = job.outputText
+          draft.canContinue = false
+          draft.lastTranslationContext = null
+          if (failed) {
+            // A failure, once seen in the editor, is handled there (retry).
+            delete draft.jobs[jobId]
+            draft.viewedJobId = null
+            draft.isTranslating = false
+            draft.activeTargetLanguage = null
+            draft.error = job.error
+          } else {
+            draft.viewedJobId = jobId
+            draft.isTranslating = true
+            draft.activeTargetLanguage = job.targetLanguage
+            draft.error = null
+          }
+        })
+      },
+
+      dismissJob: (jobId: string) => {
+        const job = get().jobs[jobId]
+        if (!job) return
+        if (job.status === 'running') {
+          get().stopTranslation(jobId)
+          return
         }
+        set((draft) => {
+          delete draft.jobs[jobId]
+        })
       },
 
       restoreFromHistory: (entry: TranslationHistoryEntry) => {
-        if (get().isTranslating) return
         const { selectedModel } = get()
         const sourceLanguage = isTranslationLanguage(entry.source_language)
           ? entry.source_language
           : AUTO_LANGUAGE
         set((draft) => {
+          // A running translation shown in the editor keeps going in the
+          // background.
+          draft.viewedJobId = null
+          draft.isTranslating = false
+          draft.activeTargetLanguage = null
           draft.inputText = entry.source_text
           draft.outputText = entry.translated_text
           // Detection re-runs on the restored text; the recorded direction
@@ -682,6 +842,11 @@ export const useTranslationStore = create<TranslationStore>()(
 
       clear: () => {
         set((draft) => {
+          // Also "New translation": like a new conversation, a translation
+          // shown here keeps running and stays listed in the sidebar.
+          draft.viewedJobId = null
+          draft.isTranslating = false
+          draft.activeTargetLanguage = null
           draft.sourceLanguage = AUTO_LANGUAGE
           draft.detection = null
           draft.inputText = ''
@@ -743,11 +908,12 @@ export const useTranslationStore = create<TranslationStore>()(
       },
 
       cleanup: () => {
-        const { unlistenFns } = get()
-        unlistenFns.forEach((fn) => fn())
+        for (const id of [...jobRuntimes.keys()]) releaseJob(id)
         set((draft) => {
-          draft.unlistenFns = []
-          draft.conversationId = null
+          draft.jobs = {}
+          draft.viewedJobId = null
+          draft.isTranslating = false
+          draft.activeTargetLanguage = null
         })
       },
 

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings2,
   Square,
+  SquarePen,
   X,
 } from 'lucide-react'
 import type { Model } from '@/types'
@@ -32,9 +33,14 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { ModelAvatar } from '@/components/model-avatar'
-import { TranslationHistoryButton, TranslationHistorySaveSwitch } from './translation-history'
+import {
+  TranslationHistoryButton,
+  TranslationHistoryClearButton,
+  TranslationHistorySaveSwitch,
+} from './translation-history'
+import { TRANSLATION_INPUT_ID, startNewTranslation } from '@/lib/new-translation'
 import { cn } from '@/lib/utils'
 import {
   useTranslationStore,
@@ -42,6 +48,8 @@ import {
   initializeTranslationModel,
   getDetectedLanguage,
   resolveMainSlot,
+  countRunningJobs,
+  MAX_PARALLEL_TRANSLATIONS,
   type TargetSlot,
 } from '@/stores/translationStore'
 import { useModelStore } from '@/stores/modelStore'
@@ -95,6 +103,7 @@ export function TranslationContent() {
     error,
     selectedModel,
     canContinue,
+    jobs,
   } = translationState
 
   const setSourceLanguage = useTranslationStore((s) => s.setSourceLanguage)
@@ -157,7 +166,11 @@ export function TranslationContent() {
   const mainSlot = resolveMainSlot(translationState)
   const alternateSlot: TargetSlot | null =
     mainSlot === 'primary' ? (secondaryLanguage ? 'secondary' : null) : 'primary'
-  const canTranslate = !!inputText.trim() && !!selectedModel && !isImporting && !isTranslating
+  // Like a conversation, a translation that is streaming takes no new input;
+  // "New translation" starts another one beside it, up to the limit.
+  const atParallelLimit = countRunningJobs(jobs) >= MAX_PARALLEL_TRANSLATIONS
+  const canTranslate =
+    !!inputText.trim() && !!selectedModel && !isImporting && !isTranslating && !atParallelLimit
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -241,6 +254,7 @@ export function TranslationContent() {
         {/* On narrow windows the page header above carries the trigger. */}
         <div className="hidden min-w-0 items-center gap-2 md:flex">
           <SidebarTrigger className="-ml-1" />
+          <CollapsedNewTranslationButton />
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
           <h1 className="truncate text-sm font-medium">{t('translation')}</h1>
         </div>
@@ -256,7 +270,7 @@ export function TranslationContent() {
               onOpenChange={setModelPickerOpen}
             />
           </div>
-          <TranslationHistoryButton disabled={isTranslating} />
+          <TranslationHistoryButton />
           <LanguageSettingsPopover
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
@@ -337,6 +351,7 @@ export function TranslationContent() {
           <TranslationTextBody
             text={inputText}
             placeholder={t('translationInputPlaceholder')}
+            id={TRANSLATION_INPUT_ID}
             textareaRef={inputRef}
             onChange={setInputText}
             onKeyDown={handleKeyDown}
@@ -439,10 +454,30 @@ export function TranslationContent() {
         mainSlot={mainSlot}
         alternateSlot={alternateSlot}
         canTranslate={canTranslate}
+        atParallelLimit={atParallelLimit && !isTranslating}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenModelPicker={() => setModelPickerOpen(true)}
       />
     </section>
+  )
+}
+
+/** "New translation" next to the trigger while the sidebar (and its footer) is collapsed. */
+function CollapsedNewTranslationButton() {
+  const { t } = useTranslation('sidebar')
+  const { state } = useSidebar()
+  if (state !== 'collapsed') return null
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-7"
+      onClick={startNewTranslation}
+      aria-label={t('newTranslation')}
+      title={t('newTranslation')}
+    >
+      <SquarePen />
+    </Button>
   )
 }
 
@@ -451,6 +486,7 @@ function TranslationActionBar({
   mainSlot,
   alternateSlot,
   canTranslate,
+  atParallelLimit,
   onOpenSettings,
   onOpenModelPicker,
 }: {
@@ -458,6 +494,7 @@ function TranslationActionBar({
   mainSlot: TargetSlot
   alternateSlot: TargetSlot | null
   canTranslate: boolean
+  atParallelLimit: boolean
   onOpenSettings: () => void
   onOpenModelPicker: () => void
 }) {
@@ -624,6 +661,11 @@ function TranslationActionBar({
         )}
       </div>
 
+      {atParallelLimit && (
+        <p role="status" className="mt-2 text-center text-xs text-muted-foreground">
+          {t('translationLimitReached', { max: MAX_PARALLEL_TRANSLATIONS })}
+        </p>
+      )}
       {!selectedModel && (
         <p className="mt-2 text-center text-xs text-muted-foreground">
           <Button
@@ -706,7 +748,7 @@ function TargetButton({
     return (
       <Button
         variant={variant}
-        onClick={stopTranslation}
+        onClick={() => stopTranslation()}
         aria-label={t('stopTranslation')}
         aria-keyshortcuts="Escape"
         className={className}
@@ -829,6 +871,7 @@ function LanguageSettingsPopover({
           </label>
           <TranslationHistorySaveSwitch id="translation-history-save" />
         </div>
+        <TranslationHistoryClearButton className="mt-3 h-8" />
       </PopoverContent>
     </Popover>
   )
@@ -912,6 +955,7 @@ const BOTTOM_TOLERANCE_PX = 4
 const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 
 function TranslationTextBody({
+  id,
   text,
   placeholder,
   textareaRef,
@@ -920,6 +964,7 @@ function TranslationTextBody({
   disabled,
   readOnly = false,
 }: {
+  id?: string
   text: string
   placeholder: string
   textareaRef?: React.Ref<HTMLTextAreaElement>
@@ -989,6 +1034,7 @@ function TranslationTextBody({
     <>
       <TabsContent value="raw" className="relative min-h-0">
         <Textarea
+          id={id}
           ref={textareaRef ?? rawRef}
           aria-label={placeholder}
           className="absolute inset-0 h-full min-h-0 resize-none rounded-none border-0 bg-transparent px-4 py-4 leading-6 shadow-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-70 dark:bg-transparent sm:px-6"

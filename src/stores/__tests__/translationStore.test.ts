@@ -9,6 +9,7 @@ import {
   getDetectedLanguage,
   resolveDetectedLanguage,
   resolveMainSlot,
+  MAX_PARALLEL_TRANSLATIONS,
   type LanguageDetection,
 } from '../translationStore'
 import { logger } from '@/lib/logger'
@@ -22,7 +23,7 @@ const {
   setSystemPrompt,
   recordHistory,
 } = vi.hoisted(() => ({
-  listenHandlers: new Map<string, (event: { payload: unknown }) => void>(),
+  listenHandlers: new Map<string, Array<(event: { payload: unknown }) => void>>(),
   unlistenSpies: [] as Array<() => void>,
   modelStoreState: {
     models: [] as Array<Model>,
@@ -39,8 +40,14 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
-    listenHandlers.set(event, handler)
-    const unlisten = vi.fn()
+    listenHandlers.set(event, [...(listenHandlers.get(event) ?? []), handler])
+    // Like Tauri, unlistening removes the handler.
+    const unlisten = vi.fn(() => {
+      listenHandlers.set(
+        event,
+        (listenHandlers.get(event) ?? []).filter((registered) => registered !== handler)
+      )
+    })
     unlistenSpies.push(unlisten)
     return unlisten
   }),
@@ -138,14 +145,20 @@ const seedTranslationContext = (overrides: Partial<SeededTranslationContext> = {
   return model
 }
 
+// Delivers an event to every registered listener, as Tauri does; each job
+// filters by its own conversation.
 const fire = (event: string, payload: unknown) => {
-  const handler = listenHandlers.get(event)
-  if (!handler) throw new Error(`No handler registered for ${event}`)
-  handler({ payload })
+  const handlers = listenHandlers.get(event)
+  if (!handlers?.length) throw new Error(`No handler registered for ${event}`)
+  handlers.forEach((handler) => handler({ payload }))
 }
+
+const runningJobs = () =>
+  Object.values(useTranslationStore.getState().jobs).filter((job) => job.status === 'running')
 
 describe('useTranslationStore', () => {
   beforeEach(() => {
+    useTranslationStore.getState().cleanup()
     vi.clearAllMocks()
     invokeMock.mockReset()
     invokeMock.mockImplementation(async (cmd: string) => {
@@ -173,10 +186,10 @@ describe('useTranslationStore', () => {
       inputText: '',
       outputText: '',
       isTranslating: false,
+      jobs: {},
+      viewedJobId: null,
       error: null,
-      conversationId: null,
       selectedModel: null,
-      unlistenFns: [],
       canContinue: false,
       lastTranslationContext: null,
       detection: null,
@@ -196,9 +209,9 @@ describe('useTranslationStore', () => {
       expect(state.outputText).toBe('')
       expect(state.isTranslating).toBe(false)
       expect(state.error).toBeNull()
-      expect(state.conversationId).toBeNull()
       expect(state.selectedModel).toBeNull()
-      expect(state.unlistenFns).toEqual([])
+      expect(state.jobs).toEqual({})
+      expect(state.viewedJobId).toBeNull()
       expect(state.canContinue).toBe(false)
       expect(state.lastTranslationContext).toBeNull()
     })
@@ -843,8 +856,9 @@ describe('useTranslationStore', () => {
       expect(state.error).toBeNull()
       expect(state.outputText).toBe('')
       expect(state.canContinue).toBe(false)
-      expect(state.conversationId).toBe('conv-1')
-      expect(state.unlistenFns).toHaveLength(3)
+      expect(Object.values(state.jobs)).toEqual([
+        expect.objectContaining({ id: state.viewedJobId, status: 'running', targetLanguage: 'ja' }),
+      ])
     })
 
     it('names the concrete source language in the prompt when not auto', async () => {
@@ -945,8 +959,8 @@ describe('useTranslationStore', () => {
         outputText: 'Bonjour',
         selectedModel: model,
       })
-      expect(state.unlistenFns).toEqual([])
-      expect(state.conversationId).toBeNull()
+      expect(state.jobs).toEqual({})
+      expect(state.viewedJobId).toBeNull()
       unlistenSpies.forEach((unlisten) => expect(unlisten).toHaveBeenCalled())
       expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
     })
@@ -1009,20 +1023,26 @@ describe('useTranslationStore', () => {
       expect(invokeMock).not.toHaveBeenCalled()
     })
 
-    it('ignores history restores while translating', () => {
-      useTranslationStore.setState({ isTranslating: true, inputText: 'busy' })
+    it('restoring history while translating leaves the translation running', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
 
       useTranslationStore.getState().restoreFromHistory({
         id: 'h1',
-        source_text: 'hello',
-        translated_text: 'bonjour',
+        source_text: 'earlier',
+        translated_text: 'avant',
         source_language: 'auto',
         target_language: 'fr',
         model_id: null,
         created_at: '2026-11-02T00:00:00Z',
       })
 
-      expect(useTranslationStore.getState().inputText).toBe('busy')
+      const state = useTranslationStore.getState()
+      expect(state.inputText).toBe('earlier')
+      expect(state.isTranslating).toBe(false)
+      expect(state.viewedJobId).toBeNull()
+      expect(runningJobs()).toHaveLength(1)
+      expect(invokeMock).not.toHaveBeenCalledWith('stop_generation', expect.anything())
     })
 
     it('stops translating and surfaces the error on chat-error', async () => {
@@ -1034,8 +1054,7 @@ describe('useTranslationStore', () => {
       const state = useTranslationStore.getState()
       expect(state.isTranslating).toBe(false)
       expect(state.error).toBe('stream blew up')
-      expect(state.unlistenFns).toEqual([])
-      expect(state.conversationId).toBeNull()
+      expect(state.jobs).toEqual({})
       expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
     })
 
@@ -1050,8 +1069,7 @@ describe('useTranslationStore', () => {
       const state = useTranslationStore.getState()
       expect(state.isTranslating).toBe(false)
       expect(state.error).toBe('Error: create failed')
-      expect(state.conversationId).toBeNull()
-      expect(state.unlistenFns).toEqual([])
+      expect(state.jobs).toEqual({})
       expect(logger.error).toHaveBeenCalledWith(
         '[translationStore] Translation failed:',
         expect.any(Error)
@@ -1072,31 +1090,25 @@ describe('useTranslationStore', () => {
       const state = useTranslationStore.getState()
       expect(state.isTranslating).toBe(false)
       expect(state.error).toBe('Error: send failed')
-      expect(state.unlistenFns).toEqual([])
-      expect(state.conversationId).toBeNull()
+      expect(state.jobs).toEqual({})
       unlistenSpies.forEach((unlisten) => expect(unlisten).toHaveBeenCalled())
       expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
     })
   })
 
   describe('stopTranslation', () => {
-    it('stops generation, cleans up listeners and deletes the temp conversation', () => {
-      const unlisten = vi.fn()
-      useTranslationStore.setState({
-        conversationId: 'conv-9',
-        isTranslating: true,
-        unlistenFns: [unlisten],
-      })
+    it('stops generation, cleans up listeners and deletes the temp conversation', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
 
       useTranslationStore.getState().stopTranslation()
 
-      expect(invokeMock).toHaveBeenCalledWith('stop_generation', { conversationId: 'conv-9' })
-      expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-9' })
+      expect(invokeMock).toHaveBeenCalledWith('stop_generation', { conversationId: 'conv-1' })
+      expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
       const state = useTranslationStore.getState()
       expect(state.isTranslating).toBe(false)
-      expect(state.unlistenFns).toEqual([])
-      expect(state.conversationId).toBeNull()
-      expect(unlisten).toHaveBeenCalled()
+      expect(state.jobs).toEqual({})
+      unlistenSpies.forEach((unlisten) => expect(unlisten).toHaveBeenCalled())
     })
 
     it('skips backend calls when there is no active conversation', () => {
@@ -1108,6 +1120,159 @@ describe('useTranslationStore', () => {
       expect(calledCommands).not.toContain('stop_generation')
       expect(calledCommands).not.toContain('delete_conversation')
       expect(useTranslationStore.getState().isTranslating).toBe(false)
+    })
+
+    it('drops a translation stopped while its conversation was being created', async () => {
+      setupTranslate()
+      let resolveCreate: (value: { id: string }) => void = () => {}
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === 'create_conversation') return new Promise((r) => (resolveCreate = r))
+        return undefined
+      })
+
+      const pending = useTranslationStore.getState().translate('fr')
+      useTranslationStore.getState().stopTranslation()
+      resolveCreate({ id: 'conv-late' })
+      await pending
+
+      expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-late' })
+      expect(invokeMock).not.toHaveBeenCalledWith('send_message', expect.anything())
+      expect(useTranslationStore.getState().jobs).toEqual({})
+    })
+  })
+
+  describe('parallel translations', () => {
+    // Each translation gets its own scratch conversation.
+    const useConversationIds = () => {
+      let next = 0
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === 'create_conversation') return { id: `conv-${++next}` }
+        return undefined
+      })
+    }
+
+    // "New translation" while the first one streams, then a second one.
+    const startTwo = async () => {
+      useConversationIds()
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
+      useTranslationStore.getState().clear()
+      useTranslationStore.getState().setInputText('goodbye')
+      await useTranslationStore.getState().translate('fr')
+    }
+
+    it('a new translation leaves the running one streaming in the background', async () => {
+      await startTwo()
+
+      const state = useTranslationStore.getState()
+      expect(
+        runningJobs()
+          .map((job) => job.inputText)
+          .sort()
+      ).toEqual(['goodbye', 'hello'])
+      expect(state.jobs[state.viewedJobId!].inputText).toBe('goodbye')
+      expect(invokeMock).not.toHaveBeenCalledWith('stop_generation', expect.anything())
+    })
+
+    it('streams each output into its own job and only the viewed one into the editor', async () => {
+      await startTwo()
+
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'Bonjour' })
+      fire('chat-stream', { conversation_id: 'conv-2', content: 'Au revoir' })
+
+      expect(useTranslationStore.getState().outputText).toBe('Au revoir')
+      const background = runningJobs().find((job) => job.inputText === 'hello')!
+      expect(background.outputText).toBe('Bonjour')
+    })
+
+    it('records a background translation when it finishes without touching the editor', async () => {
+      await startTwo()
+
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'Bonjour' })
+      fire('chat-complete', { conversation_id: 'conv-1', message: {} })
+
+      const state = useTranslationStore.getState()
+      expect(recordHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ source_text: 'hello', translated_text: 'Bonjour' })
+      )
+      expect(state.isTranslating).toBe(true)
+      expect(state.outputText).toBe('')
+      expect(runningJobs().map((job) => job.inputText)).toEqual(['goodbye'])
+      expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
+      expect(invokeMock).not.toHaveBeenCalledWith('delete_conversation', { id: 'conv-2' })
+    })
+
+    it('switching to a running translation shows its text and live output', async () => {
+      await startTwo()
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'Bon' })
+      const background = runningJobs().find((job) => job.inputText === 'hello')!
+
+      useTranslationStore.getState().viewJob(background.id)
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'jour' })
+
+      const state = useTranslationStore.getState()
+      expect(state.inputText).toBe('hello')
+      expect(state.outputText).toBe('Bonjour')
+      expect(state.isTranslating).toBe(true)
+      expect(state.activeTargetLanguage).toBe('fr')
+    })
+
+    it('keeps a background failure listed until it is opened', async () => {
+      await startTwo()
+
+      fire('chat-error', { conversation_id: 'conv-1', error: 'rate limited' })
+
+      const failed = Object.values(useTranslationStore.getState().jobs).find(
+        (job) => job.status === 'failed'
+      )!
+      expect(failed).toEqual(expect.objectContaining({ inputText: 'hello', error: 'rate limited' }))
+      expect(useTranslationStore.getState().error).toBeNull()
+
+      useTranslationStore.getState().viewJob(failed.id)
+      const state = useTranslationStore.getState()
+      expect(state.inputText).toBe('hello')
+      expect(state.error).toBe('rate limited')
+      expect(state.lastAttempt).toEqual({ sourceLanguage: 'auto', targetLanguage: 'fr' })
+      expect(state.jobs[failed.id]).toBeUndefined()
+    })
+
+    it('stops one background translation without affecting the viewed one', async () => {
+      await startTwo()
+      const background = runningJobs().find((job) => job.inputText === 'hello')!
+
+      useTranslationStore.getState().dismissJob(background.id)
+
+      expect(invokeMock).toHaveBeenCalledWith('stop_generation', { conversationId: 'conv-1' })
+      expect(invokeMock).not.toHaveBeenCalledWith('stop_generation', { conversationId: 'conv-2' })
+      expect(useTranslationStore.getState().isTranslating).toBe(true)
+      expect(runningJobs().map((job) => job.inputText)).toEqual(['goodbye'])
+    })
+
+    it('shows a running duplicate instead of starting it twice', async () => {
+      await startTwo()
+      useTranslationStore.getState().clear()
+      useTranslationStore.getState().setInputText('hello')
+
+      await useTranslationStore.getState().translate('fr')
+
+      expect(runningJobs()).toHaveLength(2)
+      const state = useTranslationStore.getState()
+      expect(state.jobs[state.viewedJobId!].inputText).toBe('hello')
+    })
+
+    it(`runs at most ${MAX_PARALLEL_TRANSLATIONS} translations at once`, async () => {
+      useConversationIds()
+      setupTranslate()
+      for (let i = 0; i <= MAX_PARALLEL_TRANSLATIONS; i++) {
+        useTranslationStore.getState().clear()
+        useTranslationStore.getState().setInputText(`text ${i}`)
+        await useTranslationStore.getState().translate('fr')
+      }
+
+      expect(runningJobs()).toHaveLength(MAX_PARALLEL_TRANSLATIONS)
+      expect(invokeMock.mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(
+        MAX_PARALLEL_TRANSLATIONS
+      )
     })
   })
 
@@ -1143,21 +1308,16 @@ describe('useTranslationStore', () => {
   })
 
   describe('cleanup', () => {
-    it('runs every unlisten fn and clears listeners plus conversation id', () => {
-      const first = vi.fn()
-      const second = vi.fn()
-      useTranslationStore.setState({
-        conversationId: 'conv-5',
-        unlistenFns: [first, second],
-      })
+    it('stops listening for every translation and forgets them', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
 
       useTranslationStore.getState().cleanup()
 
-      expect(first).toHaveBeenCalled()
-      expect(second).toHaveBeenCalled()
+      unlistenSpies.forEach((unlisten) => expect(unlisten).toHaveBeenCalled())
       const state = useTranslationStore.getState()
-      expect(state.unlistenFns).toEqual([])
-      expect(state.conversationId).toBeNull()
+      expect(state.jobs).toEqual({})
+      expect(state.isTranslating).toBe(false)
     })
   })
 

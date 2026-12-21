@@ -23,7 +23,7 @@ import { ContactsContent } from '@/components/sidebar/contacts-content'
 import { LibraryContent } from '@/components/sidebar/library-content'
 import { ArtifactsContent } from '@/components/sidebar/artifacts-content'
 import {
-  TranslationHistoryClearButton,
+  NewTranslationButton,
   TranslationHistoryList,
 } from '@/components/sidebar/translation-history'
 import {
@@ -413,7 +413,7 @@ export function AppSidebar({
       case 'translation':
         return (
           <div className="px-3 pt-2 pb-2">
-            <TranslationHistoryClearButton />
+            <NewTranslationButton />
           </div>
         )
       case 'settings':
