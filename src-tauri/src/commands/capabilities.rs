@@ -28,11 +28,12 @@ pub async fn get_reasoning_levels(
         .capabilities_cache
         .resolve(&provider_type, &model_id)
         .supports_reasoning;
-    if reasons == Some(false) {
-        return Ok(Vec::new());
-    }
-    let wire = reasoning_level::reasoning_wire(&provider_type, api_style.as_deref());
-    Ok(reasoning_level::supported_levels(wire, &model_id))
+    Ok(reasoning_level::offered_levels(
+        &provider_type,
+        api_style.as_deref(),
+        &model_id,
+        reasons,
+    ))
 }
 
 #[tauri::command]
