@@ -1,7 +1,14 @@
 import llamaAvatar from '@/assets/avatars/models/llama.png'
 import museAvatar from '@/assets/avatars/models/muse.png'
 import { describe, it, expect, vi } from 'vitest'
-import { getModelLogoById, getModelLogo, getModelAvatarData } from '../model-logos'
+import {
+  getModelLogoById,
+  getModelLogo,
+  getModelAvatarData,
+  matchModelLogo,
+  MODEL_LOGO_FILES,
+} from '../model-logos'
+import { MODEL_LOGO_CASES, MODEL_LOGO_RULES } from '@/types/generated/modelLogos'
 import type { Model } from '@/types'
 import gptAvatar from '@/assets/avatars/models/gpt.png'
 import claudeAvatar from '@/assets/avatars/models/claude.png'
@@ -10,16 +17,16 @@ import gemmaAvatar from '@/assets/avatars/models/gemma.png'
 import qwenAvatar from '@/assets/avatars/models/qwen.png'
 import glmAvatar from '@/assets/avatars/models/glm.png'
 import doubaoAvatar from '@/assets/avatars/models/doubao.png'
-import mistralAvatar from '@/assets/avatars/models/mistral.png'
+import mistralAvatar from '@/assets/avatars/models/model-mistral.png'
 import kimiAvatar from '@/assets/avatars/models/kimi.png'
-import minimaxAvatar from '@/assets/avatars/models/minimax.png'
+import minimaxAvatar from '@/assets/avatars/models/model-minimax.png'
 import grokAvatar from '@/assets/avatars/models/grok.png'
 import copilotAvatar from '@/assets/avatars/models/copilot.png'
-import perplexityAvatar from '@/assets/avatars/models/perplexity.png'
+import perplexityAvatar from '@/assets/avatars/models/model-perplexity.png'
 import midjourneyAvatar from '@/assets/avatars/models/midjourney.png'
 import upstageAvatar from '@/assets/avatars/models/upstage.png'
 import voyageAvatar from '@/assets/avatars/models/voyage.png'
-import mimoAvatar from '@/assets/avatars/models/mimo.png'
+import mimoAvatar from '@/assets/avatars/models/model-mimo.png'
 import microsoftAvatar from '@/assets/avatars/models/microsoft.png'
 import sparkAvatar from '@/assets/avatars/models/spark.png'
 
@@ -141,64 +148,22 @@ describe('getModelLogoById', () => {
   })
 })
 
-describe('model families and vendors', () => {
-  const assetName = (logo: string | undefined) =>
-    logo
-      ?.split('/')
-      .pop()
-      ?.replace(/\.png.*$/, '')
-      .replace(/-[A-Za-z0-9_]{6,}$/, '')
+describe('the shared core rules', () => {
+  it.each(MODEL_LOGO_CASES)('maps %s to %s, as every platform does', (modelId, expected) => {
+    expect(matchModelLogo(modelId) ?? null).toBe(expected)
+  })
 
-  it.each([
-    ['nvidia/llama-3.3-nemotron-super-49b-v1.5', 'nvidia'],
-    ['deepseek-r1-distill-qwen-32b', 'deepseek'],
-    ['deepseek-r1-distill-llama-70b', 'deepseek'],
-    ['nousresearch/hermes-3-llama-3.1-405b', 'nous'],
-    ['cognitivecomputations/dolphin-mistral-24b-venice-edition', 'dolphin'],
-    ['mistral/glm-5.3', 'glm'],
-    ['tongyi-intent-detect-v3', 'qwen'],
-    ['writer/palmyra-x5', undefined],
-    ['kilo-auto/balanced', undefined],
-    ['palm-2', 'gemini'],
-    ['creative', 'copilot'],
-    ['yi-large', 'yi'],
-    ['devstral-2512', 'mistral'],
-    ['voxtral-small-2507', 'mistral'],
-    ['command-a-03-2025', 'cohere'],
-    ['c4ai-aya-expanse-32b', 'cohere'],
-    ['tencent/hy-mt2-7b', 'hunyuan'],
-    ['google/veo3.1', 'google'],
-    ['google/imagen-4', 'google'],
-    ['nano-banana-pro', 'gemini'],
-    ['bytedance/dola-seed-2.0-pro', 'doubao'],
-    ['wan2.7-image', 'qwen'],
-    ['codex-mini', 'gpt'],
-    ['openai/sora-2', 'gpt'],
-    ['stepaudio-2.5-tts', 'stepfun'],
-    ['nvidia/cosmos-reason2-8b', 'nvidia'],
-    ['voyage/rerank-2.5', 'voyage'],
-    ['meta/esmfold', 'llama'],
-    ['amazon.nova-pro-v1:0', 'nova'],
-    ['amazon/titan-embed-text-v2', 'aws'],
-    ['inclusionai/ling-3.0-flash', 'ling'],
-    ['Ring-1T', 'ling'],
-    ['meituan/longcat-2.0', 'longcat'],
-    ['klingai/kling-v2.6-t2v', 'kling'],
-    ['thinkingmachines/inkling-small', 'thinkingmachines'],
-    ['inception/mercury-2', 'inception'],
-    ['ibm-granite/granite-4.2-8b', 'ibm'],
-    ['liquid/lfm-2.5-2.6b', 'liquid'],
-    ['recraft/recraft-v4', 'recraft'],
-    ['ideogramai/ideogram-v2a', 'ideogram'],
-    ['sakana/fugu-ultra', 'sakana'],
-    ['poolside/laguna-s-2.1', 'poolside'],
-    ['arcee-ai/trinity-large-thinking', 'arcee'],
-    ['baai/bge-m3', 'baai'],
-    ['morph/morph-v3-fast', 'morph'],
-    ['aion-labs/aion-3.5', 'aionlabs'],
-    ['rekaai/reka-flash-3', 'reka'],
-  ])('maps %s to %s', (modelId, expected) => {
-    expect(assetName(getModelLogoById(modelId))).toBe(expected)
+  it('bundles an icon for every rule', () => {
+    const missing = MODEL_LOGO_RULES.map(([, logo]) => logo).filter(
+      (logo) => !(logo in MODEL_LOGO_FILES)
+    )
+    expect(missing).toEqual([])
+  })
+
+  it('compiles every pattern', () => {
+    for (const [pattern] of MODEL_LOGO_RULES) {
+      expect(() => new RegExp(pattern, 'i')).not.toThrow()
+    }
   })
 })
 

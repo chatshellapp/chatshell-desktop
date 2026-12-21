@@ -163,8 +163,9 @@ SHRINK = {
 
 # Mobile bundles are flat (iOS resources are flattened by SwiftPM, Android
 # uses a single assets folder), so model assets that share a name with a
-# provider asset get a `model-` prefix there.
-MOBILE_MODEL_PREFIX = 'model-'
+# provider asset get a `model-` prefix. Every app uses the same names: the
+# shared core (chatshell_agent_core::model_logo) refers to them.
+MODEL_PREFIX = 'model-'
 
 
 def load_lobe(name: str) -> Image.Image:
@@ -511,14 +512,11 @@ def main() -> int:
             old.unlink()
 
     for (kind, name), img in rendered.items():
+        if kind == 'models' and name in PROVIDERS:
+            name = f'{MODEL_PREFIX}{name}'
         save(img, DESKTOP / kind / f'{name}.png')
-        if kind == 'providers':
-            save(img, IOS / 'providers' / f'{name}.png')
-            save(img, ANDROID / f'{name}.png')
-        else:
-            mobile = f'{MOBILE_MODEL_PREFIX}{name}' if name in PROVIDERS else name
-            save(img, IOS / 'models' / f'{mobile}.png')
-            save(img, ANDROID / f'{mobile}.png')
+        save(img, IOS / kind / f'{name}.png')
+        save(img, ANDROID / f'{name}.png')
 
     print(f'Generated {len(rendered)} avatars.')
     return 0
