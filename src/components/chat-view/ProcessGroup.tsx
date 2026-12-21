@@ -15,9 +15,14 @@ import {
   ShieldCheck,
   ShieldX,
   XCircle,
-  type LucideIcon,
 } from 'lucide-react'
-import { ToolCallPreview, getToolIcon } from '@/components/attachment-preview/tool-call-preview'
+import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
+import {
+  resolveToolIcon,
+  useServerIconLookup,
+  type ToolIconComponent,
+} from '@/components/mcp-server-icon'
+import type { ServerIconLookup } from '@/lib/mcp-server-icon'
 import {
   formatDuration,
   getMcpToolInputSummary,
@@ -463,10 +468,10 @@ function entryLabel(
 }
 
 /** The glyph of an entry: the tool's own icon, or the thinking bulb. */
-function entryIcon(entry: ClusterEntry): LucideIcon {
+function entryIcon(entry: ClusterEntry, lookup: ServerIconLookup): ToolIconComponent {
   return entry.kind === 'thinking'
     ? Lightbulb
-    : getToolIcon(parseToolName(entry.toolCall.tool_name))
+    : resolveToolIcon(entry.toolCall.tool_name, entry.toolCall.tool_input, lookup)
 }
 
 /**
@@ -501,7 +506,8 @@ function ClusterLine({
   // While the line runs, the running step's own icon; once it is done, the
   // first tool call's icon (the bulb only for a thinking-only line).
   const firstTool = entries.findIndex((e) => e.kind === 'tool')
-  const Icon = entryIcon(entries[active ? activeIndex : Math.max(firstTool, 0)])
+  const serverIcons = useServerIconLookup()
+  const Icon = entryIcon(entries[active ? activeIndex : Math.max(firstTool, 0)], serverIcons)
   // While the model thinks (and the line is collapsed), its reasoning
   // types out in the rest of the row, after the label: a long think
   // visibly makes progress, and the row's height never changes. Clicking
@@ -617,7 +623,7 @@ function DisclosureChevron({ expanded, className }: { expanded: boolean; classNa
   )
 }
 
-function statusIcon(view: StepView, Icon: LucideIcon): ReactNode {
+function statusIcon(view: StepView, Icon: ToolIconComponent): ReactNode {
   switch (view.status) {
     case 'pending':
     case 'running':
@@ -729,6 +735,7 @@ function EntryRow({
   onToggle: () => void
 }) {
   const { t } = useTranslation('chat')
+  const serverIcons = useServerIconLookup()
   // Same left edge as the line title: icons and text line up.
   const rowClass =
     'group/disclosure -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded px-1 py-1.5 text-left text-xs hover:bg-muted/40 transition-colors cursor-pointer'
@@ -777,7 +784,7 @@ function EntryRow({
       className={rowClass}
       data-process-step={entry.id}
     >
-      {statusIcon(view, getToolIcon(parsed))}
+      {statusIcon(view, resolveToolIcon(toolCall.tool_name, toolCall.tool_input, serverIcons))}
       <span className="shrink-0 text-foreground/80">{label}</span>
       {object && <span className="truncate font-mono text-muted-foreground/60">{object}</span>}
       {review?.kind === 'allowed' && (

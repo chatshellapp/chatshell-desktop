@@ -440,6 +440,13 @@ pub fn run() {
             app_state
                 .mcp_manager
                 .set_tools_changed_hook(mcp::tools_changed_hook(app.handle().clone()));
+            // Server icons: cached on disk, announced to the UI when resolved.
+            app_state
+                .mcp_manager
+                .set_icon_cache_dir(mcp::icon_cache_dir(app.handle()));
+            app_state
+                .mcp_manager
+                .set_icon_hook(mcp::icon_hook(app.handle().clone()));
             // Grab handle before app_state is moved into managed state
             let manager_for_sweep = app_state.bash_session_manager.clone();
             app.manage(app_state);
@@ -625,6 +632,8 @@ pub fn run() {
             commands::test_mcp_stdio_connection,
             commands::disconnect_mcp_server,
             commands::list_mcp_server_tools,
+            commands::list_mcp_server_icons,
+            commands::list_mcp_server_features,
             commands::start_mcp_oauth,
             commands::complete_mcp_oauth,
             commands::check_mcp_oauth_status,

@@ -21,6 +21,7 @@ import type {
   McpElicitationRequestedEvent,
   AskUserRequestedEvent,
   McpToolsChangedEvent,
+  McpServerIconEvent,
   PermissionRequestedEvent,
   PermissionResolvedEvent,
   ReasoningStartedEvent,
@@ -367,6 +368,11 @@ export function useChatEvents() {
       void useMcpStore.getState().refreshServerTools(event.payload.server_id)
     })
 
+    // A server's icon was resolved: tool calls on it swap the placeholder
+    const unlistenMcpServerIcon = listen<McpServerIconEvent>('mcp-server-icon', (event) => {
+      useMcpStore.getState().setServerIcon(event.payload.server_id, event.payload.data_url)
+    })
+
     // Listen for tool approval requests (permission gate, ask mode)
     const unlistenPermissionRequested = listen<PermissionRequestedEvent>(
       'permission-requested',
@@ -417,6 +423,7 @@ export function useChatEvents() {
       unlistenMcpServersConnected.then((fn) => fn())
       unlistenMcpToolProgress.then((fn) => fn())
       unlistenMcpToolsChanged.then((fn) => fn())
+      unlistenMcpServerIcon.then((fn) => fn())
       unlistenElicitationRequested.then((fn) => fn())
       unlistenElicitationResolved.then((fn) => fn())
       unlistenAskUserRequested.then((fn) => fn())

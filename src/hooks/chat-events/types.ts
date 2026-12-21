@@ -101,6 +101,12 @@ export interface McpToolsChangedEvent {
   tool_count: number
 }
 
+/** A server's icon was resolved (`data:` URL). */
+export interface McpServerIconEvent {
+  server_id: string
+  data_url: string
+}
+
 /** MCP servers that connected for a send (clears needs-sign-in state). */
 export interface McpServersConnectedEvent {
   conversation_id: string

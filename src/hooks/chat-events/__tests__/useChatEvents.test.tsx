@@ -102,6 +102,7 @@ const BACKEND_EVENTS = [
   'mcp-auth-required',
   'mcp-elicitation-requested',
   'mcp-elicitation-resolved',
+  'mcp-server-icon',
   'mcp-servers-connected',
   'mcp-tool-progress',
   'mcp-tools-changed',
@@ -874,6 +875,14 @@ describe('useChatEvents', () => {
       emit('mcp-tools-changed', { server_id: 'server-1', server_name: 'srv', tool_count: 2 })
       await vi.waitFor(() => expect(useMcpStore.getState().serverTools['server-1']).toHaveLength(2))
       expect(invoke).toHaveBeenCalledWith('list_mcp_server_tools', { id: 'server-1' })
+    })
+
+    it('stores a server icon when it is resolved', () => {
+      setupHook()
+      useMcpStore.setState({ serverIcons: {} })
+
+      emit('mcp-server-icon', { server_id: 'server-1', data_url: 'data:image/png;base64,AA==' })
+      expect(useMcpStore.getState().serverIcons['server-1']).toBe('data:image/png;base64,AA==')
     })
 
     it('does not fetch tools for a server settings never listed', () => {

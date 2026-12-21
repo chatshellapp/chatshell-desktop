@@ -359,6 +359,7 @@ pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> Result
 
     // Disconnect if connected
     state.mcp_manager.disconnect(&id).await;
+    state.mcp_manager.forget_server_icon(&id);
 
     state.db.delete_tool(&id).await.map_err(|e| e.to_string())
 }
@@ -473,6 +474,70 @@ pub async fn list_mcp_server_tools(
         .map(|t| McpToolInfo {
             name: t.name.to_string(),
             description: t.description.map(|d| d.to_string()),
+        })
+        .collect())
+}
+
+/// What an MCP server offers besides tools, for the settings page.
+#[derive(Debug, Serialize)]
+pub struct McpServerFeatures {
+    pub resources: Vec<chatshell_agent_core::mcp::McpResourceInfo>,
+    pub resource_templates: Vec<chatshell_agent_core::mcp::McpResourceTemplateInfo>,
+    pub prompts: Vec<chatshell_agent_core::mcp::McpPromptInfo>,
+}
+
+/// List an MCP server's resources, resource templates and prompts. The
+/// resources come from the connection (listed when it opened); prompts are
+/// listed now. A failed prompt listing leaves prompts empty.
+#[tauri::command]
+pub async fn list_mcp_server_features(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<McpServerFeatures, String> {
+    let tool = state.db.get_tool(&id).await.map_err(|e| e.to_string())?;
+    let connection = state
+        .mcp_manager
+        .get_or_connect(&tool)
+        .await
+        .map_err(|e| format!("{:#}", e))?;
+    let prompts =
+        chatshell_agent_core::mcp::list_all_prompts_bounded(&connection.client, &tool.name)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("⚠️ Listing prompts of '{}' failed: {e:#}", tool.name);
+                Vec::new()
+            });
+    Ok(McpServerFeatures {
+        resources: connection.resources.iter().map(Into::into).collect(),
+        resource_templates: connection
+            .resource_templates
+            .iter()
+            .map(Into::into)
+            .collect(),
+        prompts,
+    })
+}
+
+/// A server icon for the UI: the server's id and a `data:` URL.
+#[derive(Debug, Serialize)]
+pub struct McpServerIconInfo {
+    pub server_id: String,
+    pub data_url: String,
+}
+
+/// Icons resolved so far for MCP servers (from live connections or the
+/// on-disk cache). Servers without one are absent.
+#[tauri::command]
+pub async fn list_mcp_server_icons(
+    state: State<'_, AppState>,
+) -> Result<Vec<McpServerIconInfo>, String> {
+    Ok(state
+        .mcp_manager
+        .server_icons()
+        .into_iter()
+        .map(|icon| McpServerIconInfo {
+            server_id: icon.server_id,
+            data_url: icon.data_url,
         })
         .collect())
 }

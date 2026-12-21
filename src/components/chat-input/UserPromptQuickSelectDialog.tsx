@@ -16,18 +16,9 @@ import { usePromptStore } from '@/stores/promptStore'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 
-/** A prompt an MCP server offers (FR-13); mirrors the backend type. */
-export interface McpPromptInfo {
-  name: string
-  title?: string | null
-  description?: string | null
-  arguments: {
-    name: string
-    title?: string | null
-    description?: string | null
-    required: boolean
-  }[]
-}
+import type { McpPromptInfo } from '@/types'
+
+export type { McpPromptInfo }
 
 export interface McpServerPrompts {
   server_id: string

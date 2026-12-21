@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import type { Tool, McpServerConfig, ProbeResult } from '@/types'
+import type { Tool, McpServerConfig, McpServerFeatures, ProbeResult } from '@/types'
 import { isMcpTool, getTransportType } from '@/types'
 import { logger } from '@/lib/logger'
 
@@ -24,6 +24,12 @@ export interface McpToolProgress {
   message?: string | null
 }
 
+/** A server's resolved icon (`serverInfo.icons`) as a `data:` URL. */
+export interface McpServerIconInfo {
+  server_id: string
+  data_url: string
+}
+
 export type McpConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error' | 'needs_auth'
 
 interface McpState {
@@ -40,6 +46,8 @@ interface McpState {
   // Per-server connection status and tools
   connectionStatus: Record<string, McpConnectionStatus>
   serverTools: Record<string, McpToolInfo[]>
+  // Resources, resource templates and prompts of connected servers
+  serverFeatures: Record<string, McpServerFeatures>
   connectionErrors: Record<string, string>
 
   // Per-server probe/discovery state
@@ -55,6 +63,8 @@ interface McpState {
   authReports: Record<string, string[]>
   // conversationId -> tool-call display name -> latest progress
   toolProgress: Record<string, Record<string, McpToolProgress>>
+  // server id -> icon `data:` URL (absent until the server's icon resolved)
+  serverIcons: Record<string, string>
 
   // Actions
   loadServers: () => Promise<void>
@@ -103,6 +113,9 @@ interface McpState {
   setToolProgress: (conversationId: string, toolName: string, progress: McpToolProgress) => void
   clearToolProgress: (conversationId: string, toolName: string) => void
   refreshServerTools: (id: string) => Promise<void>
+  loadServerIcons: () => Promise<void>
+  loadServerFeatures: (id: string) => Promise<void>
+  setServerIcon: (serverId: string, dataUrl: string) => void
 }
 
 export const useMcpStore = create<McpState>()(
@@ -115,11 +128,13 @@ export const useMcpStore = create<McpState>()(
     testError: null,
     connectionStatus: {},
     serverTools: {},
+    serverFeatures: {},
     connectionErrors: {},
     probeResults: {},
     needsAuth: {},
     authReports: {},
     toolProgress: {},
+    serverIcons: {},
 
     loadServers: async () => {
       set((draft) => {
@@ -133,6 +148,8 @@ export const useMcpStore = create<McpState>()(
           draft.servers = servers
           draft.isLoading = false
         })
+        // Icons cached from earlier runs show before the servers reconnect.
+        void get().loadServerIcons()
 
         const enabledMcpServers = servers.filter((s) => isMcpTool(s) && s.is_enabled)
         for (const server of enabledMcpServers) {
@@ -242,6 +259,8 @@ export const useMcpStore = create<McpState>()(
           draft.servers = draft.servers.filter((s: Tool) => s.id !== id)
           draft.isLoading = false
           delete draft.needsAuth[id]
+          delete draft.serverIcons[id]
+          delete draft.serverFeatures[id]
         })
       } catch (error) {
         logger.error('[mcpStore] Failed to delete MCP server:', error)
@@ -382,12 +401,14 @@ export const useMcpStore = create<McpState>()(
           draft.serverTools[id] = tools
           delete draft.needsAuth[id]
         })
+        void get().loadServerFeatures(id)
       } catch (error) {
         logger.error('[mcpStore] Failed to connect to server:', { id, error })
         set((draft) => {
           draft.connectionStatus[id] = 'error'
           draft.connectionErrors[id] = String(error)
           delete draft.serverTools[id]
+          delete draft.serverFeatures[id]
         })
 
         // Auto-probe for HTTP servers to detect OAuth requirements
@@ -501,6 +522,36 @@ export const useMcpStore = create<McpState>()(
     },
 
     // The server's tool list changed: refresh it where settings shows it.
+    loadServerIcons: async () => {
+      try {
+        const icons = await invoke<McpServerIconInfo[]>('list_mcp_server_icons')
+        set((draft) => {
+          for (const icon of icons) {
+            draft.serverIcons[icon.server_id] = icon.data_url
+          }
+        })
+      } catch (error) {
+        logger.warn('[mcpStore] Failed to load MCP server icons:', error)
+      }
+    },
+
+    loadServerFeatures: async (id: string) => {
+      try {
+        const features = await invoke<McpServerFeatures>('list_mcp_server_features', { id })
+        set((draft) => {
+          draft.serverFeatures[id] = features
+        })
+      } catch (error) {
+        logger.warn('[mcpStore] Failed to load MCP server features:', { id, error })
+      }
+    },
+
+    setServerIcon: (serverId: string, dataUrl: string) => {
+      set((draft) => {
+        draft.serverIcons[serverId] = dataUrl
+      })
+    },
+
     refreshServerTools: async (id: string) => {
       if (!get().serverTools[id]) return
       try {

@@ -32,6 +32,10 @@ export type {
   McpAuthType,
   McpOAuthMetadata,
   ProbeResult,
+  McpPromptInfo,
+  McpResourceInfo,
+  McpResourceTemplateInfo,
+  McpServerFeatures,
 } from './tool'
 export {
   parseMcpConfig,
