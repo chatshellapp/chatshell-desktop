@@ -6,11 +6,7 @@ import {
   TranslationHistoryList,
   TranslationHistorySaveSwitch,
 } from '../translation-history'
-import {
-  MAX_PARALLEL_TRANSLATIONS,
-  useTranslationStore,
-  type TranslationJob,
-} from '@/stores/translationStore'
+import { useTranslationStore, type TranslationJob } from '@/stores/translationStore'
 import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
 import type { Model, TranslationHistoryEntry } from '@/types'
 
@@ -640,19 +636,6 @@ describe('TranslationContent', () => {
         render(<TranslationHistoryList />)
         expect(screen.queryByText('translationHistoryEmpty')).not.toBeInTheDocument()
         expect(screen.getByText('input j1')).toBeInTheDocument()
-      })
-
-      it(`blocks a new start at ${MAX_PARALLEL_TRANSLATIONS} and says why`, () => {
-        const jobs = Object.fromEntries(
-          Array.from({ length: MAX_PARALLEL_TRANSLATIONS }, (_, i) => [`j${i}`, job(`j${i}`)])
-        )
-        useTranslationStore.setState({ jobs })
-        render(<TranslationContent />)
-
-        expect(primaryButton()).toBeDisabled()
-        expect(
-          screen.getByText(`translationLimitReached(${MAX_PARALLEL_TRANSLATIONS})`)
-        ).toBeInTheDocument()
       })
     })
 

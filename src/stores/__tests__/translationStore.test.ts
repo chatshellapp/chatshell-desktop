@@ -9,7 +9,6 @@ import {
   getDetectedLanguage,
   resolveDetectedLanguage,
   resolveMainSlot,
-  MAX_PARALLEL_TRANSLATIONS,
   type LanguageDetection,
 } from '../translationStore'
 import { logger } from '@/lib/logger'
@@ -1260,19 +1259,17 @@ describe('useTranslationStore', () => {
       expect(state.jobs[state.viewedJobId!].inputText).toBe('hello')
     })
 
-    it(`runs at most ${MAX_PARALLEL_TRANSLATIONS} translations at once`, async () => {
+    it('runs any number of translations side by side, like conversations', async () => {
       useConversationIds()
       setupTranslate()
-      for (let i = 0; i <= MAX_PARALLEL_TRANSLATIONS; i++) {
+      for (let i = 0; i < 5; i++) {
         useTranslationStore.getState().clear()
         useTranslationStore.getState().setInputText(`text ${i}`)
         await useTranslationStore.getState().translate('fr')
       }
 
-      expect(runningJobs()).toHaveLength(MAX_PARALLEL_TRANSLATIONS)
-      expect(invokeMock.mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(
-        MAX_PARALLEL_TRANSLATIONS
-      )
+      expect(runningJobs()).toHaveLength(5)
+      expect(invokeMock.mock.calls.filter(([cmd]) => cmd === 'send_message')).toHaveLength(5)
     })
   })
 

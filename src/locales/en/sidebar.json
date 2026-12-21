@@ -90,7 +90,6 @@
   "translationHistory": "History",
   "newTranslation": "New translation",
   "translationFailed": "Failed",
-  "translationLimitReached": "Up to {{max}} translations can run at once. Wait for one to finish or stop one in the sidebar.",
   "translationHistorySave": "Save history",
   "translationHistorySaveDescription": "Keep new translations on this device",
   "translationHistorySearch": "Search history",

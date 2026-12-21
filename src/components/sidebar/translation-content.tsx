@@ -48,8 +48,6 @@ import {
   initializeTranslationModel,
   getDetectedLanguage,
   resolveMainSlot,
-  countRunningJobs,
-  MAX_PARALLEL_TRANSLATIONS,
   type TargetSlot,
 } from '@/stores/translationStore'
 import { useModelStore } from '@/stores/modelStore'
@@ -103,7 +101,6 @@ export function TranslationContent() {
     error,
     selectedModel,
     canContinue,
-    jobs,
   } = translationState
 
   const setSourceLanguage = useTranslationStore((s) => s.setSourceLanguage)
@@ -167,10 +164,8 @@ export function TranslationContent() {
   const alternateSlot: TargetSlot | null =
     mainSlot === 'primary' ? (secondaryLanguage ? 'secondary' : null) : 'primary'
   // Like a conversation, a translation that is streaming takes no new input;
-  // "New translation" starts another one beside it, up to the limit.
-  const atParallelLimit = countRunningJobs(jobs) >= MAX_PARALLEL_TRANSLATIONS
-  const canTranslate =
-    !!inputText.trim() && !!selectedModel && !isImporting && !isTranslating && !atParallelLimit
+  // "New translation" starts another one beside it.
+  const canTranslate = !!inputText.trim() && !!selectedModel && !isImporting && !isTranslating
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -454,7 +449,6 @@ export function TranslationContent() {
         mainSlot={mainSlot}
         alternateSlot={alternateSlot}
         canTranslate={canTranslate}
-        atParallelLimit={atParallelLimit && !isTranslating}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenModelPicker={() => setModelPickerOpen(true)}
       />
@@ -486,7 +480,6 @@ function TranslationActionBar({
   mainSlot,
   alternateSlot,
   canTranslate,
-  atParallelLimit,
   onOpenSettings,
   onOpenModelPicker,
 }: {
@@ -494,7 +487,6 @@ function TranslationActionBar({
   mainSlot: TargetSlot
   alternateSlot: TargetSlot | null
   canTranslate: boolean
-  atParallelLimit: boolean
   onOpenSettings: () => void
   onOpenModelPicker: () => void
 }) {
@@ -661,11 +653,6 @@ function TranslationActionBar({
         )}
       </div>
 
-      {atParallelLimit && (
-        <p role="status" className="mt-2 text-center text-xs text-muted-foreground">
-          {t('translationLimitReached', { max: MAX_PARALLEL_TRANSLATIONS })}
-        </p>
-      )}
       {!selectedModel && (
         <p className="mt-2 text-center text-xs text-muted-foreground">
           <Button

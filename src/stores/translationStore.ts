@@ -69,8 +69,6 @@ export const MAX_RECENT_LANGUAGES = 5
 /** Consecutive "To X" presses on foreign text before suggesting X as primary. */
 export const PRIMARY_SUGGESTION_STREAK = 3
 const MAX_CACHE_ENTRIES = 50
-/** Translations that may stream at the same time. */
-export const MAX_PARALLEL_TRANSLATIONS = 3
 
 /** Which action-bar button a translation targets. */
 export type TargetSlot = 'primary' | 'secondary' | 'other'
@@ -124,11 +122,6 @@ interface JobRuntime {
 }
 
 const jobRuntimes = new Map<string, JobRuntime>()
-
-/** Number of translations still streaming. */
-export function countRunningJobs(jobs: Record<string, TranslationJob>): number {
-  return Object.values(jobs).filter((job) => job.status === 'running').length
-}
 
 interface TranslationState {
   sourceLanguage: string
@@ -526,7 +519,6 @@ export const useTranslationStore = create<TranslationStore>()(
           get().viewJob(running.id)
           return
         }
-        if (countRunningJobs(jobs) >= MAX_PARALLEL_TRANSLATIONS) return
 
         set((draft) => {
           draft.lastAttempt = { sourceLanguage, targetLanguage }

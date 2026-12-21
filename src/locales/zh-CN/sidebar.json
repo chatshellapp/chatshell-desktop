@@ -89,7 +89,6 @@
   "translationHistory": "历史记录",
   "newTranslation": "新建翻译",
   "translationFailed": "失败",
-  "translationLimitReached": "最多可同时进行 {{max}} 个翻译。请等待其中一个完成，或在侧边栏中停止一个。",
   "translationHistorySave": "保存历史",
   "translationHistorySaveDescription": "在此设备上保存新的翻译",
   "translationHistorySearch": "搜索历史记录",
