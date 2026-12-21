@@ -131,19 +131,74 @@ describe('getModelLogoById', () => {
   })
 
   it('leaves non-OpenAI ids that only resemble its patterns unmatched', () => {
-    for (const id of [
-      'google/veo3.1',
-      'holo3-35b-a3b',
-      'Sao10K/L3.1-70B-Euryale-v2.2',
-      'google/text-embedding-005',
-      'vispark/vision-large',
-    ]) {
+    for (const id of ['holo3-35b-a3b', 'Sao10K/L3.1-70B-Euryale-v2.2', 'vispark/vision-large']) {
       expect(getModelLogoById(id)).toBeUndefined()
     }
   })
 
   it('returns undefined for plain digits or symbols that match no pattern', () => {
     expect(getModelLogoById('12345')).toBeUndefined()
+  })
+})
+
+describe('model families and vendors', () => {
+  const assetName = (logo: string | undefined) =>
+    logo
+      ?.split('/')
+      .pop()
+      ?.replace(/\.png.*$/, '')
+      .replace(/-[A-Za-z0-9_]{6,}$/, '')
+
+  it.each([
+    ['nvidia/llama-3.3-nemotron-super-49b-v1.5', 'nvidia'],
+    ['deepseek-r1-distill-qwen-32b', 'deepseek'],
+    ['deepseek-r1-distill-llama-70b', 'deepseek'],
+    ['nousresearch/hermes-3-llama-3.1-405b', 'nous'],
+    ['cognitivecomputations/dolphin-mistral-24b-venice-edition', 'dolphin'],
+    ['mistral/glm-5.3', 'glm'],
+    ['tongyi-intent-detect-v3', 'qwen'],
+    ['writer/palmyra-x5', undefined],
+    ['kilo-auto/balanced', undefined],
+    ['palm-2', 'gemini'],
+    ['creative', 'copilot'],
+    ['yi-large', 'yi'],
+    ['devstral-2512', 'mistral'],
+    ['voxtral-small-2507', 'mistral'],
+    ['command-a-03-2025', 'cohere'],
+    ['c4ai-aya-expanse-32b', 'cohere'],
+    ['tencent/hy-mt2-7b', 'hunyuan'],
+    ['google/veo3.1', 'google'],
+    ['google/imagen-4', 'google'],
+    ['nano-banana-pro', 'gemini'],
+    ['bytedance/dola-seed-2.0-pro', 'doubao'],
+    ['wan2.7-image', 'qwen'],
+    ['codex-mini', 'gpt'],
+    ['openai/sora-2', 'gpt'],
+    ['stepaudio-2.5-tts', 'stepfun'],
+    ['nvidia/cosmos-reason2-8b', 'nvidia'],
+    ['voyage/rerank-2.5', 'voyage'],
+    ['meta/esmfold', 'llama'],
+    ['amazon.nova-pro-v1:0', 'nova'],
+    ['amazon/titan-embed-text-v2', 'aws'],
+    ['inclusionai/ling-3.0-flash', 'ling'],
+    ['Ring-1T', 'ling'],
+    ['meituan/longcat-2.0', 'longcat'],
+    ['klingai/kling-v2.6-t2v', 'kling'],
+    ['thinkingmachines/inkling-small', 'thinkingmachines'],
+    ['inception/mercury-2', 'inception'],
+    ['ibm-granite/granite-4.2-8b', 'ibm'],
+    ['liquid/lfm-2.5-2.6b', 'liquid'],
+    ['recraft/recraft-v4', 'recraft'],
+    ['ideogramai/ideogram-v2a', 'ideogram'],
+    ['sakana/fugu-ultra', 'sakana'],
+    ['poolside/laguna-s-2.1', 'poolside'],
+    ['arcee-ai/trinity-large-thinking', 'arcee'],
+    ['baai/bge-m3', 'baai'],
+    ['morph/morph-v3-fast', 'morph'],
+    ['aion-labs/aion-3.5', 'aionlabs'],
+    ['rekaai/reka-flash-3', 'reka'],
+  ])('maps %s to %s', (modelId, expected) => {
+    expect(assetName(getModelLogoById(modelId))).toBe(expected)
   })
 })
 

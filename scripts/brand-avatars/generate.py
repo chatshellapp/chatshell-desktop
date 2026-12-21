@@ -92,6 +92,10 @@ PROVIDERS: dict[str, str] = {
 }
 
 MODELS: dict[str, str] = {
+    'aionlabs': 'aionlabs',
+    'arcee': 'arcee',
+    'aws': 'aws',
+    'baai': 'baai',
     'baichuan': 'baichuan',
     'claude': 'claude',
     'codegeex': 'codegeex',
@@ -105,28 +109,44 @@ MODELS: dict[str, str] = {
     'gemini': 'gemini',
     'gemma': 'gemma',
     'glm': 'zai',
+    'google': 'google',
     'gpt': 'openai',
     'grok': 'grok',
     'groq': 'custom:groq',
     'hailuo': 'hailuo',
     'hunyuan': 'hunyuan',
+    'ibm': 'ibm',
+    'ideogram': 'custom:ideogram',
+    'inception': 'custom:inception',
     'internlm': 'internlm',
     'jamba': 'ai21',
     'kimi': 'kimi',
+    'kling': 'custom:kling',
+    'ling': 'ling',
+    'liquid': 'liquid',
     'llama': 'meta',
+    'longcat': 'longcat',
     'microsoft': 'color:microsoft',
     'midjourney': 'midjourney',
     'mimo': 'xiaomimimo',
     'minimax': 'minimax',
     'mistral': 'color:mistral',
+    'morph': 'morph',
     'muse': 'muse',
+    'nous': 'nousresearch',
+    'nova': 'nova',
     'nvidia': 'nvidia',
     'perplexity': 'perplexity',
+    'poolside': 'poolside',
     'qwen': 'qwen',
+    'recraft': 'recraft',
+    'reka': 'reka',
     'rwkv': 'rwkv',
+    'sakana': 'sakana',
     'spark': 'spark',
     'stability': 'stability',
     'stepfun': 'custom:stepfun',
+    'thinkingmachines': 'custom:thinkingmachines',
     'upstage': 'upstage',
     'voyage': 'voyage',
     'wenxin': 'wenxin',
@@ -275,6 +295,34 @@ def custom_venice() -> Image.Image:
     return flat_mark('venice', (255, 254, 250), 0.62, threshold=200.0)
 
 
+def custom_kling() -> Image.Image:
+    # kling.ai logo-180x180.png: white outlined loop on black.
+    return flat_mark('kling', (0, 0, 0), 0.62, threshold=255.0)
+
+
+def custom_inception() -> Image.Image:
+    # Inception Labs' site icon: cream squares on deep teal-black.
+    return flat_mark('inception', (4, 20, 20), 0.6, threshold=200.0)
+
+
+def custom_ideogram() -> Image.Image:
+    # ideogram.ai/favicon.svg (new brand, 2026-10): cream mark on charcoal.
+    return official_mark('ideogram', (35, 36, 37), 0.64)
+
+
+def custom_thinkingmachines() -> Image.Image:
+    # Thinking Machines Lab's site icon is a charcoal rounded square on light
+    # grey; drawn as vector geometry from its proportions.
+    big = SIZE * SUPERSAMPLE
+    img = Image.new('RGB', (big, big), (230, 231, 232))
+    side = big * 0.56
+    o = (big - side) / 2
+    ImageDraw.Draw(img).rounded_rectangle(
+        (o, o, o + side, o + side), radius=side * 0.12, fill=(49, 55, 61)
+    )
+    return img.resize((SIZE, SIZE), Image.LANCZOS)
+
+
 def custom_baiducloud() -> Image.Image:
     # Baidu AI Cloud's current favicon (bce.bdstatic.com/img/newfavicon.ico,
     # 96 px; no larger copy is published): gradient cube on white.
@@ -384,8 +432,12 @@ CUSTOM = {
     'fireworks': custom_fireworks,
     'galadriel': custom_galadriel,
     'groq': custom_groq,
+    'ideogram': custom_ideogram,
+    'inception': custom_inception,
+    'kling': custom_kling,
     'spacexsi': custom_spacexsi,
     'stepfun': custom_stepfun,
+    'thinkingmachines': custom_thinkingmachines,
     'venice': custom_venice,
     'mira': custom_mira,
     'gpustack': custom_gpustack,
