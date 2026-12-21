@@ -196,6 +196,15 @@ pub fn run() {
                     Ok(_) => {}
                     Err(e) => tracing::warn!("Translation scratch sweep failed: {e:#}"),
                 }
+                // Replies are saved as they stream; calls a quit or crash
+                // left unfinished show as cancelled, not running.
+                match db.settle_interrupted_tool_calls().await {
+                    Ok(n) if n > 0 => {
+                        tracing::info!("Settled {n} tool call(s) a previous run left unfinished")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("Settling unfinished tool calls failed: {e:#}"),
+                }
             });
 
             // Master-key adoption repair: when the iCloud-synchronizable
@@ -644,6 +653,9 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 tracing::info!("Application exiting, cleaning up bash sessions");
                 let state: tauri::State<'_, AppState> = app_handle.state();
+                // Running turns save their replies before the sessions
+                // they may be waiting on go away and before the final pass.
+                commands::chat::stop_turns_for_exit(&state);
                 state.bash_session_manager.kill_all_sync();
                 // Final sync pass so other devices see the latest local
                 // state: pull first (a blind publish could overwrite a newer

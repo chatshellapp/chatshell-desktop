@@ -389,6 +389,45 @@ pub async fn stop_generation(
     }
 }
 
+/// How long quitting waits for stopped turns to save their replies.
+const EXIT_TURN_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Stop every running turn as the app quits and wait, bounded, until their
+/// replies are saved: a reply is written as it streams, and only a turn
+/// that ends marks its unfinished tool calls cancelled. Call from the exit
+/// handler before the final sync pass, so the pass ships settled replies.
+/// What a turn cannot finish in time, the next launch settles.
+pub(crate) fn stop_turns_for_exit(state: &AppState) {
+    tauri::async_runtime::block_on(async {
+        let conversations: Vec<String> = {
+            let tasks = state.generation_tasks.read().await;
+            for token in tasks.values() {
+                token.cancel();
+            }
+            tasks.keys().cloned().collect()
+        };
+        if conversations.is_empty() {
+            return;
+        }
+        tracing::info!("🛑 [exit] Stopping {} running turn(s)", conversations.len());
+        for conversation_id in &conversations {
+            state.bash_session_manager.abort_running(conversation_id);
+        }
+        // Construct the timer inside the runtime (see run_exit_task).
+        let settled = tokio::time::timeout(EXIT_TURN_SETTLE_TIMEOUT, async {
+            while !state.streaming_replies.read().await.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        if settled.is_err() {
+            tracing::warn!(
+                "⚠️ [exit] Turns still saving after {EXIT_TURN_SETTLE_TIMEOUT:?}; the next launch settles them"
+            );
+        }
+    });
+}
+
 // ============================================================================
 // Private helper functions
 // ============================================================================
@@ -909,6 +948,34 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    /// Quitting cancels a running turn and waits until its reply is saved.
+    #[tokio::test]
+    async fn exit_stops_running_turns_and_waits_for_their_replies() {
+        let (state, conv_id, _dir) = bare_state().await;
+        let token = CancellationToken::new();
+        state
+            .generation_tasks
+            .write()
+            .await
+            .insert(conv_id, token.clone());
+        state.streaming_replies.write().await.insert("reply".into());
+        // Stands in for the turn: once stopped, it saves and leaves the set.
+        let replies = state.streaming_replies.clone();
+        let turn = tokio::spawn(async move {
+            token.cancelled().await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            replies.write().await.remove("reply");
+        });
+
+        let exiting = state.clone();
+        tokio::task::spawn_blocking(move || super::stop_turns_for_exit(&exiting))
+            .await
+            .unwrap();
+
+        assert!(state.streaming_replies.read().await.is_empty());
+        turn.await.unwrap();
     }
 
     /// The composer renders the user message under the id it sends, so the

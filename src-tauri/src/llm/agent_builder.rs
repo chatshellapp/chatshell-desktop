@@ -448,12 +448,7 @@ pub async fn create_provider_agent(
         has_tools(config),
     )?;
 
-    let mut builder = AgentBuilder::new(built.model);
-    if built.move_tool_images {
-        builder =
-            builder.add_hook(chatshell_agent_core::tool_images::ToolResultImagesAsUserContent);
-    }
-    finish_agent(builder, config, &sampling)
+    finish_agent(built.agent_builder(), config, &sampling)
 }
 
 /// Desktop's model parameters as core sampling settings.
