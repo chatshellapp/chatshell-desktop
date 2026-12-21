@@ -147,13 +147,19 @@ describe('ProviderSettingsDialog deep link', () => {
 })
 
 describe.each(['dialog', 'settings'] as const)('Add Provider in %s', (entryPoint) => {
-  function renderSettings() {
-    if (entryPoint === 'dialog') return renderDialog()
-    return render(
+  function settingsElement(open = true) {
+    if (entryPoint === 'dialog') {
+      return <ProviderSettingsDialog open={open} onOpenChange={vi.fn()} />
+    }
+    return (
       <SidebarProvider>
-        <LLMProviderSettings open />
+        <LLMProviderSettings open={open} />
       </SidebarProvider>
     )
+  }
+
+  function renderSettings() {
+    return render(settingsElement())
   }
 
   function expectEmptyForm() {
@@ -219,6 +225,63 @@ describe.each(['dialog', 'settings'] as const)('Add Provider in %s', (entryPoint
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
 
+    await waitFor(expectEmptyForm)
+  })
+
+  it('keeps a new provider draft when switching to another provider and back', async () => {
+    mockBackend({ models: [], providers: [] })
+    renderSettings()
+
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('list_providers'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    fireEvent.change(screen.getByLabelText('Provider Name'), { target: { value: 'Draft Co' } })
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-draft' } })
+    fireEvent.change(screen.getByLabelText(/^API Base URL/), {
+      target: { value: 'http://127.0.0.1:9/v1' },
+    })
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic Compatible' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /^OpenAI/ }))
+    await waitFor(() => expect(screen.getByLabelText('API Key')).toHaveValue(''))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    await waitFor(() => expect(screen.getByLabelText('Provider Name')).toHaveValue('Draft Co'))
+    expect(screen.getByLabelText('API Key')).toHaveValue('sk-draft')
+    expect(screen.getByLabelText(/^API Base URL/)).toHaveValue('http://127.0.0.1:9/v1')
+    expect(screen.getByRole('radio', { name: 'Anthropic Compatible' })).toBeChecked()
+  })
+
+  it('keeps unsaved edits to a saved provider when switching away and back', async () => {
+    mockBackend({ models: [model], providers: [provider] })
+    renderSettings()
+
+    fireEvent.click(await screen.findByRole('button', { name: /Acme/ }))
+    await waitFor(() => expect(screen.getByLabelText('API Key')).toHaveValue(provider.api_key))
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-edited' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    await waitFor(expectEmptyForm)
+
+    fireEvent.click(screen.getByRole('button', { name: /Acme/ }))
+    await waitFor(() => expect(screen.getByLabelText('API Key')).toHaveValue('sk-edited'))
+    expect(screen.getByDisplayValue(model.name)).toBeInTheDocument()
+  })
+
+  it('discards drafts when the settings close', async () => {
+    mockBackend({ models: [], providers: [] })
+    const { rerender } = renderSettings()
+
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('list_providers'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-draft' } })
+    fireEvent.click(screen.getByRole('button', { name: /^OpenAI/ }))
+    await waitFor(() => expect(screen.getByLabelText('API Key')).toHaveValue(''))
+
+    rerender(settingsElement(false))
+    rerender(settingsElement(true))
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('list_providers'))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
     await waitFor(expectEmptyForm)
   })
 })

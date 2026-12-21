@@ -57,6 +57,15 @@ export function useProviderSettings(
     setOriginalModelNames: modelList.setOriginalModelNames,
     setOriginalModelIds: modelList.setOriginalModelIds,
     setModelsToDelete: modelList.setModelsToDelete,
+    form: {
+      apiKey: formState.apiKey,
+      apiBaseUrl: formState.apiBaseUrl,
+      providerName: formState.providerName,
+      apiStyle: formState.apiStyle,
+      compatibilityType: formState.compatibilityType,
+      models: modelList.models,
+      modelsToDelete: modelList.modelsToDelete,
+    },
   })
 
   // 4. Fetch models from APIs
@@ -78,9 +87,11 @@ export function useProviderSettings(
   // 6. Save functionality
   const handleProviderCreated = React.useCallback(
     (providerId: string) => {
+      // The form is now saved under this id; it is not a draft of "Add Provider".
+      providerData.discardDraftOnNextSwitch()
       formState.setEditingCustomProviderId(providerId)
     },
-    [formState]
+    [formState, providerData.discardDraftOnNextSwitch]
   )
 
   // A provider saved with zero models is unusable. Keep the dialog open and

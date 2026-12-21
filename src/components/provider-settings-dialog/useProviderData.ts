@@ -3,12 +3,19 @@ import { useModelStore } from '@/stores/modelStore'
 import type { Provider } from '@/types'
 import type { LLMProvider, ModelItem } from './types'
 import { isCustomProviderType } from './types'
+import { draftSlotKey, isDraftDirty, type ProviderDraft } from './providerDrafts'
 
 export interface UseProviderDataReturn {
   existingProvider: Provider | null
   storeProviders: Provider[]
   isDataLoaded: boolean
   loadExistingData: () => void
+  /**
+   * Drops the form's unsaved edits instead of keeping them as a draft when
+   * the next provider switch happens. Called when a new provider is saved,
+   * so the Add Provider form starts blank again.
+   */
+  discardDraftOnNextSwitch: () => void
 }
 
 interface UseProviderDataParams {
@@ -24,6 +31,8 @@ interface UseProviderDataParams {
   setOriginalModelNames: React.Dispatch<React.SetStateAction<Record<string, string>>>
   setOriginalModelIds: React.Dispatch<React.SetStateAction<Record<string, string>>>
   setModelsToDelete: React.Dispatch<React.SetStateAction<string[]>>
+  /** The form as currently shown, kept as a draft when switching away. */
+  form: ProviderDraft
 }
 
 /**
@@ -42,12 +51,27 @@ export function useProviderData({
   setOriginalModelNames,
   setOriginalModelIds,
   setModelsToDelete,
+  form,
 }: UseProviderDataParams): UseProviderDataReturn {
   const loadAll = useModelStore((state) => state.loadAll)
   const storeProviders = useModelStore((state) => state.providers)
   const storeModels = useModelStore((state) => state.models)
   const [isDataLoaded, setIsDataLoaded] = React.useState(false)
   const [existingProvider, setExistingProvider] = React.useState<Provider | null>(null)
+
+  // Unsaved edits per provider (see `draftSlotKey`), in memory only. They
+  // live while the settings are open; closing them discards every draft.
+  const draftsRef = React.useRef(new Map<string, ProviderDraft>())
+  // What the loader last filled the form with, to tell edits from loaded data.
+  const baselineRef = React.useRef<ProviderDraft | null>(null)
+  const loadedSlotRef = React.useRef<string | null>(null)
+  const discardNextRef = React.useRef(false)
+  const formRef = React.useRef(form)
+  // Runs before the loader below, so on a switch it still holds the form of
+  // the provider being left: the loader's own updates land a render later.
+  React.useEffect(() => {
+    formRef.current = form
+  })
 
   // Load data when dialog opens
   React.useEffect(() => {
@@ -56,12 +80,28 @@ export function useProviderData({
       loadAll().then(() => setIsDataLoaded(true))
     } else {
       setIsDataLoaded(false)
+      draftsRef.current.clear()
+      baselineRef.current = null
+      loadedSlotRef.current = null
+      discardNextRef.current = false
     }
   }, [open, loadAll])
 
   // Load existing provider data when provider type changes OR data is loaded
   React.useEffect(() => {
     if (!isDataLoaded) return
+
+    // Switching providers: keep the edits of the one being left as a draft.
+    const slot = draftSlotKey(selectedProvider, editingCustomProviderId)
+    const leftSlot = loadedSlotRef.current
+    if (leftSlot !== null && leftSlot !== slot) {
+      if (discardNextRef.current) {
+        discardNextRef.current = false
+      } else if (baselineRef.current && isDraftDirty(formRef.current, baselineRef.current)) {
+        draftsRef.current.set(leftSlot, formRef.current)
+      }
+    }
+    loadedSlotRef.current = slot
 
     // Reset tracking state
     setModelsToDelete([])
@@ -81,13 +121,8 @@ export function useProviderData({
 
     setExistingProvider(existing || null)
 
+    let loaded: ProviderDraft
     if (existing) {
-      setApiKey(existing.api_key || '')
-      setApiBaseUrl(existing.base_url || selectedProvider.baseUrl)
-      setProviderName(existing.name)
-      setApiStyle(existing.api_style || 'chat_completions')
-      setCompatibilityType(existing.provider_type === 'custom_anthropic' ? 'anthropic' : 'openai')
-
       const existingModels = storeModels
         .filter((m) => m.provider_id === existing!.id && !m.is_deleted)
         .map((m) => ({
@@ -96,7 +131,6 @@ export function useProviderData({
           modelId: m.model_id,
           isExisting: true,
         }))
-      setModels(existingModels)
 
       const nameMap: Record<string, string> = {}
       const idMap: Record<string, string> = {}
@@ -106,14 +140,40 @@ export function useProviderData({
       })
       setOriginalModelNames(nameMap)
       setOriginalModelIds(idMap)
+
+      loaded = {
+        apiKey: existing.api_key || '',
+        apiBaseUrl: existing.base_url || selectedProvider.baseUrl,
+        providerName: existing.name,
+        apiStyle: existing.api_style || 'chat_completions',
+        compatibilityType: existing.provider_type === 'custom_anthropic' ? 'anthropic' : 'openai',
+        models: existingModels,
+        modelsToDelete: [],
+      }
     } else {
-      setApiKey('')
-      setApiBaseUrl(selectedProvider.baseUrl)
-      setProviderName('')
-      setApiStyle('chat_completions')
-      setCompatibilityType('openai')
-      setModels([])
+      loaded = {
+        apiKey: '',
+        apiBaseUrl: selectedProvider.baseUrl,
+        providerName: '',
+        apiStyle: 'chat_completions',
+        compatibilityType: 'openai',
+        models: [],
+        modelsToDelete: [],
+      }
     }
+    baselineRef.current = loaded
+
+    // Coming back to a provider with unsaved edits: restore them.
+    const draft = draftsRef.current.get(slot)
+    draftsRef.current.delete(slot)
+    const shown = draft ?? loaded
+    setApiKey(shown.apiKey)
+    setApiBaseUrl(shown.apiBaseUrl)
+    setProviderName(shown.providerName)
+    setApiStyle(shown.apiStyle)
+    setCompatibilityType(shown.compatibilityType)
+    setModels(shown.models)
+    setModelsToDelete(shown.modelsToDelete)
   }, [
     selectedProvider,
     editingCustomProviderId,
@@ -135,10 +195,15 @@ export function useProviderData({
     loadAll().then(() => setIsDataLoaded(true))
   }, [loadAll])
 
+  const discardDraftOnNextSwitch = React.useCallback(() => {
+    discardNextRef.current = true
+  }, [])
+
   return {
     existingProvider,
     storeProviders,
     isDataLoaded,
     loadExistingData,
+    discardDraftOnNextSwitch,
   }
 }
