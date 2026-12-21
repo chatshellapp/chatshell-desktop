@@ -359,6 +359,7 @@ pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> Result
 
     // Disconnect if connected
     state.mcp_manager.disconnect(&id).await;
+    state.mcp_manager.forget_server_icon(&id);
 
     state.db.delete_tool(&id).await.map_err(|e| e.to_string())
 }
@@ -473,6 +474,30 @@ pub async fn list_mcp_server_tools(
         .map(|t| McpToolInfo {
             name: t.name.to_string(),
             description: t.description.map(|d| d.to_string()),
+        })
+        .collect())
+}
+
+/// A server icon for the UI: the server's id and a `data:` URL.
+#[derive(Debug, Serialize)]
+pub struct McpServerIconInfo {
+    pub server_id: String,
+    pub data_url: String,
+}
+
+/// Icons resolved so far for MCP servers (from live connections or the
+/// on-disk cache). Servers without one are absent.
+#[tauri::command]
+pub async fn list_mcp_server_icons(
+    state: State<'_, AppState>,
+) -> Result<Vec<McpServerIconInfo>, String> {
+    Ok(state
+        .mcp_manager
+        .server_icons()
+        .into_iter()
+        .map(|icon| McpServerIconInfo {
+            server_id: icon.server_id,
+            data_url: icon.data_url,
         })
         .collect())
 }

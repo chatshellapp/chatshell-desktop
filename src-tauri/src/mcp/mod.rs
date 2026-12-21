@@ -11,8 +11,8 @@ mod live_tests;
 pub(crate) use chatshell_agent_core::mcp::oauth;
 
 pub use chatshell_agent_core::mcp::{
-    McpConnectionManager, McpServerConnection, McpTokenStore, McpToolsChanged, McpToolsChangedHook,
-    TokenUpdate, resolve_shell_path, sync_tool_definitions,
+    McpConnectionManager, McpServerConnection, McpServerIcon, McpServerIconHook, McpTokenStore,
+    McpToolsChanged, McpToolsChangedHook, TokenUpdate, resolve_shell_path, sync_tool_definitions,
 };
 pub use oauth::{
     OAuthAuthState, OAuthDiscoveryResult, OAuthTokens, discover, exchange_code, run_callback_server,
@@ -25,6 +25,30 @@ pub fn tool_definitions_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std
         .app_cache_dir()
         .map(|d| d.join("mcp-tools"))
         .unwrap_or_else(|_| std::env::temp_dir().join("chatshell-mcp-tools"))
+}
+
+/// Where resolved MCP server icons are cached (one JSON file per server).
+pub fn icon_cache_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {
+    use tauri::Manager;
+    app.path()
+        .app_cache_dir()
+        .map(|d| d.join("mcp-icons"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("chatshell-mcp-icons"))
+}
+
+/// Emit `mcp-server-icon` when a server's icon was resolved, so tool calls
+/// on that server swap the placeholder for it.
+pub fn icon_hook<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> McpServerIconHook {
+    use tauri::Emitter;
+    std::sync::Arc::new(move |icon: McpServerIcon| {
+        let _ = app.emit(
+            "mcp-server-icon",
+            serde_json::json!({
+                "server_id": icon.server_id,
+                "data_url": icon.data_url,
+            }),
+        );
+    })
 }
 
 /// The app-level reaction to a server-reported tool list change: rewrite

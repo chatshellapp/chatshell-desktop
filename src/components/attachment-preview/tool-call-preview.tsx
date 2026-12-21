@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AutoReviewMarker } from '@/components/chat-view/AutoReviewMarker'
-import { Wrench, ChevronDown, ChevronUp, XCircle, Loader2, Plug, Ban } from 'lucide-react'
+import { Wrench, ChevronDown, ChevronUp, XCircle, Loader2, Ban } from 'lucide-react'
 import type { ToolCall } from '@/types'
 import { parseToolName } from '@/lib/tool-name'
-import type { ParsedToolName } from '@/lib/tool-name'
 import {
   getToolInputSummary,
   getMcpToolInputSummary,
@@ -16,7 +15,7 @@ import { DiffStatsBadge } from './diff-view'
 import { diffStatCounts } from '@/lib/tool-diff'
 import { humanizeToolError } from '@/lib/tool-errors'
 
-import { getToolIconByName } from '@/components/builtin-tool-icon'
+import { useToolIcon, type ToolIconComponent } from '@/components/mcp-server-icon'
 import { useMcpStore, type McpToolProgress } from '@/stores/mcpStore'
 
 // Latest server progress for a running MCP call. The card does not know its
@@ -84,19 +83,14 @@ const SPECIALIZED_TOOLS = new Set([
   'glob',
 ])
 
-export function getToolIcon(parsed: ParsedToolName) {
-  if (parsed.type === 'mcp') return Plug
-  return getToolIconByName(parsed.toolName)
-}
-
 function StatusIcon({
   status,
   isStreaming,
-  parsed,
+  Icon,
 }: {
   status: string
   isStreaming?: boolean
-  parsed: ParsedToolName
+  Icon: ToolIconComponent
 }) {
   if (isStreaming || status === 'running' || status === 'pending') {
     return <Loader2 className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0 animate-spin" />
@@ -108,7 +102,6 @@ function StatusIcon({
     return <XCircle className="h-3.5 w-3.5 text-destructive flex-shrink-0" />
   }
   if (status === 'success') {
-    const Icon = getToolIcon(parsed)
     return <Icon className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0" />
   }
   return <Wrench className="h-3.5 w-3.5 text-muted-foreground/70 flex-shrink-0" />
@@ -176,6 +169,7 @@ export function ToolCallPreview({
   const status = tc.status
   const error = 'error' in tc ? tc.error : streamingToolCall?.error
   const durationMs = toolCall?.duration_ms
+  const ToolIcon = useToolIcon(toolName, toolInput)
 
   // Unwrap rig's JSON-encoded string outputs for built-in tools
   const toolOutput = useMemo(() => formatJson(rawOutput), [rawOutput])
@@ -302,7 +296,7 @@ export function ToolCallPreview({
             canExpand ? 'hover:bg-muted/30 cursor-pointer' : 'cursor-default'
           }`}
         >
-          <StatusIcon status={status} isStreaming={isInProgress} parsed={parsed} />
+          <StatusIcon status={status} isStreaming={isInProgress} Icon={ToolIcon} />
 
           <ToolNameDisplay rawName={toolName} />
 
