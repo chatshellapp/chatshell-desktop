@@ -7,6 +7,7 @@ import type {
   PermissionMode,
   PromptMode,
   ModelParameterOverrides,
+  ReasoningLevel,
   UpdateConversationSettingsRequest,
 } from '@/types'
 import type { Assistant } from '@/types'
@@ -133,6 +134,9 @@ interface ConversationSettingsActions {
 
   // Tool permission mode (ask / yolo)
   setPermissionMode: (conversationId: string, mode: PermissionMode) => Promise<void>
+
+  // Reasoning level (null = the parameter source and provider decide)
+  setReasoningLevel: (conversationId: string, level: ReasoningLevel | null) => Promise<void>
 }
 
 type ConversationSettingsStore = ConversationSettingsState & ConversationSettingsActions
@@ -654,6 +658,17 @@ export const useConversationSettingsStore = create<ConversationSettingsStore>()(
         })
       } catch (error) {
         logger.error('[conversationSettingsStore] Failed to update permissionMode:', error)
+      }
+    },
+
+    setReasoningLevel: async (conversationId, level) => {
+      try {
+        const next = await saveSettings(conversationId, { reasoningLevel: level })
+        set((draft) => {
+          draft.settings[conversationId] = next
+        })
+      } catch (error) {
+        logger.error('[conversationSettingsStore] Failed to update reasoningLevel:', error)
       }
     },
   }))

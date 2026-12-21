@@ -84,6 +84,7 @@ const settingsResponse = (conversationId: string): ConversationSettingsResponse 
   enabled_skill_ids: [],
   working_directory: null,
   permission_mode: 'yolo',
+  reasoning_level: null,
 })
 
 /** The old conversation's reply came from the first model. */

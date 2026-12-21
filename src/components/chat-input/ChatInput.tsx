@@ -40,9 +40,10 @@ import { useSkillStore } from '@/stores/skillStore'
 import { useModelStore } from '@/stores/modelStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useModelCapabilities } from '@/hooks/useModelCapabilities'
+import { useReasoningLevels } from '@/hooks/useReasoningLevels'
 import { useVisionFallbackStatus } from '@/hooks/useVisionFallbackStatus'
 import { getContextCountOptions } from '@/types'
-import type { PermissionMode, PromptMode } from '@/types'
+import type { PermissionMode, PromptMode, ReasoningLevel } from '@/types'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -417,6 +418,21 @@ export function ChatInput(/* _props: ChatInputProps */) {
     }
     setIsYoloConfirmOpen(false)
   }
+
+  // Reasoning level: the levels of the model the next message goes to (an
+  // assistant's model when one is selected, as at send time)
+  const getModelById = useModelStore((state) => state.getModelById)
+  const setReasoningLevel = useConversationSettingsStore((state) => state.setReasoningLevel)
+  const reasoningModel = selectedAssistant
+    ? getModelById(selectedAssistant.model_id)
+    : selectedModel
+  const reasoningProvider = reasoningModel ? getProviderById(reasoningModel.provider_id) : null
+  const reasoningLevels = useReasoningLevels(reasoningModel, reasoningProvider)
+  const handleReasoningLevelSelect = (level: ReasoningLevel | null) => {
+    if (currentConversation) {
+      setReasoningLevel(currentConversation.id, level)
+    }
+  }
   // Handler to clear system prompt
   const handleClearSystemPrompt = () => {
     if (currentConversation) {
@@ -725,6 +741,9 @@ export function ChatInput(/* _props: ChatInputProps */) {
               onWorkingDirectoryClear={handleClearWorkingDirectory}
               permissionMode={permissionMode}
               onPermissionModeSelect={handlePermissionModeSelect}
+              reasoningLevels={reasoningLevels}
+              reasoningLevel={conversationSettings?.reasoningLevel ?? null}
+              onReasoningLevelSelect={handleReasoningLevelSelect}
               autoAvailable={autoAvailable}
               autoUnavailableReason={autoReviewStatus?.reason ?? null}
               autoUnavailableCause={autoReviewStatus?.cause ?? null}

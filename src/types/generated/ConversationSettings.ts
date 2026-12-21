@@ -2,6 +2,7 @@
 import type { ModelParameterOverrides } from "./ModelParameterOverrides";
 import type { PermissionMode } from "./PermissionMode";
 import type { PromptMode } from "./PromptMode";
+import type { ReasoningLevel } from "./ReasoningLevel";
 
 /**
  * Conversation-level settings that override assistant defaults
@@ -66,4 +67,8 @@ working_directory: string | null,
 /**
  * Tool permission mode for the approval gate
  */
-permission_mode: PermissionMode, };
+permission_mode: PermissionMode, 
+/**
+ * Reasoning level (null = the parameter source and provider decide)
+ */
+reasoning_level: ReasoningLevel | null, };

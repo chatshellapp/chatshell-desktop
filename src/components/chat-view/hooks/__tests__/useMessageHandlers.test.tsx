@@ -71,6 +71,7 @@ const backendSettings = (
   enabled_skill_ids: [],
   working_directory: null,
   permission_mode: 'yolo',
+  reasoning_level: null,
   ...overrides,
 })
 

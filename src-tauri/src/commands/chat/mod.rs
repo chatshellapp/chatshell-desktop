@@ -808,7 +808,16 @@ async fn process_llm_request(
     .await;
 
     // Step 4: Model params. A caller's explicit choice (provider defaults
-    // or custom values) wins; otherwise the settings resolved above.
+    // or custom values) wins; otherwise the settings resolved above. The
+    // conversation's reasoning level rides along with the resolved settings
+    // only: a caller with its own parameters (translation) keeps its own
+    // reasoning control.
+    let caller_parameters = use_provider_defaults || parameter_overrides.is_some();
+    let reasoning_level = if caller_parameters {
+        None
+    } else {
+        turn.reasoning_level
+    };
     let model_params = if use_provider_defaults {
         tracing::info!("📋 [background_task] Using provider defaults (no parameters sent)");
         crate::models::ModelParameters::default()
@@ -852,6 +861,7 @@ async fn process_llm_request(
         api_style,
         system_prompt_for_agent,
         model_params,
+        reasoning_level,
         cancel_token,
         state,
         app,

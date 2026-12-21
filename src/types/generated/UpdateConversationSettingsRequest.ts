@@ -2,8 +2,13 @@
 import type { ModelParameterOverrides } from "./ModelParameterOverrides";
 import type { PermissionMode } from "./PermissionMode";
 import type { PromptMode } from "./PromptMode";
+import type { ReasoningLevel } from "./ReasoningLevel";
 
 /**
  * Request to update conversation settings
  */
-export type UpdateConversationSettingsRequest = { use_provider_defaults?: boolean, use_custom_parameters?: boolean, parameter_overrides?: ModelParameterOverrides, context_message_count?: number | null, selected_preset_id?: string | null, system_prompt_mode?: PromptMode, selected_system_prompt_id?: string | null, custom_system_prompt?: string | null, user_prompt_mode?: PromptMode, selected_user_prompt_id?: string | null, custom_user_prompt?: string | null, enabled_mcp_server_ids?: Array<string>, enabled_skill_ids?: Array<string>, working_directory?: string | null | null, permission_mode?: PermissionMode, };
+export type UpdateConversationSettingsRequest = { use_provider_defaults?: boolean, use_custom_parameters?: boolean, parameter_overrides?: ModelParameterOverrides, context_message_count?: number | null, selected_preset_id?: string | null, system_prompt_mode?: PromptMode, selected_system_prompt_id?: string | null, custom_system_prompt?: string | null, user_prompt_mode?: PromptMode, selected_user_prompt_id?: string | null, custom_user_prompt?: string | null, enabled_mcp_server_ids?: Array<string>, enabled_skill_ids?: Array<string>, working_directory?: string | null | null, permission_mode?: PermissionMode, 
+/**
+ * `null` clears the level; absent keeps it.
+ */
+reasoning_level?: ReasoningLevel | null, };

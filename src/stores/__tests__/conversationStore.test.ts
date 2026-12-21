@@ -385,6 +385,7 @@ const createBackendSettingsResponse = (conversationId: string): ConversationSett
   enabled_skill_ids: [],
   working_directory: null,
   permission_mode: 'yolo',
+  reasoning_level: null,
 })
 
 describe('useConversationStore participants and selection', () => {

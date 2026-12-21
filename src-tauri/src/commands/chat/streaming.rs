@@ -81,6 +81,7 @@ pub(crate) async fn handle_agent_streaming(
     api_style: Option<String>,
     system_prompt: Option<String>,
     model_params: ModelParameters,
+    reasoning_level: Option<chatshell_agent_core::reasoning_level::ReasoningLevel>,
     cancel_token: CancellationToken,
     state_clone: AppState,
     app: tauri::AppHandle,
@@ -129,7 +130,9 @@ pub(crate) async fn handle_agent_streaming(
     }
 
     // Build agent config from system prompt and model parameters
-    let mut config = AgentConfig::new().with_model_params(model_params);
+    let mut config = AgentConfig::new()
+        .with_model_params(model_params)
+        .with_reasoning_level(reasoning_level);
 
     // Start with the base system prompt
     let mut effective_system_prompt = system_prompt.clone().unwrap_or_default();

@@ -130,6 +130,23 @@
   "retryQueued": "Retry sending",
   "sendQueuedNow": "Send now",
   "queuedSendFailed": "A queued message could not be sent",
+  "reasoning": {
+    "title": "Reasoning",
+    "level": {
+      "default": "Default",
+      "off": "Off",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "hint": {
+      "default": "Use the model's default and your parameter preset",
+      "off": "Answer without thinking first",
+      "low": "Think briefly; faster and cheaper",
+      "medium": "Balanced thinking",
+      "high": "Think thoroughly; slower and more tokens"
+    }
+  },
   "permission": {
     "title": "Tool approval required",
     "body": "The assistant wants to run {{tool}}. Approve this action?",
