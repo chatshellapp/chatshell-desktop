@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { act, render } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
+import { McpServerAvatar } from '@/components/mcp-server-icon'
 import { useMcpStore } from '@/stores/mcpStore'
 import type { Tool, ToolCall } from '@/types'
 
@@ -33,12 +34,12 @@ function headerIcon(container: HTMLElement) {
 describe('MCP server icons on tool calls', () => {
   beforeEach(() => setServer({}))
 
-  it('shows the wrench until the server icon loads, then the icon', () => {
+  it('shows the plug until the server icon loads, then the icon', () => {
     const { container } = render(
       <ToolCallPreview toolCall={makeToolCall('mcp__Docs-Server__search')} />
     )
     expect(headerIcon(container)?.tagName.toLowerCase()).toBe('svg')
-    expect(headerIcon(container)?.getAttribute('class')).toContain('lucide-wrench')
+    expect(headerIcon(container)?.getAttribute('class')).toContain('lucide-plug')
 
     act(() => setServer({ 'srv-1': ICON }))
     expect(headerIcon(container)?.tagName.toLowerCase()).toBe('img')
@@ -62,5 +63,36 @@ describe('MCP server icons on tool calls', () => {
     setServer({ 'srv-1': ICON })
     const { container } = render(<ToolCallPreview toolCall={makeToolCall('bash')} />)
     expect(headerIcon(container)?.getAttribute('class')).toContain('lucide-terminal')
+  })
+})
+
+describe('McpServerAvatar', () => {
+  beforeEach(() => setServer({}))
+
+  it('shows the plug with the status dot until the icon loads', () => {
+    render(<McpServerAvatar serverId="srv-1" status="connecting" statusLabel="Connecting" />)
+    const avatar = screen.getByTestId('mcp-server-avatar')
+    expect(avatar.querySelector('svg')?.getAttribute('class')).toContain('lucide-plug')
+    const dot = screen.getByRole('img', { name: 'Connecting' })
+    expect(dot).toHaveAttribute('data-status', 'connecting')
+    expect(dot.className).toContain('-top-1')
+    expect(dot.className).toContain('-right-1')
+  })
+
+  it('shows the loaded server icon and follows the status', () => {
+    setServer({ 'srv-1': ICON })
+    const { rerender } = render(
+      <McpServerAvatar serverId="srv-1" status="connected" statusLabel="Connected" />
+    )
+    expect(screen.getByTestId('mcp-server-avatar').querySelector('img')).toHaveAttribute(
+      'src',
+      ICON
+    )
+    expect(screen.getByRole('img', { name: 'Connected' }).className).toContain('bg-success')
+
+    rerender(<McpServerAvatar serverId="srv-1" status="error" statusLabel="Connection failed" />)
+    expect(screen.getByRole('img', { name: 'Connection failed' }).className).toContain(
+      'bg-destructive'
+    )
   })
 })

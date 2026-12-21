@@ -68,7 +68,7 @@ import {
   SidebarProvider,
 } from '@/components/ui/sidebar'
 import { useConversationStore } from '@/stores/conversation'
-import { useMcpStore } from '@/stores/mcpStore'
+import { useMcpStore, type McpConnectionStatus } from '@/stores/mcpStore'
 import { useModelStore } from '@/stores/modelStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUpdaterStore } from '@/stores/updaterStore'
@@ -109,6 +109,7 @@ import { SyncSettingsSection } from '@/components/sync/sync-settings-section'
 import { VisualsSettings } from '@/components/settings-dialog/visuals-settings'
 import { AppearanceSettings } from '@/components/settings-dialog/appearance-settings'
 import { McpServerConfigModal } from '@/components/mcp-server-config-modal'
+import { McpServerAvatar } from '@/components/mcp-server-icon'
 
 // Translation key per fetch strategy. Record<> forces exhaustiveness: adding
 // a WebFetchLocalMethod variant without a label here is a compile error.
@@ -121,6 +122,15 @@ const FETCH_METHOD_LABELS: Record<WebFetchLocalMethod, string> = {
 }
 
 // External destinations for the About section.
+// Status dot labels on the MCP server list.
+const STATUS_LABEL_KEYS = {
+  idle: 'notConnected',
+  connecting: 'connecting',
+  connected: 'connected',
+  needs_auth: 'authorizationRequired',
+  error: 'connectionFailed',
+} as const satisfies Record<McpConnectionStatus, string>
+
 const GITHUB_REPO_URL = 'https://github.com/chatshellapp/chatshell-desktop'
 const GITHUB_ISSUES_URL = `${GITHUB_REPO_URL}/issues`
 
@@ -749,46 +759,15 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 return (
                   <div key={server.id} className="rounded-lg border p-4 max-w-lg">
                     <div className="grid gap-2">
-                      <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <McpServerAvatar
+                          serverId={server.id}
+                          status={status}
+                          statusLabel={t(STATUS_LABEL_KEYS[status])}
+                          className="mt-0.5"
+                        />
                         <div className="grid gap-1 min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            {(() => {
-                              const dotClass = 'h-2 w-2 rounded-full shrink-0'
-                              if (status === 'connecting')
-                                return (
-                                  <span
-                                    className={`${dotClass} bg-warning animate-pulse`}
-                                    title={t('connecting')}
-                                  />
-                                )
-                              if (status === 'connected')
-                                return (
-                                  <span
-                                    className={`${dotClass} bg-success`}
-                                    title={t('connected')}
-                                  />
-                                )
-                              if (status === 'needs_auth')
-                                return (
-                                  <span
-                                    className={`${dotClass} bg-warning`}
-                                    title={t('authorizationRequired')}
-                                  />
-                                )
-                              if (status === 'error')
-                                return (
-                                  <span
-                                    className={`${dotClass} bg-destructive`}
-                                    title={t('connectionFailed')}
-                                  />
-                                )
-                              return (
-                                <span
-                                  className={`${dotClass} bg-muted-foreground/30`}
-                                  title={t('notConnected')}
-                                />
-                              )
-                            })()}
                             <span className="font-medium truncate">{server.name}</span>
                             <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                               {serverTransport === 'http' ? 'HTTP' : 'STDIO'}
