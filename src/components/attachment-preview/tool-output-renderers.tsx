@@ -251,7 +251,11 @@ function WebSearchResultRow({ index, result }: { index: number; result: WebSearc
         }}
         className="flex items-center gap-1.5 min-w-0 text-left font-medium text-foreground/90 hover:underline"
       >
-        <SiteIcon url={result.url} fallback={Globe} className="h-3.5 w-3.5 flex-shrink-0" />
+        <SiteIcon
+          url={result.url}
+          fallback={Globe}
+          className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/70"
+        />
         <span className="min-w-0">
           {index}. {title}
         </span>

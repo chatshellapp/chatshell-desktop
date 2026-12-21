@@ -24,6 +24,9 @@ describe('webToolSiteUrl', () => {
     expect(webToolSiteUrl('web_search', '{}', JSON.stringify(output))).toBe('https://www.bing.com/')
     expect(webToolSiteUrl('web_search', '{}', '### 1. Rust')).toBeNull()
     expect(webToolSiteUrl('web_search', '{}')).toBeNull()
+    // Still running: the preferred engine; a finished search keeps its own
+    expect(webToolSiteUrl('web_search', '{}', undefined, 'yahoo')).toBe('https://search.yahoo.com/')
+    expect(webToolSiteUrl('web_search', '{}', output, 'yahoo')).toBe('https://www.bing.com/')
     expect(webToolSiteUrl('bash', '{}', output)).toBeNull()
   })
 })

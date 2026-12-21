@@ -12,6 +12,11 @@ const SEARCH_ENGINE_HOMES: Record<string, string> = {
   bing: 'https://www.bing.com/',
 }
 
+/** An engine's home page, by its name or settings id (any case). */
+export function searchEngineHome(engine: string | null | undefined): string | null {
+  return engine ? (SEARCH_ENGINE_HOMES[engine.trim().toLowerCase()] ?? null) : null
+}
+
 /** The origin icons are keyed by, for `http(s)` URLs only. */
 export function siteOrigin(url: string): string | null {
   try {
@@ -44,23 +49,26 @@ function parseObject(json: string): Record<string, unknown> | null {
 
 /**
  * The site a web tool call shows the icon of: the fetched page for
- * `web_fetch`, the engine that served the results for `web_search`.
- * `null` for other tools, and while it is not known yet.
+ * `web_fetch`, the engine that served the results for `web_search` (the
+ * preferred engine while the search runs). `null` for other tools, and
+ * while it is not known yet.
  */
 export function webToolSiteUrl(
   toolName: string,
   toolInput?: string,
-  toolOutput?: string
+  toolOutput?: string,
+  preferredEngine?: string | null
 ): string | null {
   if (toolName === 'web_fetch') {
     const url = toolInput ? parseObject(toolInput)?.url : undefined
     return typeof url === 'string' && siteOrigin(url) ? url.trim() : null
   }
   if (toolName === 'web_search') {
-    const engine = toolOutput ? parseObject(unwrapOutput(toolOutput))?.engine : undefined
-    return typeof engine === 'string'
-      ? (SEARCH_ENGINE_HOMES[engine.trim().toLowerCase()] ?? null)
-      : null
+    // Still searching: the engine set in Settings, which answers unless
+    // it fails and a fallback engine takes over (then the output says so).
+    if (!toolOutput) return searchEngineHome(preferredEngine)
+    const engine = parseObject(unwrapOutput(toolOutput))?.engine
+    return typeof engine === 'string' ? searchEngineHome(engine) : null
   }
   return null
 }

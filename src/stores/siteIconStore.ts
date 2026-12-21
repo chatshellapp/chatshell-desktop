@@ -24,18 +24,19 @@ export const useSiteIconStore = create<SiteIconStoreState>()(
       set((draft) => {
         draft.icons[origin] = 'loading'
       })
-      invoke<string | null>('resolve_site_icon', { url: origin })
-        .then((dataUrl) => {
+      void (async () => {
+        try {
+          const dataUrl = await invoke<string | null>('resolve_site_icon', { url: origin })
           set((draft) => {
-            draft.icons[origin] = dataUrl ?? 'none'
+            draft.icons[origin] = dataUrl || 'none'
           })
-        })
-        .catch((error) => {
+        } catch (error) {
           logger.warn('[siteIconStore] Failed to resolve site icon:', error)
           set((draft) => {
             draft.icons[origin] = 'none'
           })
-        })
+        }
+      })()
     },
   }))
 )

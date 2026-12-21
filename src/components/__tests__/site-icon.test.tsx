@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
+import { ProcessGroup } from '@/components/chat-view/ProcessGroup'
+import { liveRunFoldKey } from '@/stores/runFoldStore'
 import { useSiteIconStore } from '@/stores/siteIconStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import type { ToolCall } from '@/types'
 
 const ICON = 'data:image/png;base64,iVBORw0KGgo='
@@ -33,8 +36,10 @@ describe('site icons on web tool calls', () => {
 
   it('shows the globe until the page icon loads, then the icon and page title', async () => {
     let resolveIcon: (value: string) => void = () => {}
-    vi.mocked(invoke).mockImplementation(
-      () => new Promise((resolve) => (resolveIcon = resolve as (value: string) => void))
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'resolve_site_icon'
+        ? new Promise((resolve) => (resolveIcon = resolve as (value: string) => void))
+        : Promise.resolve([])
     )
     const { container } = render(
       <ToolCallPreview
@@ -79,5 +84,25 @@ describe('site icons on web tool calls', () => {
     )
     await act(async () => {})
     expect(headerIcon(container)?.getAttribute('class')).toContain('lucide-search')
+  })
+
+  it('shows the preferred engine icon on the live line while a search runs', async () => {
+    useSettingsStore.setState({ settings: { search_provider: 'bing' } })
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === 'resolve_site_icon' ? ICON : [])
+    )
+    const running = { ...makeToolCall('web_search', '{"query":"rust"}'), status: 'running' }
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        hasAnswer={false}
+        steps={[{ kind: 'tool', id: running.id, toolCall: running, streaming: true }]}
+      />
+    )
+    await act(async () => {})
+    expect(invoke).toHaveBeenCalledWith('resolve_site_icon', { url: 'https://www.bing.com' })
+    const line = document.querySelector('[data-process-cluster]') as HTMLElement
+    expect(line.querySelector('img')?.getAttribute('src')).toBe(ICON)
   })
 })
