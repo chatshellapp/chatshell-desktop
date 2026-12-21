@@ -8,6 +8,45 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
+### Added
+
+- Sign in with a ChatGPT or GitHub Copilot account to use its models, with no API key. The sign-in is stored in the system keychain.
+- New providers: Venice, Doubleword, OpenCode Zen, OpenCode Go, Tencent Hunyuan, and llama.cpp.
+- A reasoning level button next to the model selector: Default, Off, Low, Medium, or High. It is saved per conversation, lists only the levels the model accepts, and hides for models without a reasoning control. If the provider rejects a level, the reply retries with the next one.
+- Several translations can run at once, like conversations. "New translation" opens a blank editor while the previous one keeps streaming, and running translations sit at the top of the history with a spinner and a stop action.
+- Settings > MCP Servers shows each server's icon, and lists its resources, resource templates, and prompts next to its tools.
+- The web fetch tool reads long pages in parts. The page is fetched once and reused for 15 minutes, so reading further does not fetch it again.
+
+### Changed
+
+- Tool calls show the icon of the MCP server, the fetched site, or the search engine that answered. A fetched page is named by its title, and while a call runs, the step line names what it acts on, such as the query, the site, or the file.
+- Web search results show as a numbered list with site icons, and web citations in replies show as numbered links. Site icons no longer come from Google's favicon service.
+- Translation uses the least reasoning the model accepts, and shows "Thinking..." while the model reasons.
+- Test Connection stays a button and reports the outcome below it, with the latency on success. A provider with no models configured is tested by listing its models.
+- Unsaved provider settings are kept when you switch to another provider and back, until the settings close.
+- Switching to Conversations or Translation no longer opens the sidebar.
+- Provider and model icons are redrawn from current brand artwork, and 20 more model vendors have icons. xAI shows as "SpaceXSI (Grok)", and Galadriel is no longer offered.
+- Stop now ends a reply while its MCP servers are still connecting.
+- Each reply is saved as it streams instead of at the end.
+
+### Fixed
+
+- On Windows, sandboxed commands no longer all fail with error 0x8007000F when a drive letter has no usable volume behind it, such as an empty optical drive or card reader. The sandbox now grants only drives that respond, and a launch error names the drives it granted and skipped. ([#7](https://github.com/chatshellapp/chatshell-desktop/issues/7))
+- Installing ChatShell on another device no longer switches devices where you never chose a permission mode from Ask to Auto. A mode you choose still syncs.
+- A call to a tool the reply does not offer gets an error the model can read, and the reply goes on instead of failing.
+- When an MCP tool fails, the model sees why, such as rejected credentials or an unknown tool, instead of a generic failure. An MCP server you never signed in to reports that it needs a sign-in instead of showing as unreachable.
+- A model set in Settings for side tasks such as titles is used only while it still exists and its provider is enabled. Otherwise the conversation's own model does the task.
+- Quitting the app stops running replies and saves them first. Tool calls left unfinished by a previous run no longer show a spinner forever.
+- A reply that could not be saved shows an error instead of looking finished.
+- Model icons matched the wrong vendor for some models, such as Nemotron, DeepSeek R1 distills, and Meta Muse models.
+- Provider settings no longer cut off Test Connection, Manage Models, and Save during an OAuth sign-in.
+- Lists in the sidebar, such as translation history, no longer spill past its right edge.
+- Page banners on the translation page show under its toolbar instead of above it.
+- A tool call that was denied permission shows as failed instead of successful, and files from a denied write or edit no longer show as produced.
+- MCP OAuth sign-in rejects a callback whose state does not match the sign-in that started it.
+
 ## [0.14.1] - 2026-12-14
 
 ### Changed
@@ -532,7 +571,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.12.0...v0.13.0
