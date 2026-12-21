@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
-import { Eye, EyeOff, Loader2, Check, AlertTriangle } from 'lucide-react'
+import { Eye, EyeOff, Loader2, AlertTriangle, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -19,13 +19,25 @@ import {
 import { listProviderModels } from './listProviderModels'
 import { ProviderSignIn } from './provider-sign-in'
 
-/** `needsModel`: no model to test with and the provider cannot list its models. */
-type CheckStatus = 'idle' | 'checking' | 'success' | 'failed' | 'needsModel'
+/**
+ * `needsModel`: no model to test with and the provider cannot list its models.
+ * `listUnavailable`: no model to test with and the endpoint has no model list.
+ */
+type CheckStatus = 'idle' | 'checking' | 'success' | 'failed' | 'needsModel' | 'listUnavailable'
 
 interface CheckApiResult {
   success: boolean
   latency_ms: number
   error: string | null
+}
+
+/**
+ * Whether a model-list failure means the endpoint has no `/models` route
+ * (HTTP 404) rather than a bad key or an unreachable server. rig reports
+ * `status 404`; the OpenRouter and Ollama paths report `[HTTP 404]`.
+ */
+function isModelListMissing(error: string): boolean {
+  return /\b(?:status|HTTP) 404\b/.test(error)
 }
 
 /** The model the API check sends "hi" to: the last model in the list. */
@@ -86,17 +98,27 @@ export function ProviderForm({
   // Set when the check listed the provider's models instead of chatting.
   const [checkModelCount, setCheckModelCount] = React.useState<number | null>(null)
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Bumped on every reset, so a check that finishes after the input changed
+  // does not report a result for settings that are no longer shown.
+  const checkRunRef = React.useRef(0)
 
+  // A result only describes the settings it was run with: clear it when they change.
   React.useEffect(() => {
+    checkRunRef.current += 1
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current)
     setCheckStatus('idle')
     setCheckError(null)
     setCheckLatency(null)
     setCheckModelCount(null)
-  }, [selectedProvider.id])
+  }, [selectedProvider.id, providerType, apiKey, apiBaseUrl, apiStyle])
 
   const hasModels = models.length > 0
   React.useEffect(() => {
-    if (hasModels) setCheckStatus((status) => (status === 'needsModel' ? 'idle' : status))
+    if (hasModels) {
+      setCheckStatus((status) =>
+        status === 'needsModel' || status === 'listUnavailable' ? 'idle' : status
+      )
+    }
   }, [hasModels])
 
   React.useEffect(() => {
@@ -124,17 +146,31 @@ export function ProviderForm({
     setCheckModelCount(null)
 
     if (resetTimerRef.current) clearTimeout(resetTimerRef.current)
+    const run = ++checkRunRef.current
+    const isStale = () => run !== checkRunRef.current
 
     try {
       if (listInstead) {
         const start = performance.now()
-        const listed = await listProviderModels({
-          providerType,
-          providerName: selectedProvider.name,
-          apiKey: signIn ? '' : apiKey,
-          apiBaseUrl: signIn ? '' : apiBaseUrl,
-          apiStyle,
-        })
+        let listed
+        try {
+          listed = await listProviderModels({
+            providerType,
+            providerName: selectedProvider.name,
+            apiKey: signIn ? '' : apiKey,
+            apiBaseUrl: signIn ? '' : apiBaseUrl,
+            apiStyle,
+          })
+        } catch (e) {
+          if (isStale()) return
+          const message = e instanceof Error ? e.message : String(e)
+          if (isModelListMissing(message)) {
+            setCheckStatus('listUnavailable')
+            return
+          }
+          throw e
+        }
+        if (isStale()) return
         setCheckStatus('success')
         setCheckLatency(Math.round(performance.now() - start))
         setCheckModelCount(listed.length)
@@ -149,6 +185,7 @@ export function ProviderForm({
         baseUrl: signIn ? null : apiBaseUrl || null,
         apiStyle: isCustom && compatibilityType === 'openai' ? apiStyle : null,
       })
+      if (isStale()) return
 
       if (result.success) {
         setCheckStatus('success')
@@ -162,6 +199,7 @@ export function ProviderForm({
         setCheckError(result.error || 'Connection failed')
       }
     } catch (e) {
+      if (isStale()) return
       setCheckStatus('failed')
       setCheckError(e instanceof Error ? e.message : String(e))
     }
@@ -277,15 +315,10 @@ export function ProviderForm({
               </Button>
             </div>
           )}
+          {/* Always an action; the outcome is reported in the text below. */}
           <Button
             type="button"
-            variant={
-              checkStatus === 'success'
-                ? 'default'
-                : checkStatus === 'failed'
-                  ? 'destructive'
-                  : 'outline'
-            }
+            variant="outline"
             size="sm"
             className="h-9 shrink-0"
             onClick={handleCheckApi}
@@ -293,15 +326,10 @@ export function ProviderForm({
           >
             {checkStatus === 'checking' ? (
               <Loader2 className="size-4 animate-spin" />
-            ) : checkStatus === 'success' ? (
-              <>
-                <Check className="size-4" />
-                {checkLatency != null && <span className="ml-1 text-xs">{checkLatency}ms</span>}
-              </>
             ) : checkStatus === 'failed' ? (
               <>
-                <AlertTriangle className="size-4" />
-                <span className="ml-1">{t('failed')}</span>
+                <RotateCw className="size-4" />
+                {t('common:retry')}
               </>
             ) : (
               t('testConnection')
@@ -310,16 +338,23 @@ export function ProviderForm({
         </div>
         {checkStatus === 'failed' && checkError && (
           <div className="text-xs text-destructive space-y-1">
-            <p className="font-medium">{t('connectionFailed')}</p>
+            <p className="flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              {t('connectionFailed')}
+            </p>
             <div className="px-2 py-1.5 bg-destructive/5 rounded max-h-24 overflow-y-auto">
-              <p className="font-mono text-destructive/80 whitespace-pre-wrap break-all">
+              <p className="font-mono text-destructive/80 whitespace-pre-wrap break-words">
                 {checkError}
               </p>
             </div>
           </div>
         )}
         {checkStatus === 'success' && checkModelCount === null && (
-          <p className="text-xs text-success">{t('connectionSuccessful')}</p>
+          <p className="text-xs text-success">
+            {checkLatency != null
+              ? t('connectionSuccessfulLatency', { ms: checkLatency })
+              : t('connectionSuccessful')}
+          </p>
         )}
         {checkStatus === 'success' && checkModelCount !== null && (
           <p className="text-xs text-success">
@@ -338,10 +373,17 @@ export function ProviderForm({
             )}
           </p>
         )}
+        {checkStatus === 'listUnavailable' && (
+          // Amber, not red: a 404 may only mean the endpoint has no model list.
+          <p className="flex gap-1.5 text-xs text-warning">
+            <AlertTriangle className="mt-px size-3.5 shrink-0" />
+            {t('modelListUnavailable')}
+          </p>
+        )}
         {checkStatus === 'needsModel' && (
           <p className="text-xs text-muted-foreground">{t('addModelToTestConnection')}</p>
         )}
-        {checkStatus !== 'failed' && checkStatus !== 'success' && checkStatus !== 'needsModel' && (
+        {(checkStatus === 'idle' || checkStatus === 'checking') && (
           <p className="text-xs text-muted-foreground">
             {signIn ? t('signInStoredInKeychain') : t('yourApiKeyWillBeStored')}
           </p>
