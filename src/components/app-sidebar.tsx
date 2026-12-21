@@ -453,7 +453,10 @@ export function AppSidebar({
         activeItem={activeItem}
         onItemClick={(item) => {
           onSectionChange(item.id)
-          setOpen(true)
+          // The other sections are worked from their list panel. Translation
+          // works without it, so switching there keeps the sidebar as it is:
+          // collapsed stays collapsed, and an open sidebar shows history.
+          if (item.id !== 'translation') setOpen(true)
           setOpenMobile(false)
         }}
         onSettingsClick={() => setSettingsDialogOpen(true)}
