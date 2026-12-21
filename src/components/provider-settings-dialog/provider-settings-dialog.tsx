@@ -277,6 +277,7 @@ export function ProviderSettingsDialog({
                   onCompatibilityTypeChange={setCompatibilityType}
                   models={models}
                   onSignedInChange={setSignedIn}
+                  onAddModels={handleOpenFetchModal}
                 />
 
                 <ModelsTable

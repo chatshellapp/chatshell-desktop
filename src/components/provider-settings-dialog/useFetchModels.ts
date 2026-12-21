@@ -1,14 +1,8 @@
 import * as React from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { isCustomProviderType, type LLMProvider, type ModelInfo } from './types'
-import {
-  isSupportedFetchProvider,
-  requiresApiKey,
-  requiresBaseUrl,
-  resolveProviderType,
-} from './constants'
+import type { LLMProvider, ModelInfo } from './types'
+import { resolveProviderType } from './constants'
+import { listProviderModels } from './listProviderModels'
 import { logger } from '@/lib/logger'
-import i18n from '@/lib/i18n'
 
 export interface UseFetchModelsReturn {
   availableModels: ModelInfo[]
@@ -30,11 +24,7 @@ interface UseFetchModelsParams {
   compatibilityType: string
 }
 
-/**
- * Fetches a provider's chat models. The shared Rust core lists models for
- * every provider type (`fetch_provider_models`); this hook only checks the
- * form holds what that provider needs so the error names the missing field.
- */
+/** Fetches a provider's chat models for the fetch-models dialog. */
 export function useFetchModels({
   selectedProvider,
   apiKey,
@@ -54,35 +44,12 @@ export function useFetchModels({
     setAvailableModels([])
 
     try {
-      const providerType = resolveProviderType(selectedProvider.id, compatibilityType)
-      const isCustom = isCustomProviderType(providerType)
-      if (!isSupportedFetchProvider(providerType)) {
-        throw new Error(
-          i18n.t('fetchModels.modelFetchingNotSupported', { provider: selectedProvider.name })
-        )
-      }
-      const key = apiKey.trim()
-      if (requiresApiKey(providerType) && !key) {
-        throw new Error(
-          isCustom
-            ? i18n.t('fetchModels.apiKeyRequired')
-            : i18n.t('fetchModels.apiKeyRequiredForProvider', { provider: selectedProvider.name })
-        )
-      }
-      const baseUrl = apiBaseUrl.trim()
-      if (requiresBaseUrl(providerType) && !baseUrl) {
-        throw new Error(
-          isCustom
-            ? i18n.t('fetchModels.baseUrlRequiredCustom')
-            : i18n.t('fetchModels.baseUrlRequired', { provider: selectedProvider.name })
-        )
-      }
-
-      const fetchedModels = await invoke<ModelInfo[]>('fetch_provider_models', {
-        providerType,
-        apiKey: key || null,
-        baseUrl: baseUrl || null,
-        apiStyle: providerType === 'custom_openai' && apiStyle ? apiStyle : null,
+      const fetchedModels = await listProviderModels({
+        providerType: resolveProviderType(selectedProvider.id, compatibilityType),
+        providerName: selectedProvider.name,
+        apiKey,
+        apiBaseUrl,
+        apiStyle,
       })
       setAvailableModels(fetchedModels)
     } catch (error) {

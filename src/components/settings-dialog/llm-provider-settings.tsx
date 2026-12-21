@@ -155,6 +155,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
               onCompatibilityTypeChange={setCompatibilityType}
               models={models}
               onSignedInChange={setSignedIn}
+              onAddModels={handleOpenFetchModal}
             />
 
             <ModelsTable

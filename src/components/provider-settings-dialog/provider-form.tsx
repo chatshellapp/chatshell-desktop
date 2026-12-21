@@ -10,10 +10,17 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import type { LLMProvider, ModelItem } from './types'
 import { isCustomProvider } from './types'
-import { requiresApiKey, requiresSignIn, resolveProviderType } from './constants'
+import {
+  isSupportedFetchProvider,
+  requiresApiKey,
+  requiresSignIn,
+  resolveProviderType,
+} from './constants'
+import { listProviderModels } from './listProviderModels'
 import { ProviderSignIn } from './provider-sign-in'
 
-type CheckStatus = 'idle' | 'checking' | 'success' | 'failed'
+/** `needsModel`: no model to test with and the provider cannot list its models. */
+type CheckStatus = 'idle' | 'checking' | 'success' | 'failed' | 'needsModel'
 
 interface CheckApiResult {
   success: boolean
@@ -43,6 +50,8 @@ interface ProviderFormProps {
   models: ModelItem[]
   /** Reports a stored sign-in for sign-in providers (ChatGPT, Copilot). */
   onSignedInChange?: (signedIn: boolean) => void
+  /** Opens the fetch-models dialog; offered after a model-less check succeeds. */
+  onAddModels?: () => void
 }
 
 export function ProviderForm({
@@ -61,6 +70,7 @@ export function ProviderForm({
   onCompatibilityTypeChange,
   models,
   onSignedInChange,
+  onAddModels,
 }: ProviderFormProps) {
   const { t } = useTranslation('providers')
   const isCustom = isCustomProvider(selectedProvider)
@@ -73,13 +83,21 @@ export function ProviderForm({
   const [checkStatus, setCheckStatus] = React.useState<CheckStatus>('idle')
   const [checkError, setCheckError] = React.useState<string | null>(null)
   const [checkLatency, setCheckLatency] = React.useState<number | null>(null)
+  // Set when the check listed the provider's models instead of chatting.
+  const [checkModelCount, setCheckModelCount] = React.useState<number | null>(null)
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(() => {
     setCheckStatus('idle')
     setCheckError(null)
     setCheckLatency(null)
+    setCheckModelCount(null)
   }, [selectedProvider.id])
+
+  const hasModels = models.length > 0
+  React.useEffect(() => {
+    if (hasModels) setCheckStatus((status) => (status === 'needsModel' ? 'idle' : status))
+  }, [hasModels])
 
   React.useEffect(() => {
     return () => {
@@ -89,19 +107,41 @@ export function ProviderForm({
 
   const handleCheckApi = React.useCallback(async () => {
     const testModelId = getTestModelId(models)
-    if (!testModelId) {
-      setCheckStatus('failed')
-      setCheckError(t('noModelForTesting'))
+    // Without a model there is nothing to chat with; listing the provider's
+    // models still proves the key and endpoint work.
+    const listInstead = !testModelId
+    if (listInstead && !isSupportedFetchProvider(providerType)) {
+      setCheckStatus('needsModel')
+      setCheckError(null)
+      setCheckLatency(null)
+      setCheckModelCount(null)
       return
     }
 
     setCheckStatus('checking')
     setCheckError(null)
     setCheckLatency(null)
+    setCheckModelCount(null)
 
     if (resetTimerRef.current) clearTimeout(resetTimerRef.current)
 
     try {
+      if (listInstead) {
+        const start = performance.now()
+        const listed = await listProviderModels({
+          providerType,
+          providerName: selectedProvider.name,
+          apiKey: signIn ? '' : apiKey,
+          apiBaseUrl: signIn ? '' : apiBaseUrl,
+          apiStyle,
+        })
+        setCheckStatus('success')
+        setCheckLatency(Math.round(performance.now() - start))
+        setCheckModelCount(listed.length)
+        // No auto-reset: the result carries the "Add models" next step.
+        return
+      }
+
       const result = await invoke<CheckApiResult>('check_provider_api', {
         providerType,
         modelId: testModelId,
@@ -125,7 +165,17 @@ export function ProviderForm({
       setCheckStatus('failed')
       setCheckError(e instanceof Error ? e.message : String(e))
     }
-  }, [providerType, isCustom, compatibilityType, apiKey, apiBaseUrl, apiStyle, models, t])
+  }, [
+    providerType,
+    isCustom,
+    compatibilityType,
+    signIn,
+    selectedProvider.name,
+    apiKey,
+    apiBaseUrl,
+    apiStyle,
+    models,
+  ])
 
   return (
     <div className="space-y-4">
@@ -268,10 +318,30 @@ export function ProviderForm({
             </div>
           </div>
         )}
-        {checkStatus === 'success' && (
+        {checkStatus === 'success' && checkModelCount === null && (
           <p className="text-xs text-success">{t('connectionSuccessful')}</p>
         )}
-        {checkStatus !== 'failed' && checkStatus !== 'success' && (
+        {checkStatus === 'success' && checkModelCount !== null && (
+          <p className="text-xs text-success">
+            {t('connectionSuccessfulModelCount', { count: checkModelCount })}
+            {onAddModels && !hasModels && checkModelCount > 0 && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="font-medium underline underline-offset-2 hover:opacity-80"
+                  onClick={onAddModels}
+                >
+                  {t('addModelsFromList')}
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {checkStatus === 'needsModel' && (
+          <p className="text-xs text-muted-foreground">{t('addModelToTestConnection')}</p>
+        )}
+        {checkStatus !== 'failed' && checkStatus !== 'success' && checkStatus !== 'needsModel' && (
           <p className="text-xs text-muted-foreground">
             {signIn ? t('signInStoredInKeychain') : t('yourApiKeyWillBeStored')}
           </p>
