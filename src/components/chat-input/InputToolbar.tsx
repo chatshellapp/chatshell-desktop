@@ -30,9 +30,10 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { InputGroupAddon, InputGroupButton } from '@/components/ui/input-group'
 import { ModelSelectorDropdown } from './ModelSelectorDropdown'
+import { ReasoningLevelSelector } from './ReasoningLevelSelector'
 import type { Model } from '@/types'
 import type { Assistant } from '@/types/assistant'
-import type { PermissionMode } from '@/types'
+import type { PermissionMode, ReasoningLevel } from '@/types'
 import {
   autoUnavailableMessageKey,
   permissionModeHintKey,
@@ -83,6 +84,10 @@ interface InputToolbarProps {
   // Permission mode (ask / auto / yolo)
   permissionMode: PermissionMode
   onPermissionModeSelect: (mode: PermissionMode) => void
+  // Reasoning level (shown after the model selector when the model takes one)
+  reasoningLevels: ReasoningLevel[]
+  reasoningLevel: ReasoningLevel | null
+  onReasoningLevelSelect: (level: ReasoningLevel | null) => void
   /** Offer `auto` (the selected model has an eligible auto reviewer). */
   autoAvailable: boolean
   /** Why the auto reviewer is unavailable, shown when `auto` is hidden. */
@@ -152,6 +157,9 @@ export function InputToolbar({
   onWorkingDirectoryClear,
   permissionMode,
   onPermissionModeSelect,
+  reasoningLevels,
+  reasoningLevel,
+  onReasoningLevelSelect,
   autoAvailable,
   autoUnavailableReason = null,
   autoUnavailableCause = null,
@@ -452,6 +460,13 @@ export function InputToolbar({
         onOpenChange={onModelMenuOpenChange}
         activeTab={activeTab}
         onActiveTabChange={onActiveTabChange}
+      />
+
+      {/* Reasoning level, for the model selected above */}
+      <ReasoningLevelSelector
+        levels={reasoningLevels}
+        value={reasoningLevel}
+        onChange={onReasoningLevelSelect}
       />
 
       <div className="ml-auto flex items-center gap-1.5">

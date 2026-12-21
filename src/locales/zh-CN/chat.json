@@ -130,6 +130,23 @@
   "retryQueued": "重新发送",
   "sendQueuedNow": "立即发送",
   "queuedSendFailed": "排队的消息发送失败",
+  "reasoning": {
+    "title": "推理强度",
+    "level": {
+      "default": "默认",
+      "off": "关闭",
+      "low": "低",
+      "medium": "中",
+      "high": "高"
+    },
+    "hint": {
+      "default": "使用模型默认值和参数预设",
+      "off": "不思考，直接回答",
+      "low": "简短思考，更快、更省",
+      "medium": "均衡思考",
+      "high": "深入思考，更慢、消耗更多 token"
+    }
+  },
   "permission": {
     "title": "需要工具审批",
     "body": "助手请求执行 {{tool}}。是否允许此操作?",

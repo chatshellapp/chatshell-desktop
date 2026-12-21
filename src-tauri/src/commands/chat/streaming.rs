@@ -13,6 +13,7 @@ use chatshell_agent_core::conversation::TurnEvent as CoreTurnEvent;
 use chatshell_agent_core::conversation::recorder::{NewReply, RowIds, TurnRecorder};
 use chatshell_agent_core::conversation::request::RequestEvent;
 use chatshell_agent_core::conversation::session::{AgentBuild, AgentTurn, EventMap, SessionEvent};
+use chatshell_agent_core::reasoning_level::ReasoningTarget;
 use chatshell_agent_core::tools::conversation_references::ConversationReferences;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -67,6 +68,8 @@ struct AgentStreamContext {
     /// The turn's tool call row ids, shared by the gate, the progress
     /// events, the stream events and the recorder.
     row_ids: RowIds,
+    /// Where the conversation's reasoning level goes, when one is sent.
+    reasoning: Option<ReasoningTarget>,
 }
 
 /// Handle streaming using the agent-based approach
@@ -81,6 +84,7 @@ pub(crate) async fn handle_agent_streaming(
     api_style: Option<String>,
     system_prompt: Option<String>,
     model_params: ModelParameters,
+    reasoning_level: Option<chatshell_agent_core::reasoning_level::ReasoningLevel>,
     cancel_token: CancellationToken,
     state_clone: AppState,
     app: tauri::AppHandle,
@@ -129,7 +133,9 @@ pub(crate) async fn handle_agent_streaming(
     }
 
     // Build agent config from system prompt and model parameters
-    let mut config = AgentConfig::new().with_model_params(model_params);
+    let mut config = AgentConfig::new()
+        .with_model_params(model_params)
+        .with_reasoning_level(reasoning_level);
 
     // Start with the base system prompt
     let mut effective_system_prompt = system_prompt.clone().unwrap_or_default();
@@ -819,9 +825,29 @@ pub(crate) async fn handle_agent_streaming(
     // The session builds the agent around the turn's progress hook (which
     // reports each call running and its duration: rig surfaces a batch's
     // results only after the whole batch ran).
+    // A provider rejecting the reasoning level's value retries the turn with
+    // the next one (the build runs again).
+    let reasoning = config.reasoning_level.map(|level| {
+        ReasoningTarget::new(
+            &chatshell_agent_core::ProviderConfig {
+                provider_type: provider_type.clone(),
+                api_key: None,
+                base_url: base_url.clone(),
+                api_style: api_style.clone(),
+            },
+            &model_id,
+            level,
+        )
+    });
     let provider_type_for_build = provider_type.clone();
     let model_id_for_build = model_id.clone();
     let build: AgentBuild = Box::new(move |progress| {
+        let config = config.clone();
+        let provider_type_for_build = provider_type_for_build.clone();
+        let model_id_for_build = model_id_for_build.clone();
+        let api_key = api_key.clone();
+        let base_url = base_url.clone();
+        let api_style = api_style.clone();
         Box::pin(async move {
             let config = config.with_tool_progress(progress);
             create_provider_agent(
@@ -862,6 +888,7 @@ pub(crate) async fn handle_agent_streaming(
             supports_vision: capabilities.supports_vision,
             mcp_tool_name_to_server_name,
             row_ids,
+            reasoning,
         },
     )
     .await;
@@ -895,6 +922,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
         supports_vision,
         mcp_tool_name_to_server_name,
         row_ids,
+        reasoning,
     } = ctx;
 
     // Strip images if model does not support vision. The current turn's
@@ -1030,6 +1058,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
                 provider_type.clone(),
             ),
             map_event: Some(map_event),
+            reasoning,
         },
         build,
         Arc::new(move |event| {
@@ -1689,6 +1718,7 @@ mod tests {
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             row_ids: Default::default(),
+            reasoning: None,
         }
     }
 
@@ -1705,7 +1735,10 @@ mod tests {
             .write()
             .await
             .insert(ctx.conversation_id.clone(), cancel_token.clone());
-        let build: AgentBuild = Box::new(move |_progress| Box::pin(async move { Ok(agent) }));
+        let build: AgentBuild = Box::new(move |_progress| {
+            let agent = agent.clone();
+            Box::pin(async move { Ok(agent) })
+        });
         run_agent_stream(app.handle(), state, build, chat_messages, cancel_token, ctx).await;
     }
 
@@ -1979,6 +2012,9 @@ mod tests {
 
         let workdir_path = workdir.path().to_string_lossy().to_string();
         let build: AgentBuild = Box::new(move |progress| {
+            let (provider, model, base_url) = (provider.clone(), model.clone(), base_url.clone());
+            let (api_key, api_style) = (api_key.clone(), api_style.clone());
+            let workdir_path = workdir_path.clone();
             Box::pin(async move {
                 let config = AgentConfig::new()
                     .with_bash()
@@ -2443,6 +2479,7 @@ mod tests {
             supports_vision: None,
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             row_ids: Default::default(),
+            reasoning: None,
         };
         run_pipeline(
             &app,

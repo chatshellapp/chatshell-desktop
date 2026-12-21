@@ -1,5 +1,6 @@
 use super::AppState;
 use crate::llm::capabilities::{CapabilitiesCacheInfo, MODELS_DEV_URL, ModelCapabilities};
+use chatshell_agent_core::reasoning_level::{self, ReasoningLevel};
 use tauri::Manager as _;
 use tauri::State;
 
@@ -10,6 +11,29 @@ pub async fn get_model_capabilities(
     model_id: String,
 ) -> Result<ModelCapabilities, String> {
     Ok(state.capabilities_cache.resolve(&provider_type, &model_id))
+}
+
+/// The reasoning levels `model_id` takes on `provider_type` (with the
+/// provider's `api_style` pick), least reasoning first. Empty when the
+/// provider has no known reasoning control, or models.dev lists the model
+/// as not reasoning; an unlisted model gets its wire's levels.
+#[tauri::command]
+pub async fn get_reasoning_levels(
+    state: State<'_, AppState>,
+    provider_type: String,
+    api_style: Option<String>,
+    model_id: String,
+) -> Result<Vec<ReasoningLevel>, String> {
+    let reasons = state
+        .capabilities_cache
+        .resolve(&provider_type, &model_id)
+        .supports_reasoning;
+    Ok(reasoning_level::offered_levels(
+        &provider_type,
+        api_style.as_deref(),
+        &model_id,
+        reasons,
+    ))
 }
 
 #[tauri::command]

@@ -68,6 +68,7 @@ const backendResponse = (
   enabled_skill_ids: [],
   working_directory: null,
   permission_mode: 'yolo',
+  reasoning_level: null,
   ...overrides,
 })
 
@@ -113,6 +114,7 @@ describe('useConversationSettingsStore', () => {
         enabled_skill_ids: ['k1'],
         working_directory: '/tmp/work',
         permission_mode: 'ask',
+        reasoning_level: 'high',
       })
       mockInvoke.mockResolvedValue(response)
 
@@ -138,6 +140,7 @@ describe('useConversationSettingsStore', () => {
         enabledSkillIds: ['k1'],
         workingDirectory: '/tmp/work',
         permissionMode: 'ask',
+        reasoningLevel: 'high',
       })
       const state = useConversationSettingsStore.getState()
       expect(state.settings['conv-1']).toEqual(result)
@@ -875,6 +878,8 @@ describe('useConversationSettingsStore', () => {
     it('writes every field once the draft is saved', async () => {
       await startDraft()
       await useConversationSettingsStore.getState().setPermissionMode('draft-1', 'ask')
+      await useConversationSettingsStore.getState().setReasoningLevel('draft-1', 'low')
+      expect(mockInvoke).not.toHaveBeenCalled()
       mockInvoke.mockResolvedValue(
         backendResponse({ conversation_id: 'draft-1', permission_mode: 'ask' })
       )
@@ -885,6 +890,7 @@ describe('useConversationSettingsStore', () => {
         conversationId: 'draft-1',
         req: expect.objectContaining({
           permission_mode: 'ask',
+          reasoning_level: 'low',
           enabled_mcp_server_ids: ['g1'],
           enabled_skill_ids: ['g2'],
         }),

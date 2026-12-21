@@ -154,6 +154,7 @@ export type {
   ConversationSettings,
   PermissionMode,
   PromptMode,
+  ReasoningLevel,
   UpdateConversationSettingsRequest,
   ConversationSettingsResponse,
 } from './conversation-settings'

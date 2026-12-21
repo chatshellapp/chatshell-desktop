@@ -5,9 +5,11 @@
 import type { ModelParameterOverrides } from './generated/ModelParameterOverrides'
 import type { PermissionMode } from './generated/PermissionMode'
 import type { PromptMode } from './generated/PromptMode'
+import type { ReasoningLevel } from './generated/ReasoningLevel'
 export type { ModelParameterOverrides } from './generated/ModelParameterOverrides'
 export type { PermissionMode } from './generated/PermissionMode'
 export type { PromptMode } from './generated/PromptMode'
+export type { ReasoningLevel } from './generated/ReasoningLevel'
 
 // Wire format (snake_case) re-exported under its historical alias
 import type { ConversationSettings as ConversationSettingsResponse } from './generated/ConversationSettings'
@@ -61,6 +63,9 @@ export interface ConversationSettings {
 
   // Tool permission mode for the approval gate
   permissionMode: PermissionMode
+
+  // Reasoning level; null = the parameter source and provider decide
+  reasoningLevel: ReasoningLevel | null
 }
 
 // Request to update conversation settings (all fields optional for partial updates).
@@ -82,6 +87,7 @@ export interface UpdateConversationSettingsRequest {
   enabledSkillIds?: string[]
   workingDirectory?: string | null
   permissionMode?: PermissionMode
+  reasoningLevel?: ReasoningLevel | null
 }
 
 export function fromBackendSettings(response: ConversationSettingsResponse): ConversationSettings {
@@ -102,6 +108,7 @@ export function fromBackendSettings(response: ConversationSettingsResponse): Con
     enabledSkillIds: response.enabled_skill_ids ?? [],
     workingDirectory: response.working_directory ?? null,
     permissionMode: response.permission_mode,
+    reasoningLevel: response.reasoning_level ?? null,
   }
 }
 
@@ -126,6 +133,7 @@ export function toBackendRequest(req: UpdateConversationSettingsRequest): Record
   if (req.enabledSkillIds !== undefined) result.enabled_skill_ids = req.enabledSkillIds
   if (req.workingDirectory !== undefined) result.working_directory = req.workingDirectory
   if (req.permissionMode !== undefined) result.permission_mode = req.permissionMode
+  if (req.reasoningLevel !== undefined) result.reasoning_level = req.reasoningLevel
 
   return result
 }
@@ -154,6 +162,7 @@ export const createDefaultConversationSettings = (
   enabledSkillIds,
   workingDirectory: null,
   permissionMode,
+  reasoningLevel: null,
 })
 
 // Parameter limits for validation

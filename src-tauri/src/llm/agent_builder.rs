@@ -32,6 +32,9 @@ pub struct AgentConfig {
     pub system_prompt: Option<String>,
     /// Model parameters (temperature, max_tokens, etc.)
     pub model_params: ModelParameters,
+    /// The conversation's reasoning level, written into the request in the
+    /// provider's shape by core (`ProviderModel::parameters`).
+    pub reasoning_level: Option<chatshell_agent_core::reasoning_level::ReasoningLevel>,
     /// Enable built-in web search tool
     pub enable_web_search: bool,
     /// Search provider used by the built-in web search tool
@@ -153,6 +156,16 @@ impl AgentConfig {
 
     pub fn with_model_params(mut self, params: ModelParameters) -> Self {
         self.model_params = params;
+        self
+    }
+
+    /// Set the conversation's reasoning level (`None`: leave the request
+    /// to the model parameters and the provider's defaults).
+    pub fn with_reasoning_level(
+        mut self,
+        level: Option<chatshell_agent_core::reasoning_level::ReasoningLevel>,
+    ) -> Self {
+        self.reasoning_level = level;
         self
     }
 
@@ -442,17 +455,14 @@ pub async fn create_provider_agent(
         api_style: api_style.map(str::to_string),
     };
     let built = chatshell_agent_core::completion_model(&provider, model_id).await?;
-    let sampling = built.parameters(
-        model_id,
-        &sampling_of(&config.model_params),
-        has_tools(config),
-    )?;
+    let sampling = built.parameters(model_id, &sampling_of(config), has_tools(config))?;
 
     finish_agent(built.agent_builder(), config, &sampling)
 }
 
 /// Desktop's model parameters as core sampling settings.
-fn sampling_of(params: &ModelParameters) -> chatshell_agent_core::SamplingParameters {
+fn sampling_of(config: &AgentConfig) -> chatshell_agent_core::SamplingParameters {
+    let params = &config.model_params;
     chatshell_agent_core::SamplingParameters {
         temperature: params.temperature,
         max_tokens: params.max_tokens.map(|tokens| tokens.max(0) as u64),
@@ -460,6 +470,7 @@ fn sampling_of(params: &ModelParameters) -> chatshell_agent_core::SamplingParame
             .additional_params
             .as_ref()
             .map(|value| value.to_string()),
+        reasoning_level: config.reasoning_level,
     }
 }
 
@@ -621,7 +632,7 @@ mod tests {
         let agent = finish_agent(
             AgentBuilder::new(model.clone()),
             config,
-            &sampling_of(&config.model_params),
+            &sampling_of(config),
         )
         .unwrap();
         agent
@@ -1440,6 +1451,33 @@ mod tests {
             json!("high"),
             "user-set reasoning must win over the medium default"
         );
+    }
+
+    #[tokio::test]
+    async fn the_conversation_reasoning_level_reaches_the_request_body() {
+        use chatshell_agent_core::reasoning_level::ReasoningLevel;
+        let (base_url, captured) = serve_one_request(OPENAI_RESPONSES_BODY).await;
+        let config = AgentConfig::new()
+            .with_additional_params(json!({"reasoning": {"effort": "low"}, "seed": 3}))
+            .with_reasoning_level(Some(ReasoningLevel::High));
+        let agent = create_provider_agent(
+            "openai",
+            "gpt-5",
+            Some("probe-key"),
+            Some(&base_url),
+            None,
+            &config,
+        )
+        .await
+        .expect("openai agent should build");
+        fire_prompt(&agent).await;
+        let body = captured_json(&captured);
+        assert_eq!(
+            body["reasoning"]["effort"],
+            json!("high"),
+            "the conversation's level must win over a preset's"
+        );
+        assert_eq!(body["seed"], json!(3));
     }
 
     #[tokio::test]
