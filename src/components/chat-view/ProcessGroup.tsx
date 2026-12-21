@@ -19,10 +19,10 @@ import {
 import { ToolCallPreview } from '@/components/attachment-preview/tool-call-preview'
 import {
   resolveToolIcon,
-  useServerIconLookup,
+  useToolIconContext,
   type ToolIconComponent,
+  type ToolIconContext,
 } from '@/components/mcp-server-icon'
-import type { ServerIconLookup } from '@/lib/mcp-server-icon'
 import {
   formatDuration,
   getMcpToolInputSummary,
@@ -357,7 +357,7 @@ export function ProcessGroup({
       </button>
       <AnimatedCollapse open={expanded && hasSteps}>
         <div className="space-y-1 pb-1">
-          {segments.map((segment) =>
+          {segments.map((segment, index) =>
             segment.kind === 'content' ? (
               <div key={segment.id} className={BODY_TEXT}>
                 <MarkdownContent content={segment.content} />
@@ -368,6 +368,7 @@ export function ProcessGroup({
                   entries={segment.entries}
                   reviewById={reviewById}
                   live={live}
+                  trailing={index === segments.length - 1}
                   expanded={overrides[clusterFoldKey(foldKey, segment.id)] ?? false}
                   onToggle={() => {
                     const key = clusterFoldKey(foldKey, segment.id)
@@ -467,11 +468,23 @@ function entryLabel(
   }
 }
 
+/**
+ * What a tool call acts on, as its row names it: the query, URL (the page
+ * title once fetched), path, command, `server/tool` for MCP calls, ...
+ */
+function toolCallObject(toolCall: AnyToolCall): string | null {
+  const parsed = parseToolName(toolCall.tool_name)
+  if (parsed.type === 'mcp') {
+    return [`${parsed.serverName}/${parsed.toolName}`, getMcpToolInputSummary(toolCall.tool_input)]
+      .filter(Boolean)
+      .join(' ')
+  }
+  return getToolInputSummary(parsed.toolName, toolCall.tool_input, toolCall.tool_output)
+}
+
 /** The glyph of an entry: the tool's own icon, or the thinking bulb. */
-function entryIcon(entry: ClusterEntry, lookup: ServerIconLookup): ToolIconComponent {
-  return entry.kind === 'thinking'
-    ? Lightbulb
-    : resolveToolIcon(entry.toolCall.tool_name, entry.toolCall.tool_input, lookup)
+function entryIcon(entry: ClusterEntry, context: ToolIconContext): ToolIconComponent {
+  return entry.kind === 'thinking' ? Lightbulb : resolveToolIcon(entry.toolCall, context)
 }
 
 /**
@@ -480,19 +493,23 @@ function entryIcon(entry: ClusterEntry, lookup: ServerIconLookup): ToolIconCompo
  * unfinished call ("Running command", then "Searching the web", ...) or
  * "Thinking", led by that step's own icon, with the label shimmer as the
  * only animation. Once nothing in it runs, it takes the first tool call's
- * icon (thinking before it does not count) and reads "Relevant tools have been used" (or "Thought" for a
- * thinking-only line).
+ * icon (thinking before it does not count) and reads "Relevant tools have
+ * been used" (or "Thought" for a thinking-only line). While a tool call
+ * runs, the label is followed by what it acts on, as its row names it.
  */
 function ClusterLine({
   entries,
   reviewById,
   live,
+  trailing = false,
   expanded,
   onToggle,
 }: {
   entries: ClusterEntry[]
   reviewById: Map<string, AutoReviewMarker | undefined>
   live: boolean
+  /** The run's last segment: where the model's next step will appear. */
+  trailing?: boolean
   expanded: boolean
   onToggle: () => void
 }) {
@@ -502,12 +519,27 @@ function ClusterLine({
   // The step running now: the first unfinished tool call, else thinking.
   let activeIndex = live ? labels.findIndex((l) => l.running && l.view) : -1
   if (live && activeIndex < 0) activeIndex = labels.findIndex((l) => l.running)
+  // A page fetch that just finished at the live end of the run, while the
+  // model picks its next step, keeps the line until that step starts: its
+  // page title is only known once it has loaded.
+  const last = entries.length - 1
+  const lastEntry = entries[last]
+  if (
+    live &&
+    trailing &&
+    activeIndex < 0 &&
+    lastEntry?.kind === 'tool' &&
+    lastEntry.toolCall.tool_name === 'web_fetch' &&
+    labels[last].view?.status === 'completed'
+  ) {
+    activeIndex = last
+  }
   const active = activeIndex >= 0 ? labels[activeIndex] : undefined
   // While the line runs, the running step's own icon; once it is done, the
   // first tool call's icon (the bulb only for a thinking-only line).
   const firstTool = entries.findIndex((e) => e.kind === 'tool')
-  const serverIcons = useServerIconLookup()
-  const Icon = entryIcon(entries[active ? activeIndex : Math.max(firstTool, 0)], serverIcons)
+  const iconContext = useToolIconContext()
+  const Icon = entryIcon(entries[active ? activeIndex : Math.max(firstTool, 0)], iconContext)
   // While the model thinks (and the line is collapsed), its reasoning
   // types out in the rest of the row, after the label: a long think
   // visibly makes progress, and the row's height never changes. Clicking
@@ -515,6 +547,10 @@ function ClusterLine({
   const activeEntry = active ? entries[activeIndex] : undefined
   const thought =
     activeEntry?.kind === 'thinking' && !expanded ? flattenThought(activeEntry.content) : null
+  // While a tool runs, what it acts on, so the line says more than
+  // "Searching the web": the query, the page, the server and tool, ...
+  // A done line names none, to stay short.
+  const object = activeEntry?.kind === 'tool' ? toolCallObject(activeEntry.toolCall) : null
 
   return (
     <button
@@ -526,10 +562,18 @@ function ClusterLine({
     >
       <Icon className={cn(ICON, 'text-muted-foreground/70')} aria-hidden="true" />
       {active ? (
-        <span className="process-shimmer shrink-0">{active.text}</span>
+        <span className={cn('shrink-0', active.running && 'process-shimmer')}>{active.text}</span>
       ) : (
         <span className="truncate">
           {toolCount > 0 ? t('process.toolsUsed') : t('process.thought')}
+        </span>
+      )}
+      {object && (
+        <span
+          className="min-w-0 truncate font-mono text-xs text-muted-foreground/60"
+          data-process-cluster-object="true"
+        >
+          {object}
         </span>
       )}
       {thought !== null && activeEntry && (
@@ -735,7 +779,7 @@ function EntryRow({
   onToggle: () => void
 }) {
   const { t } = useTranslation('chat')
-  const serverIcons = useServerIconLookup()
+  const iconContext = useToolIconContext()
   // Same left edge as the line title: icons and text line up.
   const rowClass =
     'group/disclosure -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded px-1 py-1.5 text-left text-xs hover:bg-muted/40 transition-colors cursor-pointer'
@@ -761,16 +805,10 @@ function EntryRow({
   }
 
   const toolCall = entry.toolCall
-  const parsed = parseToolName(toolCall.tool_name)
   const view = stepViewFor(toolCall, review)
   const isRunning = view.status === 'running' || view.status === 'pending'
   const label = t(`process.tool.${view.labelKind}.${isRunning ? 'running' : 'done'}`)
-  const object =
-    parsed.type === 'mcp'
-      ? [`${parsed.serverName}/${parsed.toolName}`, getMcpToolInputSummary(toolCall.tool_input)]
-          .filter(Boolean)
-          .join(' ')
-      : getToolInputSummary(parsed.toolName, toolCall.tool_input)
+  const object = toolCallObject(toolCall)
   const duration =
     !isRunning && 'duration_ms' in toolCall ? formatDuration(toolCall.duration_ms) : null
   const showStatus =
@@ -784,7 +822,7 @@ function EntryRow({
       className={rowClass}
       data-process-step={entry.id}
     >
-      {statusIcon(view, resolveToolIcon(toolCall.tool_name, toolCall.tool_input, serverIcons))}
+      {statusIcon(view, resolveToolIcon(toolCall, iconContext))}
       <span className="shrink-0 text-foreground/80">{label}</span>
       {object && <span className="truncate font-mono text-muted-foreground/60">{object}</span>}
       {review?.kind === 'allowed' && (

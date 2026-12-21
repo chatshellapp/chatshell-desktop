@@ -1,31 +1,20 @@
-import { useMemo, useState, type ComponentType } from 'react'
+import { useMemo } from 'react'
 import { Plug } from 'lucide-react'
 import { getToolIconByName } from '@/components/builtin-tool-icon'
+import { IconImage, type ToolIconComponent } from '@/components/icon-image'
+import { siteIconComponent } from '@/components/site-icon'
 import { buildServerIconLookup, mcpToolTarget, type ServerIconLookup } from '@/lib/mcp-server-icon'
+import { webToolSiteUrl } from '@/lib/site-icon'
 import { parseToolName } from '@/lib/tool-name'
 import { cn } from '@/lib/utils'
 import { useMcpStore, type McpConnectionStatus } from '@/stores/mcpStore'
+import { usePreferredSearchEngine } from '@/hooks/usePreferredSearchEngine'
 
-/** Anything rendered as a tool's glyph: a Lucide icon or a server's image. */
-export type ToolIconComponent = ComponentType<{
-  className?: string
-  'aria-hidden'?: boolean | 'true' | 'false'
-}>
+export type { ToolIconComponent } from '@/components/icon-image'
 
 /** A server's icon image; falls back to the plug if it fails to decode. */
 function ServerIconImage({ url, className }: { url: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) return <Plug className={className} aria-hidden="true" />
-  return (
-    <img
-      src={url}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      onError={() => setFailed(true)}
-      className={cn(className, 'object-contain rounded-[2px]')}
-    />
-  )
+  return <IconImage url={url} fallback={Plug} className={className} />
 }
 
 // One component per icon URL, so a re-render keeps the same element type
@@ -45,20 +34,43 @@ function serverIconComponent(url: string): ToolIconComponent {
   return component
 }
 
+/** The tool call an icon is resolved for. */
+export interface ToolIconCall {
+  tool_name: string
+  tool_input?: string
+  tool_output?: string
+}
+
+/** What tool icons are resolved against. */
+export interface ToolIconContext {
+  /** Resolved MCP server icons by the name tool calls use. */
+  serverIcons: ServerIconLookup
+  /** The search engine set in Settings (its id), for searches still running. */
+  searchEngine?: string | null
+}
+
 /**
  * The glyph for a tool call. Calls on an MCP server (its tools, and the
  * schema, tool-use and resource-read meta-tools naming it) show the
- * server's own icon once it has loaded and the plug until then; other
- * tools keep their built-in icon.
+ * server's own icon once it has loaded and the plug until then. Web
+ * fetches show the fetched site's icon and searches the engine's (the
+ * preferred one while running), with the globe or magnifier until then.
+ * Other tools keep their built-in icon.
  */
-export function resolveToolIcon(
-  toolName: string,
-  toolInput: string | undefined,
-  lookup: ServerIconLookup
-): ToolIconComponent {
-  const target = mcpToolTarget(toolName, toolInput)
-  if (!target.isMcp) return getToolIconByName(parseToolName(toolName).toolName)
-  const url = target.serverName ? lookup(target.serverName) : undefined
+export function resolveToolIcon(call: ToolIconCall, context: ToolIconContext): ToolIconComponent {
+  const target = mcpToolTarget(call.tool_name, call.tool_input)
+  if (!target.isMcp) {
+    const builtinName = parseToolName(call.tool_name).toolName
+    const BuiltinIcon = getToolIconByName(builtinName)
+    const siteUrl = webToolSiteUrl(
+      builtinName,
+      call.tool_input,
+      call.tool_output,
+      context.searchEngine
+    )
+    return siteUrl ? siteIconComponent(siteUrl, BuiltinIcon) : BuiltinIcon
+  }
+  const url = target.serverName ? context.serverIcons(target.serverName) : undefined
   return url ? serverIconComponent(url) : Plug
 }
 
@@ -69,10 +81,28 @@ export function useServerIconLookup(): ServerIconLookup {
   return useMemo(() => buildServerIconLookup(servers, icons), [servers, icons])
 }
 
-/** The glyph for one tool call, kept current as server icons load. */
-export function useToolIcon(toolName: string, toolInput?: string): ToolIconComponent {
-  const lookup = useServerIconLookup()
-  return useMemo(() => resolveToolIcon(toolName, toolInput, lookup), [toolName, toolInput, lookup])
+/** The icon context, kept current as server icons load and settings change. */
+export function useToolIconContext(): ToolIconContext {
+  const serverIcons = useServerIconLookup()
+  const searchEngine = usePreferredSearchEngine()
+  return useMemo(() => ({ serverIcons, searchEngine }), [serverIcons, searchEngine])
+}
+
+/** The glyph for one tool call, kept current as icons load. */
+export function useToolIcon(
+  toolName: string,
+  toolInput?: string,
+  toolOutput?: string
+): ToolIconComponent {
+  const context = useToolIconContext()
+  return useMemo(
+    () =>
+      resolveToolIcon(
+        { tool_name: toolName, tool_input: toolInput, tool_output: toolOutput },
+        context
+      ),
+    [toolName, toolInput, toolOutput, context]
+  )
 }
 
 const STATUS_DOT_CLASS: Record<McpConnectionStatus, string> = {

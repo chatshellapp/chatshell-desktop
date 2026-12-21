@@ -169,7 +169,7 @@ export function ToolCallPreview({
   const status = tc.status
   const error = 'error' in tc ? tc.error : streamingToolCall?.error
   const durationMs = toolCall?.duration_ms
-  const ToolIcon = useToolIcon(toolName, toolInput)
+  const ToolIcon = useToolIcon(toolName, toolInput, rawOutput)
 
   // Unwrap rig's JSON-encoded string outputs for built-in tools
   const toolOutput = useMemo(() => formatJson(rawOutput), [rawOutput])
@@ -195,9 +195,9 @@ export function ToolCallPreview({
   const inputSummary = useMemo(
     () =>
       isBuiltin
-        ? getToolInputSummary(parsed.toolName, toolInput)
+        ? getToolInputSummary(parsed.toolName, toolInput, rawOutput)
         : getMcpToolInputSummary(toolInput),
-    [isBuiltin, parsed.toolName, toolInput]
+    [isBuiltin, parsed.toolName, toolInput, rawOutput]
   )
   const diffStats = useMemo(() => {
     if (!isBuiltin) return null

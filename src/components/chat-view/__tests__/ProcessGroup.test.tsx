@@ -84,6 +84,97 @@ describe('ProcessGroup', () => {
     expect(lines[0].querySelector('svg')).not.toBeNull()
   })
 
+  it('names no tool objects on a done line', () => {
+    render(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={49_412} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(document.querySelector('[data-process-cluster-object]')).toBeNull()
+  })
+
+  it('names the running step, and nothing once the line is done', () => {
+    const fetching = savedTool('f1', 'web_fetch', 'running', '{"url":"https://docs.rs/serde"}')
+    const steps = (fetch: ToolCall): ProcessStepItem[] => [
+      toolStep(savedTool('s1', 'web_search', 'success', '{"query":"serde docs"}')),
+      toolStep(fetch, true),
+    ]
+    const { rerender } = render(
+      <ProcessGroup foldKey={liveRunFoldKey('c1')} live hasAnswer={false} steps={steps(fetching)} />
+    )
+    const object = () => document.querySelector('[data-process-cluster-object]')
+    expect(object()).toHaveTextContent('docs.rs')
+
+    rerender(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live={false}
+        hasAnswer={false}
+        steps={steps({ ...fetching, status: 'success', tool_output: '"# Serde"' })}
+      />
+    )
+    expect(object()).toBeNull()
+  })
+
+  it('keeps a just-loaded page on the live line, by its title, until the next step', () => {
+    const fetched = {
+      ...savedTool('f1', 'web_fetch', 'success', '{"url":"https://docs.rs/serde"}'),
+      tool_output: JSON.stringify('# Serde - Rust\n\n**URL:** https://docs.rs/serde'),
+    }
+    const line = () => document.querySelector('[data-process-cluster]') as HTMLElement
+    const object = () => document.querySelector('[data-process-cluster-object]')
+    const { rerender } = render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        hasAnswer={false}
+        steps={[toolStep(fetched)]}
+      />
+    )
+    expect(line()).toHaveTextContent('Read page')
+    expect(object()).toHaveTextContent('Serde - Rust')
+    // Not shimmering: it is done
+    expect(line().querySelector('.process-shimmer')).toBeNull()
+
+    // The next call starts: the line follows it
+    rerender(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        hasAnswer={false}
+        steps={[
+          toolStep(fetched),
+          toolStep(savedTool('s1', 'web_search', 'running', '{"query":"serde derive"}'), true),
+        ]}
+      />
+    )
+    expect(object()).toHaveTextContent('serde derive')
+
+    // Text after it: the fetch is no longer at the live end
+    rerender(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        hasAnswer={false}
+        steps={[toolStep(fetched), { kind: 'content', id: 'c', content: 'Reading done.' }]}
+      />
+    )
+    expect(object()).toBeNull()
+  })
+
+  it('names the server and tool of MCP calls on the line', () => {
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        hasAnswer={false}
+        steps={[
+          toolStep(savedTool('m1', 'mcp__Docs__search', 'running', '{"query":"hooks"}'), true),
+        ]}
+      />
+    )
+    expect(document.querySelector('[data-process-cluster-object]')).toHaveTextContent(
+      'Docs/search hooks'
+    )
+  })
+
   it('says Completed without a time for a turn under a second', () => {
     render(<ProcessGroup foldKey="m1" live={false} hasAnswer steps={runSteps} wallMs={400} />)
     expect(screen.getByText('Completed')).toBeInTheDocument()

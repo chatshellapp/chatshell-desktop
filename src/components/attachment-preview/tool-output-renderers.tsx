@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
-import { ExternalLink, Copy, Check } from 'lucide-react'
+import { ExternalLink, Copy, Check, Globe } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import Ansi from 'ansi-to-react'
 import { MarkdownContent } from '@/components/markdown-content'
+import { SiteIcon } from '@/components/site-icon'
+import { fetchOutputTitle } from '@/lib/site-icon'
 import { getDomain } from './utils'
 import { useTranslation } from 'react-i18next'
 import i18n from '@/lib/i18n'
@@ -99,7 +101,15 @@ function fileNameFromPath(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-export function getToolInputSummary(toolName: string, toolInput?: string): string | null {
+/**
+ * The object a tool call's row names. A web fetch names the page by its
+ * title once the output arrives (the domain until then).
+ */
+export function getToolInputSummary(
+  toolName: string,
+  toolInput?: string,
+  toolOutput?: string
+): string | null {
   if (!toolInput) return null
   try {
     const parsed = JSON.parse(toolInput)
@@ -127,7 +137,7 @@ export function getToolInputSummary(toolName: string, toolInput?: string): strin
       case 'web_search':
         return parsed.query || null
       case 'web_fetch':
-        return parsed.url ? getDomain(parsed.url) : null
+        return fetchOutputTitle(toolOutput) ?? (parsed.url ? getDomain(parsed.url) : null)
       case 'glob':
         return parsed.pattern || null
       case 'grep':
@@ -239,14 +249,20 @@ function WebSearchResultRow({ index, result }: { index: number; result: WebSearc
           e.stopPropagation()
           if (result.url) openUrl(result.url)
         }}
-        className="text-left font-medium text-foreground/90 hover:underline"
+        className="flex items-center gap-1.5 min-w-0 text-left font-medium text-foreground/90 hover:underline"
       >
-        {index}. {title}
+        <span className="flex-shrink-0 font-mono text-muted-foreground/70">{index}.</span>
+        <SiteIcon
+          url={result.url}
+          fallback={Globe}
+          className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/70"
+        />
+        <span className="min-w-0">{title}</span>
       </button>
+      {result.snippet && <div className="text-foreground/70 line-clamp-3">{result.snippet}</div>}
       {result.url && (
         <div className="text-muted-foreground/50 font-mono truncate">{result.url}</div>
       )}
-      {result.snippet && <div className="text-foreground/70 line-clamp-3">{result.snippet}</div>}
     </div>
   )
 }
@@ -254,26 +270,20 @@ function WebSearchResultRow({ index, result }: { index: number; result: WebSearc
 export function WebFetchOutput({ toolInput, toolOutput }: ToolOutputProps) {
   const { t } = useTranslation('tools')
   const url = safeParseField(toolInput, 'url')
-  const domain = url ? getDomain(url) : null
-  const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=32` : null
+  const title = fetchOutputTitle(toolOutput)
 
   return (
     <div className="space-y-1">
       {url && (
         <div className="flex items-center gap-2 min-w-0">
-          {faviconUrl && (
-            <img
-              src={faviconUrl}
-              alt=""
-              className="h-3.5 w-3.5 rounded-sm flex-shrink-0"
-              onError={(e) => {
-                const img = e.target as HTMLImageElement
-                img.style.display = 'none'
-              }}
-            />
-          )}
-          <span className="text-xs text-muted-foreground/50 font-mono truncate flex-1 min-w-0">
-            {url}
+          <SiteIcon
+            url={url}
+            fallback={Globe}
+            className="h-3.5 w-3.5 text-muted-foreground/50 flex-shrink-0"
+          />
+          <span className="flex-1 min-w-0 truncate text-xs">
+            {title && <span className="text-foreground/80">{title} </span>}
+            <span className="text-muted-foreground/50 font-mono">{url}</span>
           </span>
           <button
             onClick={(e) => {
