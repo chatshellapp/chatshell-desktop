@@ -119,6 +119,7 @@ MODELS: dict[str, str] = {
     'mimo': 'xiaomimimo',
     'minimax': 'minimax',
     'mistral': 'color:mistral',
+    'muse': 'muse',
     'nvidia': 'nvidia',
     'perplexity': 'perplexity',
     'qwen': 'qwen',

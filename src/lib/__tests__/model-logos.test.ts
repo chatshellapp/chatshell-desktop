@@ -1,4 +1,5 @@
 import llamaAvatar from '@/assets/avatars/models/llama.png'
+import museAvatar from '@/assets/avatars/models/muse.png'
 import { describe, it, expect, vi } from 'vitest'
 import { getModelLogoById, getModelLogo, getModelAvatarData } from '../model-logos'
 import type { Model } from '@/types'
@@ -93,9 +94,15 @@ describe('getModelLogoById', () => {
     ['qwen3-tts-voicedesign', qwenAvatar],
     ['solar-pro3', upstageAvatar],
     ['upstage/solar-pro2', upstageAvatar],
-    // Meta's Muse Spark is not iFlytek's Spark.
-    ['muse-spark-1.3', llamaAvatar],
-    ['meta/muse-spark-1.2', llamaAvatar],
+    // Meta's Muse family has its own mark and is not iFlytek's Spark.
+    ['muse-spark-1.3', museAvatar],
+    ['meta/muse-spark-1.2', museAvatar],
+    ['meta/muse-glimmer-1.5', museAvatar],
+    ['meta/muse-ember-1.1', museAvatar],
+    ['meta/muse-wonder', museAvatar],
+    ['muse-image-1', museAvatar],
+    ['Meta: Muse Glimmer 30B', museAvatar],
+    ['meta-llama/llama-4-maverick', llamaAvatar],
     ['spark-x1', sparkAvatar],
     ['generalv3.5', sparkAvatar],
     ['mai-code-1.1-flash', microsoftAvatar],

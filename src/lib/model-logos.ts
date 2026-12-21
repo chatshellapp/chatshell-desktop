@@ -9,6 +9,7 @@ import gptAvatar from '@/assets/avatars/models/gpt.png'
 import claudeAvatar from '@/assets/avatars/models/claude.png'
 import geminiAvatar from '@/assets/avatars/models/gemini.png'
 import llamaAvatar from '@/assets/avatars/models/llama.png'
+import museAvatar from '@/assets/avatars/models/muse.png'
 import gemmaAvatar from '@/assets/avatars/models/gemma.png'
 import grokAvatar from '@/assets/avatars/models/grok.png'
 import deepseekAvatar from '@/assets/avatars/models/deepseek.png'
@@ -71,7 +72,9 @@ export function getModelLogoById(modelId: string): string | undefined {
     gemma: gemmaAvatar,
 
     // Meta models
-    '(llama|muse-spark)': llamaAvatar,
+    llama: llamaAvatar,
+    // Meta's Muse family (Spark, Wonder, Glimmer, Ember, Image); ahead of iFlytek's Spark.
+    '(^|[/:\\s])muse[-\\s]': museAvatar,
 
     // Alibaba models
     '(qwen|qwq|qvq)': qwenAvatar,
