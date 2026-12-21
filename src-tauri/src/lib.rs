@@ -23,6 +23,11 @@ mod ui_automation;
 mod web_fetch;
 mod web_search;
 
+/// Keep this process off the OS keychain (mock store, fixed master key).
+/// For tools linking the library outside `cfg(test)`, such as the UI-test
+/// seeder, so they never wait on a Keychain authorization dialog.
+pub use keychain::use_test_keychain;
+
 use commands::AppState;
 use db::Database;
 use llm::capabilities::CapabilitiesCache;
