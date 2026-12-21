@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { DETECTION_DEBOUNCE_MS, LONG_INPUT_CHARS, TranslationContent } from '../translation-content'
-import { TranslationHistoryControls, TranslationHistoryList } from '../translation-history'
+import {
+  TranslationHistoryClearButton,
+  TranslationHistoryList,
+  TranslationHistorySaveSwitch,
+} from '../translation-history'
 import { useTranslationStore } from '@/stores/translationStore'
 import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
 import type { Model, TranslationHistoryEntry } from '@/types'
@@ -22,7 +26,10 @@ vi.mock('react-i18next', () => ({
 }))
 vi.mock('@/components/model-avatar', () => ({ ModelAvatar: () => null }))
 const sidebar = vi.hoisted(() => ({ isMobile: false, open: false, toggleSidebar: () => {} }))
-vi.mock('@/components/ui/sidebar', () => ({ useSidebar: () => sidebar }))
+vi.mock('@/components/ui/sidebar', () => ({
+  useSidebar: () => sidebar,
+  SidebarTrigger: () => null,
+}))
 
 // cmdk measures its list with ResizeObserver, which jsdom lacks.
 globalThis.ResizeObserver ??= class {
@@ -437,15 +444,16 @@ describe('TranslationContent', () => {
   describe('history', () => {
     const historyButton = () => screen.getByRole('button', { name: 'translationHistory' })
 
-    it('shows and hides the sidebar history panel on wide windows', () => {
-      const { rerender } = render(<TranslationContent />)
-      expect(historyButton()).toHaveAttribute('aria-pressed', 'false')
-      fireEvent.click(historyButton())
-      expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(1)
+    it('leaves history to the sidebar panel on wide windows', () => {
+      render(<TranslationContent />)
+      expect(screen.queryByRole('button', { name: 'translationHistory' })).not.toBeInTheDocument()
+    })
 
-      sidebar.open = true
-      rerender(<TranslationContent />)
-      expect(historyButton()).toHaveAttribute('aria-pressed', 'true')
+    it('toggles saving history from translation settings', () => {
+      render(<TranslationContent />)
+      fireEvent.click(screen.getByRole('button', { name: 'languageSettings' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'translationHistorySave' }))
+      expect(setHistoryEnabled).toHaveBeenCalledWith(false)
     })
 
     describe('popover on narrow windows', () => {
@@ -532,7 +540,7 @@ describe('TranslationContent', () => {
         expect(screen.queryByText('Hello')).not.toBeInTheDocument()
 
         rerender(<TranslationHistoryList query="nothing" />)
-        expect(screen.getByText('common:noResults')).toBeInTheDocument()
+        expect(screen.getByText('noMatches')).toBeInTheDocument()
       })
 
       it('removes an entry', () => {
@@ -551,21 +559,19 @@ describe('TranslationContent', () => {
 
     describe('controls', () => {
       it('toggles saving history', () => {
-        render(<TranslationHistoryControls />)
+        render(<TranslationHistorySaveSwitch />)
         fireEvent.click(screen.getByRole('switch', { name: 'translationHistorySave' }))
         expect(setHistoryEnabled).toHaveBeenCalledWith(false)
       })
 
-      it('offers clearing only when there is history, after confirmation', async () => {
+      it('clears only when there is history, after confirmation', async () => {
         const clearAll = vi.fn().mockResolvedValue(undefined)
         useTranslationHistoryStore.setState({ clearAll })
-        const { rerender } = render(<TranslationHistoryControls />)
-        expect(
-          screen.queryByRole('button', { name: 'translationHistoryClear' })
-        ).not.toBeInTheDocument()
+        const { rerender } = render(<TranslationHistoryClearButton />)
+        expect(screen.getByRole('button', { name: 'translationHistoryClear' })).toBeDisabled()
 
         act(() => useTranslationHistoryStore.setState({ entries: [historyEntry('a')] }))
-        rerender(<TranslationHistoryControls />)
+        rerender(<TranslationHistoryClearButton />)
         fireEvent.click(screen.getByRole('button', { name: 'translationHistoryClear' }))
         const dialog = await screen.findByRole('alertdialog')
         expect(clearAll).not.toHaveBeenCalled()

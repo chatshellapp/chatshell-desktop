@@ -228,7 +228,7 @@ export function ChatPage() {
                 : 'bg-background flex shrink-0 items-center gap-2 border-b p-4'
             }
           >
-            <SidebarTrigger className={isTranslation ? '-ml-1 md:hidden' : '-ml-1'} />
+            <SidebarTrigger className="-ml-1" />
             {!isTranslation && <CollapsedNewConversationButton onClick={startNewConversation} />}
             <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
             <h1 className="min-w-0 truncate text-sm font-medium">

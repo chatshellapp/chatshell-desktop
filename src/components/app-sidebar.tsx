@@ -23,10 +23,9 @@ import { ContactsContent } from '@/components/sidebar/contacts-content'
 import { LibraryContent } from '@/components/sidebar/library-content'
 import { ArtifactsContent } from '@/components/sidebar/artifacts-content'
 import {
-  TranslationHistoryControls,
+  TranslationHistoryClearButton,
   TranslationHistoryList,
 } from '@/components/sidebar/translation-history'
-import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
 import {
   IS_APPLE_PLATFORM,
   NEW_CONVERSATION_SHORTCUT,
@@ -125,17 +124,6 @@ export function AppSidebar({
   React.useEffect(() => {
     if (activeSection === 'library') ensureSkillsLoaded()
   }, [activeSection, ensureSkillsLoaded])
-
-  // Loaded up front so opening Translation can tell whether there is history
-  // to show in the panel.
-  const ensureTranslationHistoryLoaded = useTranslationHistoryStore((state) => state.ensureLoaded)
-  React.useEffect(() => {
-    ensureTranslationHistoryLoaded()
-  }, [ensureTranslationHistoryLoaded])
-  const hasTranslationHistory = () => {
-    const { isLoaded, entries } = useTranslationHistoryStore.getState()
-    return !isLoaded || entries.length > 0
-  }
 
   const promptGroups = usePromptGroups()
 
@@ -423,7 +411,11 @@ export function AppSidebar({
           </div>
         )
       case 'translation':
-        return <TranslationHistoryControls className="px-1" />
+        return (
+          <div className="px-3 pt-2 pb-2">
+            <TranslationHistoryClearButton />
+          </div>
+        )
       case 'settings':
         return null
       default:
@@ -461,9 +453,7 @@ export function AppSidebar({
         activeItem={activeItem}
         onItemClick={(item) => {
           onSectionChange(item.id)
-          // Translation needs the width for its two panes, so its history
-          // panel only opens by itself when there is history to show.
-          setOpen(item.id !== 'translation' || hasTranslationHistory())
+          setOpen(true)
           setOpenMobile(false)
         }}
         onSettingsClick={() => setSettingsDialogOpen(true)}

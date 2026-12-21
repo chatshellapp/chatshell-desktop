@@ -8,7 +8,6 @@ import {
   ChevronsUpDown,
   Copy,
   FileUp,
-  Languages,
   Loader2,
   MessageSquareShare,
   RefreshCw,
@@ -32,8 +31,10 @@ import {
   CommandSeparator,
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Separator } from '@/components/ui/separator'
+import { SidebarTrigger } from '@/components/ui/sidebar'
 import { ModelAvatar } from '@/components/model-avatar'
-import { TranslationHistoryButton } from './translation-history'
+import { TranslationHistoryButton, TranslationHistorySaveSwitch } from './translation-history'
 import { cn } from '@/lib/utils'
 import {
   useTranslationStore,
@@ -234,10 +235,14 @@ export function TranslationContent() {
 
   return (
     <section aria-label={t('translation')} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-6 border-b px-4 sm:px-6">
-        <div className="hidden items-center gap-2.5 md:flex">
-          <Languages className="size-4 text-muted-foreground" />
-          <h1 className="text-sm font-semibold tracking-tight">{t('translation')}</h1>
+      {/* py-3 around the 36px controls gives the same 61px as the sidebar
+          header and the chat header, so their bottom borders line up. */}
+      <div className="flex shrink-0 items-center justify-between gap-6 border-b px-4 py-3">
+        {/* On narrow windows the page header above carries the trigger. */}
+        <div className="hidden min-w-0 items-center gap-2 md:flex">
+          <SidebarTrigger className="-ml-1" />
+          <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+          <h1 className="truncate text-sm font-medium">{t('translation')}</h1>
         </div>
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2 md:flex-initial">
           <div className="flex min-w-0 flex-1 items-center md:w-72 md:flex-initial">
@@ -291,7 +296,7 @@ export function TranslationContent() {
               >
                 <span>{t('characterCount', { count: characterCount })}</span>
                 {isLongInput && (
-                  <span className="hidden truncate lg:inline">{t('longInputHint')}</span>
+                  <span className="hidden truncate @xl:inline">{t('longInputHint')}</span>
                 )}
               </div>
               <div className="-mr-2 flex shrink-0 items-center gap-1">
@@ -314,7 +319,7 @@ export function TranslationContent() {
                   aria-label={t('importMarkdown')}
                 >
                   <FileUp data-icon="inline-start" />
-                  <span className="hidden lg:inline">{t('importMarkdown')}</span>
+                  <span className="hidden @md:inline">{t('importMarkdown')}</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -380,7 +385,7 @@ export function TranslationContent() {
                 aria-label={t('useAsInput')}
               >
                 <ArrowUp data-icon="inline-start" />
-                <span className="hidden lg:inline">{t('useAsInput')}</span>
+                <span className="hidden @xs:inline">{t('useAsInput')}</span>
               </Button>
               {canContinue && !isTranslating && (
                 <Button
@@ -390,8 +395,8 @@ export function TranslationContent() {
                   title={t('continueInConversation')}
                 >
                   <MessageSquareShare data-icon="inline-start" />
-                  <span className="hidden lg:inline">{t('continueInConversation')}</span>
-                  <span className="sr-only lg:hidden">{t('continueInConversation')}</span>
+                  <span className="hidden @lg:inline">{t('continueInConversation')}</span>
+                  <span className="sr-only @lg:hidden">{t('continueInConversation')}</span>
                 </Button>
               )}
               <CopyButton text={outputText} />
@@ -814,6 +819,16 @@ function LanguageSettingsPopover({
             {t('swapLanguages')}
           </Button>
         </div>
+        <Separator className="my-3" />
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="translation-history-save" className="min-w-0">
+            <p className="text-sm font-medium">{t('translationHistorySave')}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('translationHistorySaveDescription')}
+            </p>
+          </label>
+          <TranslationHistorySaveSwitch id="translation-history-save" />
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -881,7 +896,9 @@ function TranslationTextPane({
       </div>
       {children}
       {notice && <div className="shrink-0 px-4 pb-2 sm:px-6">{notice}</div>}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-t px-4 sm:px-6">
+      {/* A container, so button labels follow this pane's width rather than
+          the window's: the panes share the window with the sidebar. */}
+      <div className="@container flex h-12 shrink-0 items-center justify-between gap-2 border-t px-4 sm:px-6">
         {footer}
       </div>
     </Tabs>
