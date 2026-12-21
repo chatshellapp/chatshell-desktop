@@ -471,7 +471,12 @@ function entryLabel(
 function entryIcon(entry: ClusterEntry, lookup: ServerIconLookup): ToolIconComponent {
   return entry.kind === 'thinking'
     ? Lightbulb
-    : resolveToolIcon(entry.toolCall.tool_name, entry.toolCall.tool_input, lookup)
+    : resolveToolIcon(
+        entry.toolCall.tool_name,
+        entry.toolCall.tool_input,
+        lookup,
+        entry.toolCall.tool_output
+      )
 }
 
 /**
@@ -770,7 +775,7 @@ function EntryRow({
       ? [`${parsed.serverName}/${parsed.toolName}`, getMcpToolInputSummary(toolCall.tool_input)]
           .filter(Boolean)
           .join(' ')
-      : getToolInputSummary(parsed.toolName, toolCall.tool_input)
+      : getToolInputSummary(parsed.toolName, toolCall.tool_input, toolCall.tool_output)
   const duration =
     !isRunning && 'duration_ms' in toolCall ? formatDuration(toolCall.duration_ms) : null
   const showStatus =
@@ -784,7 +789,10 @@ function EntryRow({
       className={rowClass}
       data-process-step={entry.id}
     >
-      {statusIcon(view, resolveToolIcon(toolCall.tool_name, toolCall.tool_input, serverIcons))}
+      {statusIcon(
+        view,
+        resolveToolIcon(toolCall.tool_name, toolCall.tool_input, serverIcons, toolCall.tool_output)
+      )}
       <span className="shrink-0 text-foreground/80">{label}</span>
       {object && <span className="truncate font-mono text-muted-foreground/60">{object}</span>}
       {review?.kind === 'allowed' && (

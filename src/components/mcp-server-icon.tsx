@@ -1,31 +1,19 @@
-import { useMemo, useState, type ComponentType } from 'react'
+import { useMemo } from 'react'
 import { Plug } from 'lucide-react'
 import { getToolIconByName } from '@/components/builtin-tool-icon'
+import { IconImage, type ToolIconComponent } from '@/components/icon-image'
+import { siteIconComponent } from '@/components/site-icon'
 import { buildServerIconLookup, mcpToolTarget, type ServerIconLookup } from '@/lib/mcp-server-icon'
+import { webToolSiteUrl } from '@/lib/site-icon'
 import { parseToolName } from '@/lib/tool-name'
 import { cn } from '@/lib/utils'
 import { useMcpStore, type McpConnectionStatus } from '@/stores/mcpStore'
 
-/** Anything rendered as a tool's glyph: a Lucide icon or a server's image. */
-export type ToolIconComponent = ComponentType<{
-  className?: string
-  'aria-hidden'?: boolean | 'true' | 'false'
-}>
+export type { ToolIconComponent } from '@/components/icon-image'
 
 /** A server's icon image; falls back to the plug if it fails to decode. */
 function ServerIconImage({ url, className }: { url: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) return <Plug className={className} aria-hidden="true" />
-  return (
-    <img
-      src={url}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      onError={() => setFailed(true)}
-      className={cn(className, 'object-contain rounded-[2px]')}
-    />
-  )
+  return <IconImage url={url} fallback={Plug} className={className} />
 }
 
 // One component per icon URL, so a re-render keeps the same element type
@@ -48,16 +36,23 @@ function serverIconComponent(url: string): ToolIconComponent {
 /**
  * The glyph for a tool call. Calls on an MCP server (its tools, and the
  * schema, tool-use and resource-read meta-tools naming it) show the
- * server's own icon once it has loaded and the plug until then; other
- * tools keep their built-in icon.
+ * server's own icon once it has loaded and the plug until then. Web
+ * fetches show the fetched site's icon and searches the engine's, with
+ * the globe or magnifier until then. Other tools keep their built-in icon.
  */
 export function resolveToolIcon(
   toolName: string,
   toolInput: string | undefined,
-  lookup: ServerIconLookup
+  lookup: ServerIconLookup,
+  toolOutput?: string
 ): ToolIconComponent {
   const target = mcpToolTarget(toolName, toolInput)
-  if (!target.isMcp) return getToolIconByName(parseToolName(toolName).toolName)
+  if (!target.isMcp) {
+    const builtinName = parseToolName(toolName).toolName
+    const BuiltinIcon = getToolIconByName(builtinName)
+    const siteUrl = webToolSiteUrl(builtinName, toolInput, toolOutput)
+    return siteUrl ? siteIconComponent(siteUrl, BuiltinIcon) : BuiltinIcon
+  }
   const url = target.serverName ? lookup(target.serverName) : undefined
   return url ? serverIconComponent(url) : Plug
 }
@@ -70,9 +65,16 @@ export function useServerIconLookup(): ServerIconLookup {
 }
 
 /** The glyph for one tool call, kept current as server icons load. */
-export function useToolIcon(toolName: string, toolInput?: string): ToolIconComponent {
+export function useToolIcon(
+  toolName: string,
+  toolInput?: string,
+  toolOutput?: string
+): ToolIconComponent {
   const lookup = useServerIconLookup()
-  return useMemo(() => resolveToolIcon(toolName, toolInput, lookup), [toolName, toolInput, lookup])
+  return useMemo(
+    () => resolveToolIcon(toolName, toolInput, lookup, toolOutput),
+    [toolName, toolInput, lookup, toolOutput]
+  )
 }
 
 const STATUS_DOT_CLASS: Record<McpConnectionStatus, string> = {

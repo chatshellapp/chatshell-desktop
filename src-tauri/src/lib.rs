@@ -447,6 +447,13 @@ pub fn run() {
             app_state
                 .mcp_manager
                 .set_icon_hook(mcp::icon_hook(app.handle().clone()));
+            // Site icons of web tool calls: cached on disk per origin.
+            chatshell_agent_core::web_fetch::site_icon::set_cache_dir(
+                app.path()
+                    .app_cache_dir()
+                    .map(|d| d.join("site-icons"))
+                    .unwrap_or_else(|_| std::env::temp_dir().join("chatshell-site-icons")),
+            );
             // Grab handle before app_state is moved into managed state
             let manager_for_sweep = app_state.bash_session_manager.clone();
             app.manage(app_state);
@@ -633,6 +640,7 @@ pub fn run() {
             commands::disconnect_mcp_server,
             commands::list_mcp_server_tools,
             commands::list_mcp_server_icons,
+            commands::resolve_site_icon,
             commands::list_mcp_server_features,
             commands::start_mcp_oauth,
             commands::complete_mcp_oauth,
