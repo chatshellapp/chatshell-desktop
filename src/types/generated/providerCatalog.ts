@@ -10,6 +10,7 @@ export interface ProviderTraits {
   supportsModelFetch: boolean
   baseUrlRequired: boolean
   defaultApiStyle: string | null
+  logo: string | null
 }
 
 /** Built-in provider templates, in picker order. */
@@ -112,7 +113,7 @@ export const BUILTIN_PROVIDER_TEMPLATES: BuiltinProvider[] = [
   },
   {
     "id": "xai",
-    "name": "xAI",
+    "name": "SpaceXSI (Grok)",
     "default_base_url": "https://api.x.ai",
     "requires_api_key": true,
     "requires_sign_in": false,
@@ -138,14 +139,6 @@ export const BUILTIN_PROVIDER_TEMPLATES: BuiltinProvider[] = [
     "id": "hyperbolic",
     "name": "Hyperbolic",
     "default_base_url": "https://api.hyperbolic.xyz",
-    "requires_api_key": true,
-    "requires_sign_in": false,
-    "supports_model_fetch": true
-  },
-  {
-    "id": "galadriel",
-    "name": "Galadriel",
-    "default_base_url": "https://api.galadriel.com/v1/verified",
     "requires_api_key": true,
     "requires_sign_in": false,
     "supports_model_fetch": true
@@ -424,6 +417,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "anthropic",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -431,6 +425,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": true,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "azure",
     "signIn": false,
     "supportsModelFetch": false
   },
@@ -438,6 +433,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "baichuan",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -445,6 +441,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "baiducloud",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -452,6 +449,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "cerebras",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -459,6 +457,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "openai",
     "signIn": true,
     "supportsModelFetch": true
   },
@@ -466,6 +465,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "cohere",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -473,6 +473,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "githubcopilot",
     "signIn": true,
     "supportsModelFetch": true
   },
@@ -480,6 +481,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": true,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": null,
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -487,6 +489,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": true,
     "defaultApiStyle": "responses",
     "keyRequired": true,
+    "logo": null,
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -494,6 +497,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "bailian",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -501,6 +505,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "deepseek",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -508,6 +513,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "volcengine",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -515,6 +521,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "doubleword",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -522,6 +529,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "fireworks",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -529,6 +537,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "galadriel",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -536,6 +545,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "google",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -543,6 +553,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "github",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -550,6 +561,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "gpustack",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -557,6 +569,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "groq",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -564,6 +577,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "huggingface",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -571,6 +585,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": null,
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -578,6 +593,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "hyperbolic",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -585,6 +601,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "llamacpp",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -592,6 +609,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "lmstudio",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -599,6 +617,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "mimo",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -606,6 +625,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "minimax",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -613,6 +633,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "minimax",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -620,6 +641,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "mira",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -627,6 +649,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "mistral",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -634,6 +657,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "modelscope",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -641,6 +665,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "moonshot",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -648,6 +673,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "nvidia",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -655,6 +681,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "ollama",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -662,6 +689,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": "responses",
     "keyRequired": true,
+    "logo": "openai",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -669,6 +697,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "opencode",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -676,6 +705,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "opencode",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -683,6 +713,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "openrouter",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -690,6 +721,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": false,
+    "logo": "ovms",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -697,6 +729,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "perplexity",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -704,6 +737,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "siliconflow",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -711,6 +745,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "stepfun",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -718,6 +753,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": null,
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -725,6 +761,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "together",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -732,6 +769,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "tencentcloud",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -739,6 +777,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "venice",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -746,6 +785,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "xai",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -753,6 +793,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "statecloud",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -760,6 +801,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "yi",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -767,6 +809,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "zai",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -774,6 +817,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "zai",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -781,6 +825,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "zenmux",
     "signIn": false,
     "supportsModelFetch": true
   },
@@ -788,6 +833,7 @@ export const PROVIDER_TRAITS: Record<string, ProviderTraits> = {
     "baseUrlRequired": false,
     "defaultApiStyle": null,
     "keyRequired": true,
+    "logo": "zhipu",
     "signIn": false,
     "supportsModelFetch": true
   }

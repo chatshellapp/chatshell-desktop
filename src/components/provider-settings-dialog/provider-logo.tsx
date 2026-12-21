@@ -1,100 +1,17 @@
-import openaiLogo from '@/assets/avatars/providers/openai.png'
-import anthropicLogo from '@/assets/avatars/providers/anthropic.png'
-import googleLogo from '@/assets/avatars/providers/google.png'
-import openrouterLogo from '@/assets/avatars/providers/openrouter.png'
-import azureLogo from '@/assets/avatars/providers/azure.png'
-import deepseekLogo from '@/assets/avatars/providers/deepseek.png'
-import groqLogo from '@/assets/avatars/providers/groq.png'
-import mistralLogo from '@/assets/avatars/providers/mistral.png'
-import perplexityLogo from '@/assets/avatars/providers/perplexity.png'
-import togetherLogo from '@/assets/avatars/providers/together.png'
-import xaiLogo from '@/assets/avatars/providers/xai.png'
-import cohereLogo from '@/assets/avatars/providers/cohere.png'
-import moonshotLogo from '@/assets/avatars/providers/moonshot.png'
-import hyperbolicLogo from '@/assets/avatars/providers/hyperbolic.png'
-import minimaxLogo from '@/assets/avatars/providers/minimax.png'
-import githubLogo from '@/assets/avatars/providers/github.png'
-import githubCopilotLogo from '@/assets/avatars/providers/githubcopilot.png'
-import opencodeLogo from '@/assets/avatars/providers/opencode.png'
-import veniceLogo from '@/assets/avatars/providers/venice.png'
-import fireworksLogo from '@/assets/avatars/providers/fireworks.png'
-import nvidiaLogo from '@/assets/avatars/providers/nvidia.png'
-import huggingfaceLogo from '@/assets/avatars/providers/huggingface.png'
-import cerebrasLogo from '@/assets/avatars/providers/cerebras.png'
-import zhipuLogo from '@/assets/avatars/providers/zhipu.png'
-import yiLogo from '@/assets/avatars/providers/yi.png'
-import baichuanLogo from '@/assets/avatars/providers/baichuan.png'
-import bailianLogo from '@/assets/avatars/providers/bailian.png'
-import stepfunLogo from '@/assets/avatars/providers/stepfun.png'
-import tencentCloudLogo from '@/assets/avatars/providers/tencentcloud.png'
-import baiduCloudLogo from '@/assets/avatars/providers/baiducloud.png'
-import siliconflowLogo from '@/assets/avatars/providers/siliconflow.png'
-import modelscopeLogo from '@/assets/avatars/providers/modelscope.png'
-import mimoLogo from '@/assets/avatars/providers/mimo.png'
-import ollamaLogo from '@/assets/avatars/providers/ollama.png'
-import lmstudioLogo from '@/assets/avatars/providers/lmstudio.png'
-import zaiLogo from '@/assets/avatars/providers/zai.png'
-import volcengineLogo from '@/assets/avatars/providers/volcengine.png'
-import zenmuxLogo from '@/assets/avatars/providers/zenmux.png'
-import galadrielLogo from '@/assets/avatars/providers/galadriel.png'
-import miraLogo from '@/assets/avatars/providers/mira.png'
-import gpustackLogo from '@/assets/avatars/providers/gpustack.png'
-import ovmsLogo from '@/assets/avatars/providers/ovms.png'
-import stateCloudLogo from '@/assets/avatars/providers/statecloud.png'
+import { urlsByFileStem } from '@/lib/asset-names'
 import {
   BUILTIN_PROVIDER_TEMPLATES,
   CUSTOM_PROVIDER_TEMPLATE,
+  PROVIDER_TRAITS,
 } from '@/types/generated/providerCatalog'
 
-const PROVIDER_LOGOS: Record<string, string> = {
-  openai: openaiLogo,
-  chatgpt: openaiLogo,
-  copilot: githubCopilotLogo,
-  anthropic: anthropicLogo,
-  gemini: googleLogo,
-  openrouter: openrouterLogo,
-  azure: azureLogo,
-  deepseek: deepseekLogo,
-  groq: groqLogo,
-  mistral: mistralLogo,
-  perplexity: perplexityLogo,
-  together: togetherLogo,
-  venice: veniceLogo,
-  opencode: opencodeLogo,
-  opencode_go: opencodeLogo,
-  xai: xaiLogo,
-  cohere: cohereLogo,
-  moonshot: moonshotLogo,
-  hyperbolic: hyperbolicLogo,
-  galadriel: galadrielLogo,
-  mira: miraLogo,
-  minimax: minimaxLogo,
-  minimax_cn: minimaxLogo,
-  github_models: githubLogo,
-  fireworks: fireworksLogo,
-  nvidia: nvidiaLogo,
-  huggingface: huggingfaceLogo,
-  cerebras: cerebrasLogo,
-  zenmux: zenmuxLogo,
-  zai: zaiLogo,
-  zai_coding: zaiLogo,
-  zhipu: zhipuLogo,
-  yi: yiLogo,
-  baichuan: baichuanLogo,
-  dashscope: bailianLogo,
-  stepfun: stepfunLogo,
-  doubao: volcengineLogo,
-  tokenhub: tencentCloudLogo,
-  baidu_cloud: baiduCloudLogo,
-  siliconflow: siliconflowLogo,
-  modelscope: modelscopeLogo,
-  xirang: stateCloudLogo,
-  mimo: mimoLogo,
-  ollama: ollamaLogo,
-  lmstudio: lmstudioLogo,
-  gpustack: gpustackLogo,
-  ovms: ovmsLogo,
-}
+/** Bundled provider icon URLs, keyed by file name without extension. */
+export const PROVIDER_LOGO_FILES: Record<string, string> = urlsByFileStem(
+  import.meta.glob<string>('@/assets/avatars/providers/*.png', {
+    eager: true,
+    import: 'default',
+  })
+)
 
 /** Names for stored provider types, from the shared core table. */
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
@@ -104,9 +21,13 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   custom_anthropic: 'Anthropic Compatible',
 }
 
-/** Get the logo URL for a provider type. Returns undefined if no logo exists. */
+/**
+ * Get the logo URL for a provider type; the shared core names the icon.
+ * Returns undefined if no logo exists.
+ */
 export function getProviderLogo(providerType: string): string | undefined {
-  return PROVIDER_LOGOS[providerType]
+  const logo = PROVIDER_TRAITS[providerType]?.logo
+  return logo ? PROVIDER_LOGO_FILES[logo] : undefined
 }
 
 /** Get a human-readable display name for a provider type. */
@@ -123,7 +44,7 @@ interface ProviderLogoProps {
 }
 
 export function ProviderLogo({ providerType, name, className = 'size-4' }: ProviderLogoProps) {
-  const logo = PROVIDER_LOGOS[providerType]
+  const logo = getProviderLogo(providerType)
   const displayName = name ?? getProviderDisplayName(providerType)
 
   if (logo) {
