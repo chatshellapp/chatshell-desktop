@@ -143,6 +143,9 @@ async fn main() {
         .nth(1)
         .expect("usage: uitest_seed <output.db>");
     let _ = std::fs::remove_file(&path);
+    // Never the real Keychain: the seed must run unattended, and the
+    // UI-automation app it feeds uses the same fixed test master key.
+    chatshell_desktop_lib::use_test_keychain();
     let db = Database::new(&path).await.expect("open database");
     db.seed_default_data().await.expect("seed defaults");
     let s = Seeder { db };

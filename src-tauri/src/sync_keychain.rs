@@ -40,6 +40,12 @@ fn sync_access_group() -> Option<String> {
 }
 
 fn shared_group_options_for(account: &str) -> Option<PasswordOptions> {
+    // Test processes (unit tests, UI-test seeding and automation runs) take
+    // the same no-op path as a build without the team injection, so they
+    // never raise a Keychain authorization dialog.
+    if crate::keychain::is_test_keychain() {
+        return None;
+    }
     let group = sync_access_group()?;
     let mut options = PasswordOptions::new_generic_password(SERVICE, account);
     options.set_access_synchronized(Some(true));

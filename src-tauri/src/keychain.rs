@@ -8,7 +8,8 @@ use std::sync::RwLock;
 /// build or test environment where touching the real OS keychain would be
 /// wrong — unit tests, integration tests, doc tests, sandboxed CI runners.
 ///
-/// Unit tests install it automatically via `cfg!(test)`; the env var remains
+/// Unit tests, [`use_test_keychain`] callers and UI-automation runs select
+/// the mock automatically (see [`is_test_keychain`]); the env var remains
 /// as an escape hatch for external runners that link this crate.
 const MOCK_KEYRING_ENV: &str = "CHATSHELL_TEST_MOCK_KEYRING";
 
@@ -45,20 +46,48 @@ pub fn install_mock_keyring() {
     });
 }
 
-/// Installs the mock credential builder iff [`MOCK_KEYRING_ENV`] is set in
-/// the process environment. Cheap to call from every public function entry
-/// point — it short-circuits when the env var is unset, and when it is set
-/// the inner [`std::sync::Once`] collapses repeated calls to a single
-/// install.
+/// Environment variable that starts the debug-only UI automation endpoint
+/// (see `ui_automation.rs`). Only UI tests set it, so in debug builds it
+/// also selects the test keychain: an automated run must never wait on a
+/// macOS Keychain authorization dialog.
+const UI_AUTOMATION_PORT_ENV: &str = "CHATSHELL_UI_AUTOMATION_PORT";
+
+/// Set by [`use_test_keychain`] for tools (examples, seeders) that link
+/// this crate without `cfg(test)` and must not touch the OS keychain.
+static TEST_KEYCHAIN_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Opt this process into the test keychain: the in-memory mock for
+/// `keyring` entries, no iCloud-synchronizable item access, and a fixed
+/// master key (see `crypto::init_encryption_key`). Call it before the first
+/// `Database::new`.
+pub fn use_test_keychain() {
+    TEST_KEYCHAIN_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    install_mock_keyring();
+}
+
+/// Whether this process must stay off the OS keychain entirely: unit tests
+/// (`cfg(test)`), [`MOCK_KEYRING_ENV`], an explicit [`use_test_keychain`],
+/// or a debug build driven by the UI automation endpoint. Never true in a
+/// release build unless the env var is set by hand.
+///
+/// The env vars MUST NOT be exported via .cargo/config.toml [env]: that
+/// table applies to every cargo invocation, including a plain `tauri dev`,
+/// where the mock would silently replace the real keychain and break
+/// decryption of persisted secrets.
+pub fn is_test_keychain() -> bool {
+    cfg!(test)
+        || TEST_KEYCHAIN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst)
+        || std::env::var_os(MOCK_KEYRING_ENV).is_some()
+        || (cfg!(debug_assertions) && std::env::var_os(UI_AUTOMATION_PORT_ENV).is_some())
+}
+
+/// Installs the mock credential builder iff [`is_test_keychain`]. Cheap to
+/// call from every public function entry point; the inner
+/// [`std::sync::Once`] collapses repeated installs.
 #[inline]
 fn install_mock_keyring_if_needed() {
-    // Unit tests (`cargo test` on this crate) compile with cfg(test), so the
-    // mock installs automatically. The env var remains as an escape hatch for
-    // external runners that link this crate without cfg(test). It MUST NOT be
-    // exported via .cargo/config.toml [env]: that table applies to every
-    // cargo invocation, including `tauri dev`, where the mock would silently
-    // replace the real keychain and break decryption of persisted secrets.
-    if cfg!(test) || std::env::var_os(MOCK_KEYRING_ENV).is_some() {
+    if is_test_keychain() {
         install_mock_keyring();
     }
 }

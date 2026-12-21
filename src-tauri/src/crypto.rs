@@ -40,7 +40,12 @@ pub fn init_encryption_key() {
     // encrypted with (observed as a load-sensitive decrypt failure in the
     // MCP OAuth refresh tests). Keep whatever key is cached, or install a
     // fixed one; tests that need specific keys use `set_keys_for_tests`.
-    if cfg!(test) {
+    //
+    // The same fixed key serves every other test-keychain process (UI test
+    // seeder, UI-automation app runs): it never touches the OS keychain, so
+    // no authorization dialog blocks an unattended run, and a seed database
+    // written by one process still decrypts in the app launched after it.
+    if keychain::is_test_keychain() {
         if !keys::is_installed() {
             keys::install([0x5a; 32], None, true);
         }
