@@ -58,6 +58,9 @@ import type { Assistant as AssistantDB } from '@/types/assistant'
 import type { Prompt as PromptDB } from '@/types/prompt'
 import type { ModelParameterPreset } from '@/types'
 
+/** Sections usable with the sidebar collapsed; choosing one leaves it as it is. */
+const SECTIONS_WITHOUT_PANEL = new Set(['conversations', 'translation'])
+
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   activeSection: string
   onSectionChange: (section: string) => void
@@ -453,10 +456,10 @@ export function AppSidebar({
         activeItem={activeItem}
         onItemClick={(item) => {
           onSectionChange(item.id)
-          // The other sections are worked from their list panel. Translation
-          // works without it, so switching there keeps the sidebar as it is:
-          // collapsed stays collapsed, and an open sidebar shows history.
-          if (item.id !== 'translation') setOpen(true)
+          // Conversations and Translation work without the list panel, so
+          // switching to them keeps the sidebar as it is. The other sections
+          // are worked from their lists and open it.
+          if (!SECTIONS_WITHOUT_PANEL.has(item.id)) setOpen(true)
           setOpenMobile(false)
         }}
         onSettingsClick={() => setSettingsDialogOpen(true)}
