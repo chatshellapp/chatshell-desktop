@@ -137,9 +137,9 @@ export function ProviderSignIn({
 
       {state === 'signingIn' && (
         <div className="space-y-2 rounded-md border p-3">
-          <div className="flex items-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" />
-            {t('signInWaiting')}
+          <div className="flex items-start gap-2 text-sm">
+            <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" />
+            <span className="min-w-0">{t('signInWaiting')}</span>
           </div>
           {prompt?.user_code && (
             <div className="space-y-1">
@@ -147,7 +147,7 @@ export function ProviderSignIn({
               <p className="select-all font-mono text-lg tracking-widest">{prompt.user_code}</p>
             </div>
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {prompt && (
               <Button
                 type="button"

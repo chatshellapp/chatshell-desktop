@@ -47,7 +47,7 @@ export function ModelsTable({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <Label>{t('models')}</Label>
         <div className="flex items-center gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onOpenAddModelDialog}>

@@ -1739,7 +1739,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
       <DialogContent className="overflow-hidden p-0 md:max-h-[600px] md:max-w-[700px] lg:max-w-[900px]">
         <DialogTitle className="sr-only">{tc('settings')}</DialogTitle>
         <DialogDescription className="sr-only">{tc('settings')}</DialogDescription>
-        <SidebarProvider className="items-start">
+        <SidebarProvider className="min-w-0 items-start">
           <Sidebar collapsible="none" className="hidden md:flex">
             <SidebarContent>
               <SidebarGroup>

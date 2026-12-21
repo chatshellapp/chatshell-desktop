@@ -191,9 +191,11 @@ export function ProviderForm({
         <Label htmlFor={signIn ? undefined : 'api-key'}>
           {signIn ? t('account') : t('apiKey')}
         </Label>
-        <div className="flex gap-2">
+        <div className={signIn ? 'flex flex-wrap items-start gap-2' : 'flex gap-2'}>
           {signIn ? (
-            <div className="flex-1">
+            // Sized by its content, so a wide sign-in card wraps Test Connection to
+            // the next line instead of squeezing the card.
+            <div className="min-w-0 flex-auto">
               <ProviderSignIn
                 providerType={providerType}
                 providerName={selectedProvider.name}
