@@ -222,13 +222,14 @@ pub(crate) async fn handle_agent_streaming(
     let web_fetch_enabled = turn_tools.offers(BUILTIN_WEB_FETCH_ID);
     // Without a shell (Windows with no PowerShell) the bash tool is not
     // registered (ADR 11 INV-PS-2).
-    // (Resolution probes the PowerShell version once per path: blocking.)
-    let shell_available = tokio::task::spawn_blocking(|| {
-        chatshell_agent_core::shell_resolver::platform_shell(false).is_some()
-    })
-    .await
-    .unwrap_or(false);
-    let bash_enabled = turn_tools.offers(BUILTIN_BASH_ID) && shell_available;
+    // (Resolution probes the PowerShell version once per path: blocking,
+    // so only a turn that offers the tool pays for it.)
+    let bash_enabled = turn_tools.offers(BUILTIN_BASH_ID)
+        && tokio::task::spawn_blocking(|| {
+            chatshell_agent_core::shell_resolver::platform_shell(false).is_some()
+        })
+        .await
+        .unwrap_or(false);
     let kill_shell_enabled = turn_tools.offers(BUILTIN_KILL_SHELL_ID);
     let read_enabled = turn_tools.offers(BUILTIN_READ_ID);
     let edit_enabled = turn_tools.offers(BUILTIN_EDIT_ID);
@@ -452,9 +453,13 @@ pub(crate) async fn handle_agent_streaming(
     // classifier model is eligible, else `ask` (never unconfined
     // execution). The judge is probed by the gate at the turn's first tool
     // call that needs it, not here: a turn without one never sends the
-    // check (and never loads the model on a local server for it).
+    // check (and never loads the model on a local server for it). A turn
+    // with tools disabled (translation) makes no tool call, so it builds
+    // no judge.
     let core_mode = requested_mode;
-    let judge_model = if requested_mode == chatshell_agent_core::permission::PermissionMode::Auto {
+    let judge_model = if !disable_tools
+        && requested_mode == chatshell_agent_core::permission::PermissionMode::Auto
+    {
         let conversation_model = crate::commands::chat::aux_models::ConversationModel {
             provider_type: provider_type.clone(),
             model_id: model_id.clone(),

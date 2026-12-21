@@ -111,6 +111,8 @@ interface TranslationState {
   inputText: string
   outputText: string
   isTranslating: boolean
+  /** The model is reasoning and no translated text has arrived yet. */
+  isThinking: boolean
   /** Target of the translation currently streaming, if any. */
   activeTargetLanguage: string | null
   /** Most recent translation request, used for the direction label and retry. */
@@ -160,6 +162,70 @@ type TranslationStore = TranslationState & TranslationActions
 
 function cacheKey(input: string, source: string, target: string, modelId: string): string {
   return JSON.stringify([input, source, target, modelId])
+}
+
+/** Increments per translation so a stopped or superseded run ignores late events. */
+let translationRunId = 0
+
+/** Reasoning controls per provider wire; they never change while the app runs. */
+const reasoningControlsByWire = new Map<string, Promise<unknown[]>>()
+
+/**
+ * Request fields that reduce reasoning on a provider's wire, most reducing
+ * first (`translation_reasoning_controls`). Empty when the wire has none or
+ * the lookup fails: the translation then sends provider defaults.
+ */
+function loadReasoningControls(providerType: string, apiStyle?: string): Promise<unknown[]> {
+  const wire = `${providerType}|${apiStyle ?? ''}`
+  let controls = reasoningControlsByWire.get(wire)
+  if (!controls) {
+    controls = invoke<unknown[] | undefined>('translation_reasoning_controls', {
+      providerType,
+      apiStyle,
+    })
+      .then((list) => (Array.isArray(list) ? list : []))
+      .catch((error) => {
+        logger.warn('[translationStore] Failed to load reasoning controls:', error)
+        reasoningControlsByWire.delete(wire)
+        return []
+      })
+    reasoningControlsByWire.set(wire, controls)
+  }
+  return controls
+}
+
+/** localStorage key of the per-model reasoning control that last worked. */
+export const REASONING_CONTROL_STORAGE_KEY = 'translation_reasoning_controls'
+
+export function reasoningControlKey(modelId: string, providerType: string, apiStyle?: string) {
+  return `${modelId}|${providerType}|${apiStyle ?? ''}`
+}
+
+function readReasoningControlIndexes(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(REASONING_CONTROL_STORAGE_KEY) ?? '{}')
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** The control to try first: the one that last worked for this model, else the most reducing. */
+function startingReasoningControl(key: string): number {
+  const index = readReasoningControlIndexes()[key]
+  return Number.isInteger(index) && index >= 0 ? index : 0
+}
+
+/** Remembers the control a model accepted, so later translations skip the rejected ones. */
+function rememberReasoningControl(key: string, index: number) {
+  const indexes = readReasoningControlIndexes()
+  if (indexes[key] === index) return
+  indexes[key] = index
+  try {
+    localStorage.setItem(REASONING_CONTROL_STORAGE_KEY, JSON.stringify(indexes))
+  } catch (error) {
+    logger.warn('[translationStore] Failed to save the reasoning control:', error)
+  }
 }
 
 function persist(key: string, value: string) {
@@ -340,6 +406,7 @@ export const useTranslationStore = create<TranslationStore>()(
       inputText: '',
       outputText: '',
       isTranslating: false,
+      isThinking: false,
       activeTargetLanguage: null,
       lastAttempt: null,
       error: null,
@@ -475,6 +542,7 @@ export const useTranslationStore = create<TranslationStore>()(
 
         set((draft) => {
           draft.isTranslating = true
+          draft.isThinking = false
           draft.activeTargetLanguage = targetLanguage
           draft.error = null
           draft.outputText = ''
@@ -482,108 +550,174 @@ export const useTranslationStore = create<TranslationStore>()(
           draft.lastTranslationContext = null
         })
 
-        try {
-          // Scratch conversation, tombstoned when the stream ends. The title is
-          // the sentinel `TRANSLATION_SCRATCH_TITLE` (src-tauri db/conversations.rs):
-          // lists hide it and startup sweeps leftovers, so keep them in sync.
-          const conversation = await invoke<{ id: string }>('create_conversation', {
-            req: { title: '__translation__' },
-          })
-          set((draft) => {
-            draft.conversationId = conversation.id
-          })
+        const runId = ++translationRunId
+        const isCurrentRun = () => runId === translationRunId && get().isTranslating
+        const systemPrompt = buildSystemPrompt(sourceLanguage, targetLanguage)
+        const apiKey = provider.api_key || undefined
+        const baseUrl = provider.base_url || undefined
+        const apiStyle = provider.api_style || undefined
+        const controls = await loadReasoningControls(provider.provider_type, apiStyle)
+        const controlKey = reasoningControlKey(selectedModel.id, provider.provider_type, apiStyle)
 
-          const systemPrompt = buildSystemPrompt(sourceLanguage, targetLanguage)
-          const apiKey = provider.api_key || undefined
-          const baseUrl = provider.base_url || undefined
-          const apiStyle = provider.api_style || undefined
-
-          // Register listeners before sending so early stream chunks are never
-          // missed, and store the unlisten fns synchronously so the completion
-          // handler's cleanup() can't race ahead of them and leak listeners.
-          let rawOutput = ''
-          const [unlistenStream, unlistenComplete, unlistenError] = await Promise.all([
-            listen<{ conversation_id: string; content: string }>('chat-stream', (event) => {
-              if (event.payload.conversation_id !== conversation.id) return
-              rawOutput += event.payload.content
-              const stripped = restoreSpecialTokens(stripReasoningTags(rawOutput, true))
-              set((draft) => {
-                draft.outputText = stripped
-              })
-            }),
-            listen<{ conversation_id: string; message: Message }>('chat-complete', (event) => {
-              if (event.payload.conversation_id !== conversation.id) return
-              const finalOutput = restoreSpecialTokens(stripReasoningTags(rawOutput))
-              set((draft) => {
-                draft.outputText = finalOutput
-                draft.isTranslating = false
-                draft.activeTargetLanguage = null
-                draft.canContinue = true
-                draft.lastTranslationContext = {
-                  sourceLanguage,
-                  targetLanguage,
-                  inputText,
-                  outputText: finalOutput,
-                  selectedModel,
-                }
-                draft.resultCache[key] = finalOutput
-                const keys = Object.keys(draft.resultCache)
-                for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) {
-                  delete draft.resultCache[stale]
-                }
-              })
-              get().cleanup()
-              invoke('delete_conversation', { id: conversation.id }).catch(() => {})
-              useTranslationHistoryStore.getState().record({
-                source_text: inputText,
-                translated_text: finalOutput,
-                source_language: sourceLanguage,
-                target_language: targetLanguage,
-                model_id: selectedModel.id,
-              })
-            }),
-            listen<{ conversation_id: string; error: string }>('chat-error', (event) => {
-              if (event.payload.conversation_id !== conversation.id) return
-              set((draft) => {
-                draft.isTranslating = false
-                draft.activeTargetLanguage = null
-                draft.error = event.payload.error
-              })
-              get().cleanup()
-              invoke('delete_conversation', { id: conversation.id }).catch(() => {})
-            }),
-          ])
-          set((draft) => {
-            draft.unlistenFns = [unlistenStream, unlistenComplete, unlistenError]
-          })
-
-          await invoke<Message>('send_message', {
-            conversationId: conversation.id,
-            content: protectSpecialTokens(inputText),
-            provider: provider.provider_type,
-            model: selectedModel.model_id,
-            apiKey,
-            baseUrl,
-            apiStyle,
-            includeHistory: false,
-            systemPrompt,
-            modelDbId: selectedModel.id,
-            useProviderDefaults: true,
-            disableTools: true,
-          })
-        } catch (error) {
-          logger.error('[translationStore] Translation failed:', error)
-          const convId = get().conversationId
-          get().cleanup()
+        const finishWithError = (error: string, convId: string | null) => {
           set((draft) => {
             draft.isTranslating = false
+            draft.isThinking = false
             draft.activeTargetLanguage = null
-            draft.error = String(error)
+            draft.error = error
           })
-          if (convId) {
-            invoke('delete_conversation', { id: convId }).catch(() => {})
+          get().cleanup()
+          if (convId) invoke('delete_conversation', { id: convId }).catch(() => {})
+        }
+
+        // One request with reasoning control `controlIndex`; past the last
+        // control none is sent. A control the provider rejects before any
+        // output moves on to the next one.
+        const attempt = async (controlIndex: number): Promise<void> => {
+          if (!isCurrentRun()) return
+          try {
+            // Scratch conversation, tombstoned when the stream ends. The title is
+            // the sentinel `TRANSLATION_SCRATCH_TITLE` (src-tauri db/conversations.rs):
+            // lists hide it and startup sweeps leftovers, so keep them in sync.
+            const conversation = await invoke<{ id: string }>('create_conversation', {
+              req: { title: '__translation__' },
+            })
+            if (!isCurrentRun()) {
+              invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+              return
+            }
+            set((draft) => {
+              draft.conversationId = conversation.id
+            })
+
+            // Register listeners before sending so early stream chunks are never
+            // missed, and store the unlisten fns synchronously so the completion
+            // handler's cleanup() can't race ahead of them and leak listeners.
+            let rawOutput = ''
+            let receivedOutput = false
+            const ours = (id: string) => id === conversation.id && runId === translationRunId
+            const [unlistenStream, unlistenReasoning, unlistenComplete, unlistenError] =
+              await Promise.all([
+                listen<{ conversation_id: string; content: string }>('chat-stream', (event) => {
+                  if (!ours(event.payload.conversation_id)) return
+                  receivedOutput = true
+                  rawOutput += event.payload.content
+                  const stripped = restoreSpecialTokens(stripReasoningTags(rawOutput, true))
+                  set((draft) => {
+                    draft.outputText = stripped
+                    // Reasoning inside the text stream (`<think>`) shows as thinking.
+                    draft.isThinking = !stripped && !!rawOutput.trim()
+                  })
+                }),
+                listen<{ conversation_id: string }>('chat-stream-reasoning', (event) => {
+                  if (!ours(event.payload.conversation_id)) return
+                  receivedOutput = true
+                  if (!get().isThinking && !get().outputText) {
+                    set((draft) => {
+                      draft.isThinking = true
+                    })
+                  }
+                }),
+                listen<{ conversation_id: string; message: Message }>('chat-complete', (event) => {
+                  if (!ours(event.payload.conversation_id)) return
+                  const finalOutput = restoreSpecialTokens(stripReasoningTags(rawOutput))
+                  set((draft) => {
+                    draft.outputText = finalOutput
+                    draft.isTranslating = false
+                    draft.isThinking = false
+                    draft.activeTargetLanguage = null
+                    draft.canContinue = true
+                    draft.lastTranslationContext = {
+                      sourceLanguage,
+                      targetLanguage,
+                      inputText,
+                      outputText: finalOutput,
+                      selectedModel,
+                    }
+                    draft.resultCache[key] = finalOutput
+                    const keys = Object.keys(draft.resultCache)
+                    for (const stale of keys.slice(
+                      0,
+                      Math.max(0, keys.length - MAX_CACHE_ENTRIES)
+                    )) {
+                      delete draft.resultCache[stale]
+                    }
+                  })
+                  rememberReasoningControl(controlKey, controlIndex)
+                  get().cleanup()
+                  invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+                  useTranslationHistoryStore.getState().record({
+                    source_text: inputText,
+                    translated_text: finalOutput,
+                    source_language: sourceLanguage,
+                    target_language: targetLanguage,
+                    model_id: selectedModel.id,
+                  })
+                }),
+                listen<{ conversation_id: string; error: string }>('chat-error', (event) => {
+                  if (!ours(event.payload.conversation_id)) return
+                  const error = event.payload.error
+                  void (async () => {
+                    const retry =
+                      !receivedOutput &&
+                      controlIndex < controls.length &&
+                      (await invoke<boolean>('translation_rejects_reasoning_control', {
+                        error,
+                      }).catch(() => false))
+                    if (!retry) {
+                      finishWithError(error, conversation.id)
+                      return
+                    }
+                    // Stopped while the error was being checked: nothing to report.
+                    if (!isCurrentRun()) {
+                      invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+                      return
+                    }
+                    logger.info('[translationStore] Reasoning control rejected, trying the next', {
+                      control: controls[controlIndex],
+                      error,
+                    })
+                    get().cleanup()
+                    invoke('delete_conversation', { id: conversation.id }).catch(() => {})
+                    await attempt(controlIndex + 1)
+                  })()
+                }),
+              ])
+            set((draft) => {
+              draft.unlistenFns = [
+                unlistenStream,
+                unlistenReasoning,
+                unlistenComplete,
+                unlistenError,
+              ]
+            })
+
+            const control = controls[controlIndex]
+            await invoke<Message>('send_message', {
+              conversationId: conversation.id,
+              content: protectSpecialTokens(inputText),
+              provider: provider.provider_type,
+              model: selectedModel.model_id,
+              apiKey,
+              baseUrl,
+              apiStyle,
+              includeHistory: false,
+              systemPrompt,
+              modelDbId: selectedModel.id,
+              // Provider defaults, plus the least reasoning the model accepts:
+              // translation gains little from it and waits for all of it.
+              ...(control !== undefined
+                ? { parameterOverrides: { additional_params: control } }
+                : { useProviderDefaults: true }),
+              disableTools: true,
+            })
+          } catch (error) {
+            logger.error('[translationStore] Translation failed:', error)
+            finishWithError(String(error), get().conversationId)
           }
         }
+
+        await attempt(Math.min(startingReasoningControl(controlKey), controls.length))
       },
 
       translateToSlot: async (slot: TargetSlot) => {
@@ -644,6 +778,7 @@ export const useTranslationStore = create<TranslationStore>()(
         }
         set((draft) => {
           draft.isTranslating = false
+          draft.isThinking = false
           draft.activeTargetLanguage = null
         })
         get().cleanup()

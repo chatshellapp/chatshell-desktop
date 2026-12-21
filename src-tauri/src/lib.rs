@@ -575,6 +575,8 @@ pub fn run() {
             commands::is_chrome_available,
             commands::get_system_locales,
             commands::detect_language,
+            commands::translation_reasoning_controls,
+            commands::translation_rejects_reasoning_control,
             commands::set_log_level,
             commands::get_log_storage_info,
             commands::open_logs_directory,

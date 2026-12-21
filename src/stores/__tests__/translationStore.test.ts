@@ -9,6 +9,8 @@ import {
   getDetectedLanguage,
   resolveDetectedLanguage,
   resolveMainSlot,
+  REASONING_CONTROL_STORAGE_KEY,
+  reasoningControlKey,
   type LanguageDetection,
 } from '../translationStore'
 import { logger } from '@/lib/logger'
@@ -153,6 +155,7 @@ describe('useTranslationStore', () => {
       return undefined
     })
     localStorage.removeItem('translation_selected_model_id')
+    localStorage.removeItem(REASONING_CONTROL_STORAGE_KEY)
     listenHandlers.clear()
     unlistenSpies.length = 0
     modelStoreState.models = []
@@ -173,6 +176,7 @@ describe('useTranslationStore', () => {
       inputText: '',
       outputText: '',
       isTranslating: false,
+      isThinking: false,
       error: null,
       conversationId: null,
       selectedModel: null,
@@ -815,7 +819,12 @@ describe('useTranslationStore', () => {
         req: { title: '__translation__' },
       })
       const listenedEvents = listenMock.mock.calls.map(([event]) => event)
-      expect(listenedEvents).toEqual(['chat-stream', 'chat-complete', 'chat-error'])
+      expect(listenedEvents).toEqual([
+        'chat-stream',
+        'chat-stream-reasoning',
+        'chat-complete',
+        'chat-error',
+      ])
       expect(invokeMock).toHaveBeenCalledWith(
         'send_message',
         expect.objectContaining({
@@ -844,7 +853,7 @@ describe('useTranslationStore', () => {
       expect(state.outputText).toBe('')
       expect(state.canContinue).toBe(false)
       expect(state.conversationId).toBe('conv-1')
-      expect(state.unlistenFns).toHaveLength(3)
+      expect(state.unlistenFns).toHaveLength(4)
     })
 
     it('names the concrete source language in the prompt when not auto', async () => {
@@ -1076,6 +1085,157 @@ describe('useTranslationStore', () => {
       expect(state.conversationId).toBeNull()
       unlistenSpies.forEach((unlisten) => expect(unlisten).toHaveBeenCalled())
       expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
+    })
+
+    describe('reasoning controls', () => {
+      const CONTROLS = [{ reasoning_effort: 'none' }, { reasoning_effort: 'minimal' }]
+
+      // Each test uses its own api_style: controls are cached per wire.
+      const mockBackend = (options: { rejects?: boolean } = {}) => {
+        let conversations = 0
+        invokeMock.mockImplementation(async (cmd: string) => {
+          if (cmd === 'create_conversation') return { id: `conv-${++conversations}` }
+          if (cmd === 'translation_reasoning_controls') return CONTROLS
+          if (cmd === 'translation_rejects_reasoning_control') return options.rejects ?? true
+          return undefined
+        })
+      }
+      const sentControls = () =>
+        invokeMock.mock.calls
+          .filter(([cmd]) => cmd === 'send_message')
+          .map(([, args]) => {
+            const { parameterOverrides, useProviderDefaults } = args as {
+              parameterOverrides?: { additional_params: unknown }
+              useProviderDefaults?: boolean
+            }
+            return (
+              parameterOverrides?.additional_params ?? (useProviderDefaults ? 'defaults' : null)
+            )
+          })
+
+      it('sends the most reducing control first', async () => {
+        mockBackend()
+        setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-first' })
+
+        await useTranslationStore.getState().translate('ja')
+
+        expect(invokeMock).toHaveBeenCalledWith('translation_reasoning_controls', {
+          providerType: 'custom_openai',
+          apiStyle: 'wire-first',
+        })
+        expect(sentControls()).toEqual([CONTROLS[0]])
+      })
+
+      it('moves to the next control when one is rejected, then remembers it', async () => {
+        mockBackend()
+        const { model } = setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-next' })
+
+        await useTranslationStore.getState().translate('ja')
+        fire('chat-error', { conversation_id: 'conv-1', error: '400 effort none not supported' })
+        await vi.waitFor(() => expect(sentControls()).toEqual([CONTROLS[0], CONTROLS[1]]))
+        expect(invokeMock).toHaveBeenCalledWith('delete_conversation', { id: 'conv-1' })
+        expect(useTranslationStore.getState().error).toBeNull()
+        expect(useTranslationStore.getState().isTranslating).toBe(true)
+
+        fire('chat-stream', { conversation_id: 'conv-2', content: 'Konnichiwa' })
+        fire('chat-complete', { conversation_id: 'conv-2', message: {} })
+        expect(useTranslationStore.getState().outputText).toBe('Konnichiwa')
+        const key = reasoningControlKey(model.id, 'custom_openai', 'wire-next')
+        expect(JSON.parse(localStorage.getItem(REASONING_CONTROL_STORAGE_KEY)!)).toEqual({
+          [key]: 1,
+        })
+
+        // The next translation starts from the control that worked.
+        invokeMock.mockClear()
+        useTranslationStore.getState().setInputText('again')
+        await useTranslationStore.getState().translate('ja')
+        expect(sentControls()).toEqual([CONTROLS[1]])
+      })
+
+      it('falls back to provider defaults after the last control', async () => {
+        mockBackend()
+        setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-last' })
+
+        await useTranslationStore.getState().translate('ja')
+        fire('chat-error', { conversation_id: 'conv-1', error: '400 rejected' })
+        await vi.waitFor(() => expect(sentControls()).toHaveLength(2))
+        fire('chat-error', { conversation_id: 'conv-2', error: '400 rejected' })
+        await vi.waitFor(() => expect(sentControls()).toEqual([...CONTROLS, 'defaults']))
+
+        // An error without a control to drop is reported.
+        fire('chat-error', { conversation_id: 'conv-3', error: '400 rejected' })
+        expect(useTranslationStore.getState().error).toBe('400 rejected')
+        expect(useTranslationStore.getState().isTranslating).toBe(false)
+      })
+
+      it('reports errors that are not a rejected control', async () => {
+        mockBackend({ rejects: false })
+        setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-auth' })
+
+        await useTranslationStore.getState().translate('ja')
+        fire('chat-error', { conversation_id: 'conv-1', error: '401 bad key' })
+
+        await vi.waitFor(() => expect(useTranslationStore.getState().error).toBe('401 bad key'))
+        expect(sentControls()).toEqual([CONTROLS[0]])
+      })
+
+      it('does not retry once output has arrived', async () => {
+        mockBackend()
+        setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-output' })
+
+        await useTranslationStore.getState().translate('ja')
+        fire('chat-stream-reasoning', { conversation_id: 'conv-1', content: 'hmm' })
+        fire('chat-error', { conversation_id: 'conv-1', error: '400 mid-stream' })
+
+        expect(useTranslationStore.getState().error).toBe('400 mid-stream')
+        expect(invokeMock).not.toHaveBeenCalledWith(
+          'translation_rejects_reasoning_control',
+          expect.anything()
+        )
+      })
+
+      it('does not report a rejection checked after the user stopped', async () => {
+        let resolveCheck: (value: boolean) => void = () => {}
+        invokeMock.mockImplementation(async (cmd: string) => {
+          if (cmd === 'create_conversation') return { id: 'conv-1' }
+          if (cmd === 'translation_reasoning_controls') return CONTROLS
+          if (cmd === 'translation_rejects_reasoning_control')
+            return new Promise<boolean>((r) => (resolveCheck = r))
+          return undefined
+        })
+        setupTranslate({ provider_type: 'custom_openai', api_style: 'wire-stop' })
+
+        await useTranslationStore.getState().translate('ja')
+        fire('chat-error', { conversation_id: 'conv-1', error: '400 rejected' })
+        useTranslationStore.getState().stopTranslation()
+        resolveCheck(true)
+        await vi.waitFor(() => expect(sentControls()).toHaveLength(1))
+
+        expect(useTranslationStore.getState().error).toBeNull()
+        expect(useTranslationStore.getState().isTranslating).toBe(false)
+      })
+    })
+
+    it('shows thinking while the model reasons, until text arrives', async () => {
+      setupTranslate()
+
+      await useTranslationStore.getState().translate('fr')
+      expect(useTranslationStore.getState().isThinking).toBe(false)
+      fire('chat-stream-reasoning', { conversation_id: 'conv-1', content: 'Let me see' })
+      expect(useTranslationStore.getState().isThinking).toBe(true)
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'Bonjour' })
+      expect(useTranslationStore.getState().isThinking).toBe(false)
+    })
+
+    it('shows thinking for a leading <think> block in the text stream', async () => {
+      setupTranslate()
+
+      await useTranslationStore.getState().translate('fr')
+      fire('chat-stream', { conversation_id: 'conv-1', content: '<think>hmm' })
+      expect(useTranslationStore.getState().isThinking).toBe(true)
+      fire('chat-stream', { conversation_id: 'conv-1', content: '</think>Bonjour' })
+      expect(useTranslationStore.getState().isThinking).toBe(false)
+      expect(useTranslationStore.getState().outputText).toBe('Bonjour')
     })
   })
 

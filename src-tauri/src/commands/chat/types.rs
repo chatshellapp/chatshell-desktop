@@ -32,4 +32,8 @@ pub struct ParameterOverrides {
     pub top_p: Option<f64>,
     pub frequency_penalty: Option<f64>,
     pub presence_penalty: Option<f64>,
+    /// Extra request fields sent as-is (e.g. a translation's reasoning
+    /// control).
+    #[serde(default)]
+    pub additional_params: Option<serde_json::Value>,
 }

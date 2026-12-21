@@ -820,7 +820,7 @@ async fn process_llm_request(
             top_p: overrides.top_p,
             frequency_penalty: overrides.frequency_penalty,
             presence_penalty: overrides.presence_penalty,
-            additional_params: None,
+            additional_params: overrides.additional_params,
         }
     } else {
         tracing::info!(

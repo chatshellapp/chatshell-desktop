@@ -365,6 +365,19 @@ describe('TranslationContent', () => {
     expect(within(target).getByText('Updated paragraph.')).toBeInTheDocument()
   })
 
+  it('says the model is thinking while reasoning streams and no text has arrived', () => {
+    useTranslationStore.setState({ isTranslating: true, isThinking: true })
+    render(<TranslationContent />)
+    expect(screen.getByText('chat:thinking')).toBeInTheDocument()
+    // The output keeps its name; only the status changes.
+    expect(
+      screen.getByRole('textbox', { name: 'translationOutputPlaceholder' })
+    ).toBeInTheDocument()
+
+    act(() => useTranslationStore.setState({ isThinking: false, outputText: 'Bonjour' }))
+    expect(screen.queryByText('chat:thinking')).not.toBeInTheDocument()
+  })
+
   it('follows streamed output only after scrolling to the bottom, and stops on scroll up', () => {
     useTranslationStore.setState({ outputText: 'Part 1', isTranslating: true })
     render(<TranslationContent />)

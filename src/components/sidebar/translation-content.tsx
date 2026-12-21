@@ -90,6 +90,7 @@ export function TranslationContent() {
     inputText,
     outputText,
     isTranslating,
+    isThinking,
     lastAttempt,
     error,
     selectedModel,
@@ -349,10 +350,19 @@ export function TranslationContent() {
                 {directionLabel ?? t('targetLanguage')}
               </span>
               {isTranslating ? (
-                <Loader2
-                  className="size-4 shrink-0 animate-spin text-muted-foreground"
-                  aria-label={t('translating')}
-                />
+                <>
+                  <Loader2
+                    className="size-4 shrink-0 animate-spin text-muted-foreground"
+                    aria-label={t('translating')}
+                  />
+                  {/* Reasoning streams no text; say why the output is still empty. */}
+                  <span
+                    className="shrink-0 truncate text-xs text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {isThinking ? t('chat:thinking') : ''}
+                  </span>
+                </>
               ) : (
                 lastAttempt && (
                   <Button
