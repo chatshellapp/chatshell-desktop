@@ -129,6 +129,15 @@ beforeEach(() => {
 })
 
 describe('TranslationContent', () => {
+  it('shows page banners under its toolbar, above the panes', () => {
+    render(<TranslationContent banners={<p>sync locked banner</p>} />)
+    const banner = screen.getByText('sync locked banner')
+    const title = screen.getByRole('heading', { name: 'translation' })
+    const input = screen.getByRole('textbox', { name: 'translationInputPlaceholder' })
+    expect(title.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(banner.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('renders editable source, read-only translation and one button per language', () => {
     render(<TranslationContent />)
     expect(screen.getByRole('textbox', { name: 'translationInputPlaceholder' })).toHaveValue(

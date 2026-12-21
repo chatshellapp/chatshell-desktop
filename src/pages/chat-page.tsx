@@ -205,6 +205,27 @@ export function ChatPage() {
     )
   }
 
+  const pageBanners = (
+    <>
+      <SyncLockedBanner />
+      {!keychainAvailable && showKeychainWarning && (
+        <div className="flex items-center justify-between gap-2 bg-warning/10 border-b border-warning/20 px-4 py-2 text-sm text-warning">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{t('common:keychainWarning')}</span>
+          </div>
+          <button
+            onClick={() => setShowKeychainWarning(false)}
+            className="p-1 hover:bg-warning/15 rounded transition-colors"
+            aria-label="Dismiss warning"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <>
       <SidebarProvider
@@ -256,24 +277,11 @@ export function ChatPage() {
               )}
             </h1>
           </header>
-          <SyncLockedBanner />
-          {!keychainAvailable && showKeychainWarning && (
-            <div className="flex items-center justify-between gap-2 bg-warning/10 border-b border-warning/20 px-4 py-2 text-sm text-warning">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{t('common:keychainWarning')}</span>
-              </div>
-              <button
-                onClick={() => setShowKeychainWarning(false)}
-                className="p-1 hover:bg-warning/15 rounded transition-colors"
-                aria-label="Dismiss warning"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
+          {/* Translation draws its own toolbar on wide windows and places
+              the banners under it, as they sit under this header elsewhere. */}
+          {!isTranslation && pageBanners}
           {isTranslation ? (
-            <TranslationContent />
+            <TranslationContent banners={pageBanners} />
           ) : showContactProfile && selectedContact ? (
             <ContactProfile
               contact={selectedContact}

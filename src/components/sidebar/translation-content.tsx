@@ -86,7 +86,11 @@ function useUiLocale(): string {
   return i18n?.language || 'en'
 }
 
-export function TranslationContent() {
+/**
+ * @param banners Page-wide notices (sync locked, keychain), shown under the
+ *   toolbar the way the other pages show them under their header.
+ */
+export function TranslationContent({ banners }: { banners?: React.ReactNode } = {}) {
   const { t } = useTranslation('sidebar')
   const uiLocale = useUiLocale()
 
@@ -274,6 +278,7 @@ export function TranslationContent() {
           />
         </div>
       </div>
+      {banners}
 
       <div className="grid min-h-0 flex-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1">
         <TranslationTextPane
