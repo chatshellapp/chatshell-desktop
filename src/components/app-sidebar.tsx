@@ -23,10 +23,9 @@ import { ContactsContent } from '@/components/sidebar/contacts-content'
 import { LibraryContent } from '@/components/sidebar/library-content'
 import { ArtifactsContent } from '@/components/sidebar/artifacts-content'
 import {
-  TranslationHistoryControls,
+  NewTranslationButton,
   TranslationHistoryList,
 } from '@/components/sidebar/translation-history'
-import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
 import {
   IS_APPLE_PLATFORM,
   NEW_CONVERSATION_SHORTCUT,
@@ -58,6 +57,9 @@ import type { Assistant as AssistantListItem } from '@/components/assistant-list
 import type { Assistant as AssistantDB } from '@/types/assistant'
 import type { Prompt as PromptDB } from '@/types/prompt'
 import type { ModelParameterPreset } from '@/types'
+
+/** Sections usable with the sidebar collapsed; choosing one leaves it as it is. */
+const SECTIONS_WITHOUT_PANEL = new Set(['conversations', 'translation'])
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   activeSection: string
@@ -125,17 +127,6 @@ export function AppSidebar({
   React.useEffect(() => {
     if (activeSection === 'library') ensureSkillsLoaded()
   }, [activeSection, ensureSkillsLoaded])
-
-  // Loaded up front so opening Translation can tell whether there is history
-  // to show in the panel.
-  const ensureTranslationHistoryLoaded = useTranslationHistoryStore((state) => state.ensureLoaded)
-  React.useEffect(() => {
-    ensureTranslationHistoryLoaded()
-  }, [ensureTranslationHistoryLoaded])
-  const hasTranslationHistory = () => {
-    const { isLoaded, entries } = useTranslationHistoryStore.getState()
-    return !isLoaded || entries.length > 0
-  }
 
   const promptGroups = usePromptGroups()
 
@@ -423,7 +414,11 @@ export function AppSidebar({
           </div>
         )
       case 'translation':
-        return <TranslationHistoryControls className="px-1" />
+        return (
+          <div className="px-3 pt-2 pb-2">
+            <NewTranslationButton />
+          </div>
+        )
       case 'settings':
         return null
       default:
@@ -461,9 +456,10 @@ export function AppSidebar({
         activeItem={activeItem}
         onItemClick={(item) => {
           onSectionChange(item.id)
-          // Translation needs the width for its two panes, so its history
-          // panel only opens by itself when there is history to show.
-          setOpen(item.id !== 'translation' || hasTranslationHistory())
+          // Conversations and Translation work without the list panel, so
+          // switching to them keeps the sidebar as it is. The other sections
+          // are worked from their lists and open it.
+          if (!SECTIONS_WITHOUT_PANEL.has(item.id)) setOpen(true)
           setOpenMobile(false)
         }}
         onSettingsClick={() => setSettingsDialogOpen(true)}

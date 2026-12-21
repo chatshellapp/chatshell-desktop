@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { History, Search, Trash2, X } from 'lucide-react'
+import { History, Search, Square, SquarePen, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
-import type { TranslationHistoryEntry } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Item, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
+import { MorphSpinner } from '@/components/ui/morph-spinner'
 import { useSidebar } from '@/components/ui/sidebar'
 import {
   AlertDialog,
@@ -19,6 +21,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { cn, formatConversationTimestamp } from '@/lib/utils'
+import { startNewTranslation } from '@/lib/new-translation'
+import { FilterNoMatches } from './filter-no-matches'
 import { AUTO_LANGUAGE, getDisplayName } from '@/lib/translationLanguages'
 import {
   filterTranslationHistory,
@@ -31,6 +35,22 @@ function useUiLocale(): string {
   return i18n?.language || 'en'
 }
 
+/** Running and failed translations, newest first, filtered like history. */
+function useVisibleJobs(query: string) {
+  const jobs = useTranslationStore((s) => s.jobs)
+  return useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase()
+    return Object.values(jobs)
+      .filter(
+        (job) =>
+          !needle ||
+          job.inputText.toLocaleLowerCase().includes(needle) ||
+          job.outputText.toLocaleLowerCase().includes(needle)
+      )
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  }, [jobs, query])
+}
+
 /**
  * Entries filtered by `query`, plus the entry currently shown in the editor:
  * the newest one whose source and translation match the editor exactly.
@@ -40,6 +60,7 @@ function useVisibleHistory(query: string) {
   const ensureLoaded = useTranslationHistoryStore((s) => s.ensureLoaded)
   const inputText = useTranslationStore((s) => s.inputText)
   const outputText = useTranslationStore((s) => s.outputText)
+  const viewingJob = useTranslationStore((s) => s.viewedJobId !== null)
 
   useEffect(() => {
     ensureLoaded()
@@ -48,21 +69,89 @@ function useVisibleHistory(query: string) {
   const visibleEntries = useMemo(() => filterTranslationHistory(entries, query), [entries, query])
   const currentId = useMemo(
     () =>
-      entries.find((e) => e.source_text === inputText && e.translated_text === outputText)?.id ??
-      null,
-    [entries, inputText, outputText]
+      viewingJob
+        ? null
+        : (entries.find((e) => e.source_text === inputText && e.translated_text === outputText)
+            ?.id ?? null),
+    [entries, inputText, outputText, viewingJob]
   )
   return { entries, visibleEntries, currentId }
 }
 
-/** History entries; selecting one loads it back into the editor. */
+/**
+ * One translation in the list, shaped like a conversation row: the source
+ * text, a muted line with the translation, then the direction and time (a
+ * spinner while it runs), with the row action floating over the title.
+ */
+function TranslationRow({
+  title,
+  description,
+  direction,
+  status,
+  current,
+  onSelect,
+  action,
+}: {
+  title: string
+  description: React.ReactNode
+  direction: string
+  status: React.ReactNode
+  current: boolean
+  onSelect: () => void
+  action: { label: string; icon: React.ReactNode; onClick: () => void }
+}) {
+  return (
+    <li className="group/entry relative">
+      <Item asChild>
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-current={current || undefined}
+          className={cn(
+            'w-full cursor-pointer text-left hover:bg-accent/50',
+            current && 'bg-accent'
+          )}
+        >
+          <ItemContent className="min-w-0">
+            <ItemTitle className="line-clamp-2 [overflow-wrap:anywhere]">{title}</ItemTitle>
+            <ItemDescription className="line-clamp-1 text-xs [overflow-wrap:anywhere]">
+              {description}
+            </ItemDescription>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="truncate">{direction}</span>
+              <span aria-hidden>·</span>
+              <span className="flex shrink-0 items-center">{status}</span>
+            </span>
+          </ItemContent>
+        </button>
+      </Item>
+      <div className="absolute top-3.5 right-4 rounded-md bg-accent opacity-0 transition-opacity group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-7"
+          onClick={action.onClick}
+          aria-label={action.label}
+          title={action.label}
+        >
+          {action.icon}
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+/**
+ * Running and failed translations, then history; selecting one shows it in
+ * the editor, like switching conversations.
+ */
 export function TranslationHistoryList({
   query = '',
   onSelect,
   className,
 }: {
   query?: string
-  onSelect?: (entry: TranslationHistoryEntry) => void
+  onSelect?: () => void
   className?: string
 }) {
   const { t } = useTranslation('sidebar')
@@ -70,89 +159,141 @@ export function TranslationHistoryList({
   const enabled = useTranslationHistoryStore((s) => s.enabled)
   const remove = useTranslationHistoryStore((s) => s.remove)
   const restoreFromHistory = useTranslationStore((s) => s.restoreFromHistory)
-  const isTranslating = useTranslationStore((s) => s.isTranslating)
+  const viewJob = useTranslationStore((s) => s.viewJob)
+  const dismissJob = useTranslationStore((s) => s.dismissJob)
+  const viewedJobId = useTranslationStore((s) => s.viewedJobId)
   const { entries, visibleEntries, currentId } = useVisibleHistory(query)
+  const visibleJobs = useVisibleJobs(query)
+  const hasJobs = useTranslationStore((s) => Object.keys(s.jobs).length > 0)
 
   const languageLabel = (code: string) =>
     code === AUTO_LANGUAGE ? t('autoDetect') : getDisplayName(code, uiLocale)
-
-  const handleSelect = (entry: TranslationHistoryEntry) => {
-    restoreFromHistory(entry)
-    onSelect?.(entry)
-  }
+  const directionLabel = (source: string, target: string) =>
+    t('translationDirection', { source: languageLabel(source), target: languageLabel(target) })
 
   const handleRemove = (id: string) => {
     remove(id).catch(() => toast.error(t('translationHistoryDeleteError')))
   }
 
-  let emptyMessage: string | null = null
-  if (entries.length === 0) {
-    emptyMessage = enabled ? t('translationHistoryEmpty') : t('translationHistoryOff')
-  } else if (visibleEntries.length === 0) {
-    emptyMessage = t('common:noResults')
+  if (entries.length === 0 && !hasJobs) {
+    return (
+      <div className="p-2">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <History />
+            </EmptyMedia>
+            <EmptyTitle>
+              {enabled ? t('translationHistoryEmptyTitle') : t('translationHistoryOffTitle')}
+            </EmptyTitle>
+            <EmptyDescription>
+              {enabled ? t('translationHistoryEmpty') : t('translationHistoryOff')}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    )
   }
 
-  if (emptyMessage) {
-    return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{emptyMessage}</p>
-  }
+  if (visibleEntries.length === 0 && visibleJobs.length === 0) return <FilterNoMatches />
 
   return (
-    <ul className={cn('py-1', className)} aria-label={t('translationHistory')}>
-      {visibleEntries.map((entry) => {
-        const current = entry.id === currentId
+    <ul className={cn('space-y-1 p-2', className)} aria-label={t('translationHistory')}>
+      {visibleJobs.map((job) => {
+        const running = job.status === 'running'
         return (
-          <li key={entry.id} className="group/entry relative">
-            <button
-              type="button"
-              onClick={() => handleSelect(entry)}
-              disabled={isTranslating}
-              aria-current={current || undefined}
-              className={cn(
-                'flex w-full flex-col gap-1 px-4 py-2 pr-10 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-                current && 'bg-accent'
-              )}
-            >
-              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="truncate">
-                  {t('translationDirection', {
-                    source: languageLabel(entry.source_language),
-                    target: languageLabel(entry.target_language),
-                  })}
-                </span>
-                <span aria-hidden>·</span>
-                <span className="shrink-0">{formatConversationTimestamp(entry.created_at)}</span>
-              </span>
-              <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">
-                {entry.source_text}
-              </span>
-              <span className="line-clamp-2 text-sm [overflow-wrap:anywhere] text-muted-foreground">
-                {entry.translated_text}
-              </span>
-            </button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1.5 right-1.5 opacity-0 group-focus-within/entry:opacity-100 group-hover/entry:opacity-100"
-              onClick={() => handleRemove(entry.id)}
-              aria-label={t('translationHistoryDelete')}
-              title={t('translationHistoryDelete')}
-            >
-              <X />
-            </Button>
-          </li>
+          <TranslationRow
+            key={job.id}
+            title={job.inputText}
+            description={
+              running ? (
+                job.outputText || (job.isThinking ? t('chat:thinking') : t('translating'))
+              ) : (
+                <span className="text-destructive">{job.error}</span>
+              )
+            }
+            direction={directionLabel(job.sourceLanguage, job.targetLanguage)}
+            status={
+              running ? (
+                <MorphSpinner size={14} role="status" aria-label={t('translating')} />
+              ) : (
+                <span className="text-destructive">{t('translationFailed')}</span>
+              )
+            }
+            current={job.id === viewedJobId}
+            onSelect={() => {
+              viewJob(job.id)
+              onSelect?.()
+            }}
+            action={
+              running
+                ? {
+                    label: t('stopTranslation'),
+                    icon: <Square className="size-4" />,
+                    onClick: () => dismissJob(job.id),
+                  }
+                : {
+                    label: t('common:dismiss'),
+                    icon: <X className="size-4" />,
+                    onClick: () => dismissJob(job.id),
+                  }
+            }
+          />
         )
       })}
+      {visibleEntries.map((entry) => (
+        <TranslationRow
+          key={entry.id}
+          title={entry.source_text}
+          description={entry.translated_text}
+          direction={directionLabel(entry.source_language, entry.target_language)}
+          status={formatConversationTimestamp(entry.created_at)}
+          current={entry.id === currentId}
+          onSelect={() => {
+            restoreFromHistory(entry)
+            onSelect?.()
+          }}
+          action={{
+            label: t('translationHistoryDelete'),
+            icon: <Trash2 className="size-4" />,
+            onClick: () => handleRemove(entry.id),
+          }}
+        />
+      ))}
     </ul>
   )
 }
 
-/** "Save history" switch and "Clear history" (with confirmation). */
-export function TranslationHistoryControls({ className }: { className?: string }) {
+/**
+ * Starts a blank translation; the one running keeps going in the list. No
+ * keyboard shortcut: Cmd/Ctrl+N always opens a new conversation.
+ */
+export function NewTranslationButton({ onClick }: { onClick?: () => void }) {
+  const { t } = useTranslation('sidebar')
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-9 w-full justify-center gap-2"
+      onClick={() => {
+        startNewTranslation()
+        onClick?.()
+      }}
+    >
+      <SquarePen data-icon="inline-start" />
+      <span className="truncate">{t('newTranslation')}</span>
+    </Button>
+  )
+}
+
+/**
+ * "Clear history" (with confirmation), styled like the action buttons in the
+ * other sidebar footers. Saving history is toggled in translation settings.
+ */
+export function TranslationHistoryClearButton({ className }: { className?: string }) {
   const { t } = useTranslation('sidebar')
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const hasEntries = useTranslationHistoryStore((s) => s.entries.length > 0)
-  const enabled = useTranslationHistoryStore((s) => s.enabled)
-  const setEnabled = useTranslationHistoryStore((s) => s.setEnabled)
   const clearAll = useTranslationHistoryStore((s) => s.clearAll)
 
   const handleClear = () => {
@@ -160,21 +301,17 @@ export function TranslationHistoryControls({ className }: { className?: string }
   }
 
   return (
-    <div className={cn('flex items-center justify-between gap-3', className)}>
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Switch
-          checked={enabled}
-          onCheckedChange={setEnabled}
-          aria-label={t('translationHistorySave')}
-        />
-        {t('translationHistorySave')}
-      </label>
-      {hasEntries && (
-        <Button variant="ghost" size="sm" onClick={() => setConfirmClearOpen(true)}>
-          <Trash2 data-icon="inline-start" />
-          {t('translationHistoryClear')}
-        </Button>
-      )}
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className={cn('h-9 w-full justify-center gap-2', className)}
+        disabled={!hasEntries}
+        onClick={() => setConfirmClearOpen(true)}
+      >
+        <Trash2 className="size-4" />
+        <span className="truncate">{t('translationHistoryClear')}</span>
+      </Button>
 
       <AlertDialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen}>
         <AlertDialogContent>
@@ -195,41 +332,42 @@ export function TranslationHistoryControls({ className }: { className?: string }
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
+  )
+}
+
+/** Switch for whether new translations are saved to history. */
+export function TranslationHistorySaveSwitch({ id }: { id?: string }) {
+  const { t } = useTranslation('sidebar')
+  const enabled = useTranslationHistoryStore((s) => s.enabled)
+  const setEnabled = useTranslationHistoryStore((s) => s.setEnabled)
+  return (
+    <Switch
+      id={id}
+      checked={enabled}
+      onCheckedChange={setEnabled}
+      aria-label={t('translationHistorySave')}
+    />
   )
 }
 
 /**
- * Header button for history. On wide windows history lives in the sidebar
- * list panel and this button shows or hides it; on narrow windows, where that
- * panel is not available, it opens history in a popover instead.
+ * History for narrow windows, where the sidebar list panel is not available.
+ * On wide windows history lives in that panel, opened by the sidebar trigger
+ * like every other section, so this renders nothing.
  */
-export function TranslationHistoryButton({ disabled }: { disabled: boolean }) {
-  const { t } = useTranslation('sidebar')
-  const { isMobile, open, toggleSidebar } = useSidebar()
-
-  if (isMobile) return <TranslationHistoryPopover disabled={disabled} />
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      onClick={toggleSidebar}
-      aria-label={t('translationHistory')}
-      aria-pressed={open}
-      title={t('translationHistory')}
-      className={cn(open && 'bg-accent')}
-    >
-      <History />
-    </Button>
-  )
+export function TranslationHistoryButton() {
+  const { isMobile } = useSidebar()
+  if (!isMobile) return null
+  return <TranslationHistoryPopover />
 }
 
-function TranslationHistoryPopover({ disabled }: { disabled: boolean }) {
+function TranslationHistoryPopover() {
   const { t } = useTranslation('sidebar')
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const hasEntries = useTranslationHistoryStore((s) => s.entries.length > 0)
+  const hasJobs = useTranslationStore((s) => Object.keys(s.jobs).length > 0)
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
@@ -242,7 +380,6 @@ function TranslationHistoryPopover({ disabled }: { disabled: boolean }) {
         <Button
           variant="ghost"
           size="icon"
-          disabled={disabled}
           aria-label={t('translationHistory')}
           title={t('translationHistory')}
         >
@@ -252,7 +389,7 @@ function TranslationHistoryPopover({ disabled }: { disabled: boolean }) {
       <PopoverContent align="end" className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-0 p-0">
         <h2 className="border-b px-3 py-2.5 text-sm font-semibold">{t('translationHistory')}</h2>
 
-        {hasEntries && (
+        {(hasEntries || hasJobs) && (
           <div className="relative border-b px-3 py-2">
             <Search className="pointer-events-none absolute top-1/2 left-5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -271,7 +408,9 @@ function TranslationHistoryPopover({ disabled }: { disabled: boolean }) {
           className="max-h-96 overflow-y-auto"
         />
 
-        <TranslationHistoryControls className="border-t py-1.5 pr-2 pl-3" />
+        <div className="border-t p-2">
+          <NewTranslationButton onClick={() => handleOpenChange(false)} />
+        </div>
       </PopoverContent>
     </Popover>
   )
