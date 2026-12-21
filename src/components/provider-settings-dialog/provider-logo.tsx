@@ -17,6 +17,7 @@ import githubLogo from '@/assets/avatars/providers/github.png'
 import githubCopilotLogo from '@/assets/avatars/providers/githubcopilot.png'
 import opencodeLogo from '@/assets/avatars/providers/opencode.png'
 import veniceLogo from '@/assets/avatars/providers/venice.png'
+import doublewordLogo from '@/assets/avatars/providers/doubleword.png'
 import fireworksLogo from '@/assets/avatars/providers/fireworks.png'
 import nvidiaLogo from '@/assets/avatars/providers/nvidia.png'
 import huggingfaceLogo from '@/assets/avatars/providers/huggingface.png'
@@ -32,6 +33,7 @@ import siliconflowLogo from '@/assets/avatars/providers/siliconflow.png'
 import modelscopeLogo from '@/assets/avatars/providers/modelscope.png'
 import mimoLogo from '@/assets/avatars/providers/mimo.png'
 import ollamaLogo from '@/assets/avatars/providers/ollama.png'
+import llamacppLogo from '@/assets/avatars/providers/llamacpp.png'
 import lmstudioLogo from '@/assets/avatars/providers/lmstudio.png'
 import zaiLogo from '@/assets/avatars/providers/zai.png'
 import volcengineLogo from '@/assets/avatars/providers/volcengine.png'
@@ -60,6 +62,7 @@ const PROVIDER_LOGOS: Record<string, string> = {
   perplexity: perplexityLogo,
   together: togetherLogo,
   venice: veniceLogo,
+  doubleword: doublewordLogo,
   opencode: opencodeLogo,
   opencode_go: opencodeLogo,
   xai: xaiLogo,
@@ -91,6 +94,7 @@ const PROVIDER_LOGOS: Record<string, string> = {
   xirang: stateCloudLogo,
   mimo: mimoLogo,
   ollama: ollamaLogo,
+  llamacpp: llamacppLogo,
   lmstudio: lmstudioLogo,
   gpustack: gpustackLogo,
   ovms: ovmsLogo,

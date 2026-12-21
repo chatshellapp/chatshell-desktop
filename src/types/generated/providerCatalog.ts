@@ -112,7 +112,7 @@ export const BUILTIN_PROVIDER_TEMPLATES: BuiltinProvider[] = [
   },
   {
     "id": "xai",
-    "name": "xAI",
+    "name": "SpaceXSI (Grok)",
     "default_base_url": "https://api.x.ai",
     "requires_api_key": true,
     "requires_sign_in": false,
@@ -138,14 +138,6 @@ export const BUILTIN_PROVIDER_TEMPLATES: BuiltinProvider[] = [
     "id": "hyperbolic",
     "name": "Hyperbolic",
     "default_base_url": "https://api.hyperbolic.xyz",
-    "requires_api_key": true,
-    "requires_sign_in": false,
-    "supports_model_fetch": true
-  },
-  {
-    "id": "galadriel",
-    "name": "Galadriel",
-    "default_base_url": "https://api.galadriel.com/v1/verified",
     "requires_api_key": true,
     "requires_sign_in": false,
     "supports_model_fetch": true

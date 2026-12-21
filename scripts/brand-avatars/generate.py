@@ -40,30 +40,33 @@ ANDROID = WORKSPACE / 'chatshell-android/app/src/main/assets/avatars'
 # Output asset name -> source. Sources are a lobe-icons static avatar name,
 # `color:<name>` (lobe-icons color icon on white, for brands whose lobe avatar
 # is monochrome although an original color mark exists), or `custom:<name>`
-# (brands missing from lobe-icons).
+# (brands missing from lobe-icons, or whose lobe-icons artwork predates a
+# rebrand; composed from the brand's own icon in `sources/`).
 PROVIDERS: dict[str, str] = {
     'anthropic': 'anthropic',
     'azure': 'azure',
     'baichuan': 'baichuan',
-    'baiducloud': 'baiducloud',
+    'baiducloud': 'custom:baiducloud',
     'bailian': 'bailian',
     'cerebras': 'cerebras',
-    'cohere': 'cohere',
+    'cohere': 'color:cohere',
     'deepseek': 'deepseek',
-    'fireworks': 'fireworks',
+    'doubleword': 'custom:doubleword',
+    'fireworks': 'custom:fireworks',
     'galadriel': 'custom:galadriel',
     'github': 'github',
     'githubcopilot': 'githubcopilot',
     'google': 'google',
     'gpustack': 'custom:gpustack',
-    'groq': 'groq',
+    'groq': 'custom:groq',
     'huggingface': 'huggingface',
     'hyperbolic': 'hyperbolic',
+    'llamacpp': 'custom:llamacpp',
     'lmstudio': 'lmstudio',
     'mimo': 'xiaomimimo',
     'minimax': 'minimax',
     'mira': 'custom:mira',
-    'mistral': 'mistral',
+    'mistral': 'color:mistral',
     'modelscope': 'modelscope',
     'moonshot': 'moonshot',
     'nvidia': 'nvidia',
@@ -75,53 +78,54 @@ PROVIDERS: dict[str, str] = {
     'perplexity': 'perplexity',
     'siliconflow': 'siliconcloud',
     'statecloud': 'statecloud',
-    'stepfun': 'color:stepfun',
+    'stepfun': 'custom:stepfun',
     'tencentcloud': 'tencentcloud',
     'together': 'together',
-    'venice': 'venice',
+    'venice': 'custom:venice',
     'volcengine': 'volcengine',
-    'xai': 'xai',
+    'xai': 'custom:spacexsi',
     'yi': 'zeroone',
     'zai': 'zai',
     'zenmux': 'zenmux',
-    'zhipu': 'zhipu',
+    # Zhipu's BigModel platform now carries the Z.ai mark.
+    'zhipu': 'zai',
 }
 
 MODELS: dict[str, str] = {
     'baichuan': 'baichuan',
     'claude': 'claude',
     'codegeex': 'codegeex',
-    'cohere': 'cohere',
+    'cohere': 'color:cohere',
     'copilot': 'copilot',
     'dbrx': 'dbrx',
     'deepseek': 'deepseek',
-    'dolphin': 'dolphin',
+    'dolphin': 'custom:dolphin',
     'doubao': 'doubao',
-    'flux': 'flux',
+    'flux': 'custom:bfl',
     'gemini': 'gemini',
     'gemma': 'gemma',
     'glm': 'zai',
     'gpt': 'openai',
     'grok': 'grok',
-    'groq': 'groq',
+    'groq': 'custom:groq',
     'hailuo': 'hailuo',
     'hunyuan': 'hunyuan',
     'internlm': 'internlm',
     'jamba': 'ai21',
     'kimi': 'kimi',
     'llama': 'meta',
-    'microsoft': 'microsoft',
+    'microsoft': 'color:microsoft',
     'midjourney': 'midjourney',
     'mimo': 'xiaomimimo',
     'minimax': 'minimax',
-    'mistral': 'mistral',
+    'mistral': 'color:mistral',
     'nvidia': 'nvidia',
     'perplexity': 'perplexity',
     'qwen': 'qwen',
     'rwkv': 'rwkv',
     'spark': 'spark',
     'stability': 'stability',
-    'stepfun': 'color:stepfun',
+    'stepfun': 'custom:stepfun',
     'upstage': 'upstage',
     'voyage': 'voyage',
     'wenxin': 'wenxin',
@@ -209,9 +213,73 @@ def extract_mark(
     return out
 
 
+def official_mark(name: str, background: tuple[int, int, int], scale: float) -> Image.Image:
+    """Center a transparent mark from `sources/` on its brand background.
+
+    These sources are the brand's own icon artwork with the background shape
+    removed (SVGs rasterized at 1024 px), so only the mark itself is stored.
+    """
+    return place_mark(Image.open(SOURCES / f'{name}.png').convert('RGBA'), background, scale)
+
+
+def flat_mark(
+    name: str, background: tuple[int, int, int], scale: float, threshold: float
+) -> Image.Image:
+    """Lift a mark off a raster icon drawn on a solid `background`."""
+    src = Image.open(SOURCES / f'{name}.png').convert('RGBA')
+    flat = Image.new('RGBA', src.size, background + (255,))
+    flat.alpha_composite(src)
+    return place_mark(extract_mark(flat, background, threshold), background, scale)
+
+
+def custom_fireworks() -> Image.Image:
+    # fireworks.ai/icon.svg: plum mark on off-white.
+    return official_mark('fireworks', (249, 247, 245), 0.66)
+
+
+def custom_groq() -> Image.Image:
+    # groq.com/favicon.svg: white bolt on Groq orange.
+    return official_mark('groq', (244, 62, 1), 0.56)
+
+
+def custom_bfl() -> Image.Image:
+    # Black Forest Labs (bfl.ai/icon0.svg): dark mountain mark on white.
+    return official_mark('bfl', (255, 255, 255), 0.64)
+
+
 def custom_galadriel() -> Image.Image:
-    # Official app icon: white four-point star on Galadriel blue, already an avatar.
-    return Image.open(SOURCES / 'galadriel.png').convert('RGB').resize((SIZE, SIZE), Image.LANCZOS)
+    # galadriel.com/favicon.svg: cyan, pink and gold star on deep navy.
+    return official_mark('galadriel', (13, 10, 31), 0.66)
+
+
+def custom_stepfun() -> Image.Image:
+    # stepfun.com/step_favicon.svg: black step blocks on white.
+    return official_mark('stepfun', (255, 255, 255), 0.5)
+
+
+def custom_dolphin() -> Image.Image:
+    # dphn.ai/favicon.svg (an embedded 256 px PNG): white dolphin and sparkle
+    # on a blue disc.
+    return flat_mark('dolphin', (97, 129, 246), 0.64, threshold=200.0)
+
+
+def custom_spacexsi() -> Image.Image:
+    # SpaceX Super Intelligence, formerly xAI (spacexsi.com/icon.png): white
+    # X with swoosh on black.
+    return flat_mark('spacexsi', (0, 0, 0), 0.66, threshold=255.0)
+
+
+def custom_venice() -> Image.Image:
+    # venice.ai/favicon.png: navy crossed keys on cream.
+    return flat_mark('venice', (255, 254, 250), 0.62, threshold=200.0)
+
+
+def custom_baiducloud() -> Image.Image:
+    # Baidu AI Cloud's current favicon (bce.bdstatic.com/img/newfavicon.ico,
+    # 96 px; no larger copy is published): gradient cube on white.
+    src = Image.open(SOURCES / 'baiducloud.png').convert('RGBA')
+    src = src.resize((src.width * SUPERSAMPLE, src.height * SUPERSAMPLE), Image.LANCZOS)
+    return place_mark(src, (255, 255, 255), 0.6)
 
 
 def custom_mira() -> Image.Image:
@@ -252,11 +320,77 @@ def custom_ovms() -> Image.Image:
     return img.resize((SIZE, SIZE), Image.LANCZOS)
 
 
+def custom_llamacpp() -> Image.Image:
+    # llama.cpp's own macOS app icon (ui brand assets): white mark on a
+    # charcoal rounded square. Drop the rounded square and re-center the mark
+    # on the same charcoal so it fills the circle.
+    bg = (63, 64, 64)
+    src = Image.open(SOURCES / 'llamacpp.png').convert('RGBA')
+    flat = Image.new('RGBA', src.size, bg + (255,))
+    flat.alpha_composite(src)
+    w, h = src.size
+    inner = flat.crop((round(w * 0.2), round(h * 0.2), round(w * 0.8), round(h * 0.8)))
+    mark = extract_mark(inner, bg, threshold=120.0)
+    return place_mark(mark, bg, 0.58)
+
+
+def convex_hull(points: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Andrew's monotone chain; returns the hull in counter-clockwise order."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[int, int]] = []
+    upper: list[tuple[int, int]] = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def custom_doubleword() -> Image.Image:
+    # Official GitHub org avatar: the black "DW" cube on a charcoal grid.
+    # Cut the cube out along its outline and center it on plain charcoal,
+    # dropping the grid lines.
+    bg = (38, 38, 38)
+    src = Image.open(SOURCES / 'doubleword.png').convert('RGB')
+    px = src.load()
+    cube = [
+        (x, y)
+        for y in range(src.height)
+        for x in range(src.width)
+        if max(px[x, y]) < 12
+    ]
+    mask = Image.new('L', src.size, 0)
+    ImageDraw.Draw(mask).polygon(convex_hull(cube), fill=255)
+    mark = src.convert('RGBA')
+    mark.putalpha(mask)
+    return place_mark(mark, bg, 0.64)
+
+
 CUSTOM = {
+    'baiducloud': custom_baiducloud,
+    'bfl': custom_bfl,
+    'dolphin': custom_dolphin,
+    'fireworks': custom_fireworks,
     'galadriel': custom_galadriel,
+    'groq': custom_groq,
+    'spacexsi': custom_spacexsi,
+    'stepfun': custom_stepfun,
+    'venice': custom_venice,
     'mira': custom_mira,
     'gpustack': custom_gpustack,
     'ovms': custom_ovms,
+    'llamacpp': custom_llamacpp,
+    'doubleword': custom_doubleword,
 }
 
 

@@ -18,6 +18,9 @@ import perplexityAvatar from '@/assets/avatars/models/perplexity.png'
 import midjourneyAvatar from '@/assets/avatars/models/midjourney.png'
 import upstageAvatar from '@/assets/avatars/models/upstage.png'
 import voyageAvatar from '@/assets/avatars/models/voyage.png'
+import mimoAvatar from '@/assets/avatars/models/mimo.png'
+import microsoftAvatar from '@/assets/avatars/models/microsoft.png'
+import sparkAvatar from '@/assets/avatars/models/spark.png'
 
 vi.mock('@/lib/logger', () => ({
   logger: {
@@ -46,6 +49,11 @@ describe('getModelLogoById', () => {
     ['gpt-4o-mini', gptAvatar],
     ['chatgpt-4o-latest', gptAvatar],
     ['o3-mini', gptAvatar],
+    ['openai/o4-mini', gptAvatar],
+    ['openai-o3', gptAvatar],
+    ['tts-1-hd', gptAvatar],
+    ['openai/tts-1', gptAvatar],
+    ['gpt-4o-mini-tts', gptAvatar],
     ['text-embedding-3-small', gptAvatar],
     ['dall-e-3', gptAvatar],
     ['whisper-1', gptAvatar],
@@ -62,6 +70,8 @@ describe('getModelLogoById', () => {
     ['chatglm3-6b', glmAvatar],
     ['doubao-pro-32k', doubaoAvatar],
     ['ep-20240903144317', doubaoAvatar],
+    ['seed-2-1-turbo', doubaoAvatar],
+    ['bytedance-seed/seed-1.6', doubaoAvatar],
     ['mistral-large-latest', mistralAvatar],
     ['codestral-latest', mistralAvatar],
     ['moonshot-v1-8k', kimiAvatar],
@@ -76,6 +86,19 @@ describe('getModelLogoById', () => {
     ['mj-v6', midjourneyAvatar],
     ['solar-pro', upstageAvatar],
     ['voyage-3', voyageAvatar],
+    // Other vendors' TTS models and ids with an `o` before a digit are not OpenAI's.
+    ['x-ai/grok-voice-tts-1.0', grokAvatar],
+    ['gemini-2.5-pro-tts', geminiAvatar],
+    ['mimo-v2.5-tts', mimoAvatar],
+    ['qwen3-tts-voicedesign', qwenAvatar],
+    ['solar-pro3', upstageAvatar],
+    ['upstage/solar-pro2', upstageAvatar],
+    // Meta's Muse Spark is not iFlytek's Spark.
+    ['muse-spark-1.3', llamaAvatar],
+    ['meta/muse-spark-1.2', llamaAvatar],
+    ['spark-x1', sparkAvatar],
+    ['generalv3.5', sparkAvatar],
+    ['mai-code-1.1-flash', microsoftAvatar],
   ])('maps %s to the vendor logo', (modelId, expected) => {
     expect(getModelLogoById(modelId)).toBe(expected)
   })
@@ -98,6 +121,18 @@ describe('getModelLogoById', () => {
   it('returns undefined for unknown vendors', () => {
     expect(getModelLogoById('totally-unknown-model')).toBeUndefined()
     expect(getModelLogoById('my-own-inhouse-llm')).toBeUndefined()
+  })
+
+  it('leaves non-OpenAI ids that only resemble its patterns unmatched', () => {
+    for (const id of [
+      'google/veo3.1',
+      'holo3-35b-a3b',
+      'Sao10K/L3.1-70B-Euryale-v2.2',
+      'google/text-embedding-005',
+      'vispark/vision-large',
+    ]) {
+      expect(getModelLogoById(id)).toBeUndefined()
+    }
   })
 
   it('returns undefined for plain digits or symbols that match no pattern', () => {

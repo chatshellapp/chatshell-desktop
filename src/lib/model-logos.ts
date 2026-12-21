@@ -60,7 +60,8 @@ export function getModelLogoById(modelId: string): string | undefined {
   // Key is a regex pattern, value is the logo path
   const logoMap: LogoMap = {
     // OpenAI models - unified pattern
-    '(o[1-9]|gpt-[3-9]|gpt|chatgpt|text-moderation|text-embedding|dall-e|whisper|tts)': gptAvatar,
+    '((^|[/:\\s-])o[1-9]\\b|gpt|text-moderation|text-embedding-(3|ada)|dall-e|whisper|(^|/)tts-1)':
+      gptAvatar,
 
     // Anthropic Claude models
     '(claude|anthropic)': claudeAvatar,
@@ -70,7 +71,7 @@ export function getModelLogoById(modelId: string): string | undefined {
     gemma: gemmaAvatar,
 
     // Meta models
-    llama: llamaAvatar,
+    '(llama|muse-spark)': llamaAvatar,
 
     // Alibaba models
     '(qwen|qwq|qvq)': qwenAvatar,
@@ -79,18 +80,18 @@ export function getModelLogoById(modelId: string): string | undefined {
     '(mixtral|mistral|codestral|ministral|magistral)': mistralAvatar,
     '(moonshot|kimi)': kimiAvatar,
     '(glm|chatglm|cogview|zhipu)': glmAvatar,
-    '(doubao|seedream|ep-202)': doubaoAvatar,
+    '(doubao|seedream|seedance|(^|/)seed-|ep-202)': doubaoAvatar,
     '(ernie|wenxin|tao-)': wenxinAvatar,
     hunyuan: hunyuanAvatar,
     '\\bhy[0-9]': hunyuanAvatar,
-    '(sparkdesk|generalv|spark)': sparkAvatar,
+    '(sparkdesk|generalv|(^|[/\\s])spark)': sparkAvatar,
     'yi-': yiAvatar,
     '(cohere|command-r)': cohereAvatar,
     'step-': stepfunAvatar,
     '(minimax|abab)': minimaxAvatar,
     '(stable-|sdxl|sd3|sd2)': stabilityAvatar,
     grok: grokAvatar,
-    '(phi-|wizardlm|microsoft)': microsoftAvatar,
+    '(phi-|wizardlm|microsoft|(^|/)mai-)': microsoftAvatar,
     baichuan: baichuanAvatar,
     '(copilot|creative|balanced|precise)': copilotAvatar,
     '(sonar|perplexity)': perplexityAvatar,
