@@ -633,6 +633,7 @@ pub fn run() {
             commands::disconnect_mcp_server,
             commands::list_mcp_server_tools,
             commands::list_mcp_server_icons,
+            commands::list_mcp_server_features,
             commands::start_mcp_oauth,
             commands::complete_mcp_oauth,
             commands::check_mcp_oauth_status,

@@ -74,3 +74,39 @@ export function getTransportType(tool: Tool): McpTransportType {
   const config = parseMcpConfig(tool.config)
   return config?.transport ?? 'http'
 }
+
+/** A prompt an MCP server offers (FR-13); mirrors the backend type. */
+export interface McpPromptInfo {
+  name: string
+  title?: string | null
+  description?: string | null
+  arguments: {
+    name: string
+    title?: string | null
+    description?: string | null
+    required: boolean
+  }[]
+}
+
+/** A resource an MCP server lists. */
+export interface McpResourceInfo {
+  uri: string
+  name: string
+  description?: string | null
+  mime_type?: string | null
+}
+
+/** A resource template (RFC 6570 URI template) an MCP server lists. */
+export interface McpResourceTemplateInfo {
+  uri_template: string
+  name: string
+  description?: string | null
+  mime_type?: string | null
+}
+
+/** What an MCP server offers besides tools. */
+export interface McpServerFeatures {
+  resources: McpResourceInfo[]
+  resource_templates: McpResourceTemplateInfo[]
+  prompts: McpPromptInfo[]
+}

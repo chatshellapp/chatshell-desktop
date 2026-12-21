@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import type { Tool, McpServerConfig, ProbeResult } from '@/types'
+import type { Tool, McpServerConfig, McpServerFeatures, ProbeResult } from '@/types'
 import { isMcpTool, getTransportType } from '@/types'
 import { logger } from '@/lib/logger'
 
@@ -46,6 +46,8 @@ interface McpState {
   // Per-server connection status and tools
   connectionStatus: Record<string, McpConnectionStatus>
   serverTools: Record<string, McpToolInfo[]>
+  // Resources, resource templates and prompts of connected servers
+  serverFeatures: Record<string, McpServerFeatures>
   connectionErrors: Record<string, string>
 
   // Per-server probe/discovery state
@@ -112,6 +114,7 @@ interface McpState {
   clearToolProgress: (conversationId: string, toolName: string) => void
   refreshServerTools: (id: string) => Promise<void>
   loadServerIcons: () => Promise<void>
+  loadServerFeatures: (id: string) => Promise<void>
   setServerIcon: (serverId: string, dataUrl: string) => void
 }
 
@@ -125,6 +128,7 @@ export const useMcpStore = create<McpState>()(
     testError: null,
     connectionStatus: {},
     serverTools: {},
+    serverFeatures: {},
     connectionErrors: {},
     probeResults: {},
     needsAuth: {},
@@ -256,6 +260,7 @@ export const useMcpStore = create<McpState>()(
           draft.isLoading = false
           delete draft.needsAuth[id]
           delete draft.serverIcons[id]
+          delete draft.serverFeatures[id]
         })
       } catch (error) {
         logger.error('[mcpStore] Failed to delete MCP server:', error)
@@ -396,12 +401,14 @@ export const useMcpStore = create<McpState>()(
           draft.serverTools[id] = tools
           delete draft.needsAuth[id]
         })
+        void get().loadServerFeatures(id)
       } catch (error) {
         logger.error('[mcpStore] Failed to connect to server:', { id, error })
         set((draft) => {
           draft.connectionStatus[id] = 'error'
           draft.connectionErrors[id] = String(error)
           delete draft.serverTools[id]
+          delete draft.serverFeatures[id]
         })
 
         // Auto-probe for HTTP servers to detect OAuth requirements
@@ -525,6 +532,17 @@ export const useMcpStore = create<McpState>()(
         })
       } catch (error) {
         logger.warn('[mcpStore] Failed to load MCP server icons:', error)
+      }
+    },
+
+    loadServerFeatures: async (id: string) => {
+      try {
+        const features = await invoke<McpServerFeatures>('list_mcp_server_features', { id })
+        set((draft) => {
+          draft.serverFeatures[id] = features
+        })
+      } catch (error) {
+        logger.warn('[mcpStore] Failed to load MCP server features:', { id, error })
       }
     },
 

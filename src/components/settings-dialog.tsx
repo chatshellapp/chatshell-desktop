@@ -110,6 +110,7 @@ import { VisualsSettings } from '@/components/settings-dialog/visuals-settings'
 import { AppearanceSettings } from '@/components/settings-dialog/appearance-settings'
 import { McpServerConfigModal } from '@/components/mcp-server-config-modal'
 import { McpServerAvatar } from '@/components/mcp-server-icon'
+import { McpServerCapabilities } from '@/components/settings-dialog/mcp-server-capabilities'
 
 // Translation key per fetch strategy. Record<> forces exhaustiveness: adding
 // a WebFetchLocalMethod variant without a label here is a compile error.
@@ -420,6 +421,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const connectionStatus = useMcpStore((state) => state.connectionStatus)
   const mcpNeedsAuth = useMcpStore((state) => state.needsAuth)
   const serverTools = useMcpStore((state) => state.serverTools)
+  const serverFeatures = useMcpStore((state) => state.serverFeatures)
   const connectionErrors = useMcpStore((state) => state.connectionErrors)
   const probeResults = useMcpStore((state) => state.probeResults)
 
@@ -862,41 +864,17 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                         </p>
                       )}
 
-                      {/* Connected tools list */}
-                      {status === 'connected' &&
-                        serverTools[server.id] &&
-                        serverTools[server.id].length > 0 && (
-                          <div className="border-t pt-2 mt-1">
-                            <button
-                              type="button"
-                              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors w-full"
-                              onClick={() =>
-                                setExpandedToolsId(expandedToolsId === server.id ? null : server.id)
-                              }
-                            >
-                              <ChevronDown
-                                className={`h-3.5 w-3.5 transition-transform ${expandedToolsId === server.id ? '' : '-rotate-90'}`}
-                              />
-                              {serverTools[server.id].length} {t('tools')}
-                            </button>
-                            {expandedToolsId === server.id && (
-                              <div className="mt-2 space-y-1 pl-5">
-                                {serverTools[server.id].map((tool) => (
-                                  <div key={tool.name} className="text-xs">
-                                    <span className="font-mono font-medium text-foreground">
-                                      {tool.name}
-                                    </span>
-                                    {tool.description && (
-                                      <p className="text-muted-foreground mt-0.5 line-clamp-2">
-                                        {tool.description}
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                      {/* Tools, resources and prompts of a connected server */}
+                      {status === 'connected' && serverTools[server.id] && (
+                        <McpServerCapabilities
+                          tools={serverTools[server.id]}
+                          features={serverFeatures[server.id]}
+                          expanded={expandedToolsId === server.id}
+                          onToggle={() =>
+                            setExpandedToolsId(expandedToolsId === server.id ? null : server.id)
+                          }
+                        />
+                      )}
                     </div>
                   </div>
                 )
