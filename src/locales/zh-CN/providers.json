@@ -105,5 +105,7 @@
   "signInWaiting": "请在浏览器中打开的页面上完成登录。",
   "signInEnterCode": "请在该页面输入此代码：",
   "signInOpenPage": "打开登录页面",
-  "signInStoredInKeychain": "你的登录信息安全地保存在系统钥匙串中。"
+  "signInStoredInKeychain": "你的登录信息安全地保存在系统钥匙串中。",
+  "statusConfigured": "已配置",
+  "statusNotSetUp": "未设置"
 }

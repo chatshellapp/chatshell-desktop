@@ -4,7 +4,7 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
+import { Badge } from '@/components/ui/badge'
 import { ProviderForm } from '@/components/provider-settings-dialog/provider-form'
 import { ModelsTable } from '@/components/provider-settings-dialog/models-table'
 import { FetchModelsDialog } from '@/components/provider-settings-dialog/fetch-models-dialog'
@@ -12,6 +12,7 @@ import { AddModelDialog } from '@/components/provider-settings-dialog/add-model-
 import { EditModelDialog } from '@/components/provider-settings-dialog/edit-model-dialog'
 import { useProviderSettings } from '@/components/provider-settings-dialog/useProviderSettings'
 import { ProviderSidebar } from '@/components/provider-settings-dialog/provider-sidebar'
+import { ProviderLogo } from '@/components/provider-settings-dialog/provider-logo'
 import { isCustomProvider, type LLMProvider } from '@/components/provider-settings-dialog/types'
 import { hasCredential } from '@/components/provider-settings-dialog/constants'
 
@@ -124,20 +125,34 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto p-6">
           <div className="space-y-6">
-            <div className="space-y-2">
-              <h3 className="text-lg font-semibold">
-                {existingProvider ? t('common:edit') : t('common:add')} {displayName}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {existingProvider
-                  ? t('manageProviderDescription', { name: displayName })
-                  : isCustom
-                    ? t('configureCustomEndpoint')
-                    : t('configureApiSettings', { name: displayName })}
-              </p>
+            {/* Compact provider identity; the page header already names the section. */}
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-muted/60">
+                <ProviderLogo
+                  providerType={effectiveProviderType}
+                  name={displayName}
+                  className="size-5"
+                />
+              </div>
+              <div className="grid min-w-0 flex-1 gap-0.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h3 className="truncate text-base font-semibold">{displayName}</h3>
+                  <Badge
+                    variant={existingProvider ? 'secondary' : 'outline'}
+                    data-testid="provider-status-badge"
+                  >
+                    {existingProvider ? t('statusConfigured') : t('statusNotSetUp')}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {existingProvider
+                    ? t('manageProviderDescription', { name: displayName })
+                    : isCustom
+                      ? t('configureCustomEndpoint')
+                      : t('configureApiSettings', { name: displayName })}
+                </p>
+              </div>
             </div>
-
-            <Separator />
 
             <ProviderForm
               apiKey={apiKey}

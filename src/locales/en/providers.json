@@ -106,5 +106,7 @@
   "signInWaiting": "Finish signing in on the page that opened in your browser.",
   "signInEnterCode": "Enter this code on that page:",
   "signInOpenPage": "Open sign-in page",
-  "signInStoredInKeychain": "Your sign-in is stored securely in the system keychain."
+  "signInStoredInKeychain": "Your sign-in is stored securely in the system keychain.",
+  "statusConfigured": "Configured",
+  "statusNotSetUp": "Not set up"
 }
