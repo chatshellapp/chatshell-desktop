@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getDomain, getFaviconUrl, formatFileSize, isMarkdownFile } from '../utils'
+import { getDomain, getFaviconUrl, isMarkdownFile } from '../utils'
 import type { FetchResult } from '@/types'
 
 const createMockFetchResult = (overrides: Partial<FetchResult> = {}): FetchResult => ({
@@ -65,28 +65,6 @@ describe('attachment-preview utils', () => {
         favicon_url: undefined,
       })
       expect(getFaviconUrl(fetchResult)).toBe('')
-    })
-  })
-
-  describe('formatFileSize', () => {
-    it('should format bytes correctly', () => {
-      expect(formatFileSize(0)).toBe('0 B')
-      expect(formatFileSize(100)).toBe('100 B')
-      expect(formatFileSize(1023)).toBe('1023 B')
-    })
-
-    it('should format KB correctly', () => {
-      expect(formatFileSize(1024)).toBe('1.0 KB')
-      expect(formatFileSize(1536)).toBe('1.5 KB')
-      expect(formatFileSize(10240)).toBe('10.0 KB')
-      expect(formatFileSize(1024 * 1024 - 1)).toBe('1024.0 KB')
-    })
-
-    it('should format MB correctly', () => {
-      expect(formatFileSize(1024 * 1024)).toBe('1.0 MB')
-      expect(formatFileSize(1.5 * 1024 * 1024)).toBe('1.5 MB')
-      expect(formatFileSize(10 * 1024 * 1024)).toBe('10.0 MB')
-      expect(formatFileSize(100 * 1024 * 1024)).toBe('100.0 MB')
     })
   })
 

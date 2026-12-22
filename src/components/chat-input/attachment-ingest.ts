@@ -5,15 +5,10 @@
 import { toast } from 'sonner'
 import type { TFunction } from 'i18next'
 import { invoke } from '@tauri-apps/api/core'
-import {
-  type Attachment,
-  formatFileSize,
-  getImageMimeType,
-  getMimeType,
-  isBinaryDocument,
-} from './types'
+import { type Attachment, getImageMimeType, getMimeType, isBinaryDocument } from './types'
 import { isPdfFile } from './pdf-text'
 import { isVideoFile } from '@/lib/document-files'
+import { formatBytes } from '@/lib/utils'
 import { fitImage } from '@/lib/image-fit'
 
 /** Text files are inlined or read as text; larger ones belong on disk. */
@@ -66,8 +61,8 @@ export function reportRejected(t: TFunction, rejectedFiles: RejectedFile[]): voi
       toast.error(
         t('fileTooLarge', {
           file: file.name,
-          size: formatFileSize(file.size ?? 0),
-          limit: formatFileSize(file.limit ?? 0),
+          size: formatBytes(file.size ?? 0),
+          limit: formatBytes(file.limit ?? 0),
         }),
         { description: t('fileTooLargeHint') }
       )

@@ -127,6 +127,15 @@ describe('formatConversationTimestamp', () => {
 })
 
 describe('formatBytes', () => {
+  it('keeps whole bytes below 1 KB and switches units at each boundary', () => {
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(1023)).toBe('1023 B')
+    expect(formatBytes(1024)).toBe('1.0 KB')
+    expect(formatBytes(1024 * 1024 - 1)).toBe('1024.0 KB')
+    expect(formatBytes(1024 * 1024)).toBe('1.0 MB')
+    expect(formatBytes(1024 * 1024 * 1024)).toBe('1.0 GB')
+  })
+
   it('picks the largest unit that keeps the value at least 1', () => {
     expect(formatBytes(512)).toBe('512 B')
     expect(formatBytes(1536)).toBe('1.5 KB')

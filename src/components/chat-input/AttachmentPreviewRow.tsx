@@ -1,7 +1,8 @@
 import { X } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { Badge } from '@/components/ui/badge'
-import { type Attachment, getAttachmentIcon, formatFileSize } from './types'
+import { formatBytes } from '@/lib/utils'
+import { type Attachment, getAttachmentIcon } from './types'
 
 interface AttachmentPreviewRowProps {
   attachments: Attachment[]
@@ -74,7 +75,7 @@ export function AttachmentPreviewRow({
                 )}
                 <span className="max-w-[150px] truncate">{attachment.name}</span>
                 {attachment.size !== undefined && (
-                  <span className="text-xs opacity-60">({formatFileSize(attachment.size)})</span>
+                  <span className="text-xs opacity-60">({formatBytes(attachment.size)})</span>
                 )}
               </button>
             ) : (
@@ -100,7 +101,7 @@ export function AttachmentPreviewRow({
                   <span className="max-w-[150px] truncate">{attachment.name}</span>
                 )}
                 {attachment.size !== undefined && (
-                  <span className="text-xs opacity-60">({formatFileSize(attachment.size)})</span>
+                  <span className="text-xs opacity-60">({formatBytes(attachment.size)})</span>
                 )}
               </>
             )}
