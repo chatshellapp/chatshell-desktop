@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { getVersion } from '@tauri-apps/api/app'
-import { relaunch } from '@tauri-apps/plugin-process'
+import { invoke } from '@tauri-apps/api/core'
 import { check } from '@tauri-apps/plugin-updater'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -174,7 +174,9 @@ export const useUpdaterStore = create<UpdaterStore>()(
       })
       try {
         await update.install()
-        await relaunch()
+        // Not plugin-process relaunch(): on macOS the backend reopens the app
+        // through LaunchServices so the new window comes to the front.
+        await invoke('relaunch_after_update')
       } catch (error) {
         set((draft) => {
           draft.status = 'ready'

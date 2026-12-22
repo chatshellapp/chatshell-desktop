@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { check } from '@tauri-apps/plugin-updater'
-import { relaunch } from '@tauri-apps/plugin-process'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { compareVersions, useUpdaterStore } from '../updaterStore'
 
@@ -18,10 +17,6 @@ vi.mock('@tauri-apps/plugin-updater', () => ({
   check: vi.fn(),
 }))
 
-vi.mock('@tauri-apps/plugin-process', () => ({
-  relaunch: vi.fn(),
-}))
-
 vi.mock('@/lib/logger', () => ({
   logger: {
     info: vi.fn(),
@@ -34,7 +29,6 @@ vi.mock('@/lib/logger', () => ({
 
 const mockInvoke = vi.mocked(invoke)
 const mockCheck = vi.mocked(check)
-const mockRelaunch = vi.mocked(relaunch)
 
 type FakeUpdate = {
   version: string
@@ -194,7 +188,7 @@ describe('useUpdaterStore', () => {
 
       await useUpdaterStore.getState().installAndRestart()
       expect(update.install).toHaveBeenCalled()
-      expect(mockRelaunch).toHaveBeenCalled()
+      expect(mockInvoke).toHaveBeenCalledWith('relaunch_after_update')
     })
 
     it('resets to idle on download failure and keeps the update discovered', async () => {

@@ -666,6 +666,7 @@ pub fn run() {
             commands::get_model_capabilities,
             commands::get_reasoning_levels,
             commands::get_capabilities_cache_info,
+            commands::relaunch_after_update,
             commands::refresh_capabilities_cache,
             commands::chat::aux_models::get_vision_fallback_status,
         ])
