@@ -466,7 +466,13 @@ export function AppSidebar({
         user={SIDEBAR_DATA.user}
       />
 
-      <Sidebar collapsible="none" className="hidden min-w-0 flex-1 md:flex">
+      {/* min-w-0 lets the panel shrink to the sidebar width, so it must clip
+          its content: otherwise centered footer buttons spill over the rail
+          while the width animates. Collapsed, it is hidden outright. */}
+      <Sidebar
+        collapsible="none"
+        className="hidden min-w-0 flex-1 overflow-hidden md:flex md:group-data-[collapsible=icon]:hidden"
+      >
         <SidebarHeader className="gap-3.5 border-b p-4">
           <div className="flex w-full items-center justify-between h-7">
             <div className="text-foreground text-base font-medium">
