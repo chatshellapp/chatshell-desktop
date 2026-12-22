@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cn, parseThinkingContent, formatConversationTimestamp } from '../utils'
+import { cn, formatBytes, parseThinkingContent, formatConversationTimestamp } from '../utils'
 
 describe('cn utility', () => {
   it('should merge class names', () => {
@@ -123,5 +123,14 @@ describe('formatConversationTimestamp', () => {
   it('should return days ago for recent days', () => {
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
     expect(formatConversationTimestamp(threeDaysAgo)).toBe('3 days ago')
+  })
+})
+
+describe('formatBytes', () => {
+  it('picks the largest unit that keeps the value at least 1', () => {
+    expect(formatBytes(512)).toBe('512 B')
+    expect(formatBytes(1536)).toBe('1.5 KB')
+    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB')
+    expect(formatBytes(2.5 * 1024 * 1024 * 1024)).toBe('2.5 GB')
   })
 })

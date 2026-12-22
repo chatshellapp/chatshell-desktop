@@ -9,6 +9,7 @@ import { BashEnvironment } from './bash-environment'
 import { DefaultPermissionMode } from './default-permission-mode'
 import { RememberedApprovals } from './remembered-approvals'
 import { SettingsCard } from './settings-card'
+import { SettingsPage } from './settings-layout'
 
 function SandboxStatusCard() {
   const { t } = useTranslation('settings')
@@ -45,14 +46,12 @@ function SandboxStatusCard() {
 }
 
 export function PermissionsSettings() {
-  const { t } = useTranslation('settings')
   return (
-    <div className="grid gap-4">
-      <p className="text-sm text-muted-foreground">{t('permissionsSectionDescription')}</p>
+    <SettingsPage section="permissions">
       <DefaultPermissionMode />
       <SandboxStatusCard />
       <RememberedApprovals />
       <BashEnvironment />
-    </div>
+    </SettingsPage>
   )
 }
