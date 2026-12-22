@@ -477,6 +477,7 @@ pub fn run() {
             commands::list_providers,
             commands::update_provider,
             commands::delete_provider,
+            commands::detect_local_model_servers,
             // Model commands
             commands::create_model,
             commands::list_all_models,

@@ -3,10 +3,14 @@
   "settingUp": "Setting up ChatShell...",
   "checkingForModels": "Checking for available models",
   "setupProvider": "Connect a model",
+  "checkAgain": "Check again",
+  "checkingAgain": "Checking…",
+  "nothingFound": "No local models found. Start Ollama, LM\u00a0Studio, or llama.cpp with a model, then check again.",
   "configureProvider": "Connect an AI model to get started",
-  "configureProviderDesc": "ChatShell works with the AI service you choose. Paste an API key from OpenAI, Anthropic, or OpenRouter, or use a free model running on your own computer with Ollama.",
-  "ollamaReady": "Ollama is ready",
-  "ollamaFoundModels": "Found {{count}} model(s) running on this computer and added them for you. They are private and work offline. You can connect other services anytime.",
+  "configureProviderDesc": "ChatShell works with the AI service you choose. Paste an API key from OpenAI, Anthropic, or OpenRouter, or use a free model running on your own computer with Ollama or LM\u00a0Studio.",
+  "localReady": "Local models are ready",
+  "localFoundModels_one": "Found {{count}} model in {{providers}} on this computer and added it for you. It is private and works offline. You can connect other services anytime.",
+  "localFoundModels_other": "Found {{count}} models in {{providers}} on this computer and added them for you. They are private and work offline. You can connect other services anytime.",
   "addMoreProviders": "Connect another service",
   "continue": "Continue"
 }

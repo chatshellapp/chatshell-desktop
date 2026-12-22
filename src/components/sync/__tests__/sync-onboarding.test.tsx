@@ -110,6 +110,82 @@ describe('onboarding flow: provider stage -> embedded sync step', () => {
     })
   })
 
+  it('names every local server that contributed models, Ollama first', async () => {
+    mockInvokeByCommand({ get_setting: null, set_setting: undefined })
+    useModelStore.setState({
+      models: [
+        makeModel({ id: 'm1', name: 'Qwen 3', provider_id: 'provider-lmstudio' }),
+        makeModel({ id: 'm2', name: 'Gemma 3', provider_id: 'provider-lmstudio' }),
+        makeModel({ id: 'm3', name: 'Llama 3', provider_id: 'provider-ollama' }),
+      ],
+      // Fresh-install creation order: the seed adds LM Studio and llama.cpp
+      // before Ollama. Ollama's row is always seeded, so it is named only
+      // with models; llama.cpp has none here.
+      providers: [
+        makeProvider({ id: 'provider-lmstudio', provider_type: 'lmstudio', name: 'LM Studio' }),
+        makeProvider({ id: 'provider-llamacpp', provider_type: 'llamacpp', name: 'llama.cpp' }),
+        makeProvider({ id: 'provider-ollama', provider_type: 'ollama', name: 'Ollama' }),
+      ],
+    })
+    useSyncSetupStore.setState({ info: syncInfo() })
+    useOnboardingStore.setState({ isDialogOpen: true, flowOwnsSyncOffer: true })
+
+    renderDialogs()
+
+    expect(await screen.findByText('Local models are ready')).toBeInTheDocument()
+    expect(
+      // The matcher folds the no-break space that keeps "LM Studio" on one
+      // line into a plain space; the text itself keeps it.
+      screen.getByText(/Found 3 models in Ollama and LM Studio on this computer/).textContent
+    ).toContain('LM\u00a0Studio')
+    // One logo per server with models; llama.cpp has none, so no logo.
+    const logos = within(screen.getByTestId('local-provider-logos')).getAllByRole('img')
+    expect(logos.map((img) => img.getAttribute('alt'))).toEqual(['Ollama', 'LM Studio'])
+    expect(useOnboardingStore.getState().step).toBe('local-ready')
+  })
+
+  it('checks again on request and shows a server started after launch', async () => {
+    const lmstudio = makeProvider({
+      id: 'provider-lmstudio',
+      provider_type: 'lmstudio',
+      name: 'LM Studio',
+    })
+    mockInvokeByCommand({
+      get_setting: null,
+      set_setting: undefined,
+      detect_local_model_servers: undefined,
+      list_all_models: [makeModel({ id: 'm1', provider_id: 'provider-lmstudio' })],
+      list_providers: [lmstudio],
+    })
+    useSyncSetupStore.setState({ info: syncInfo() })
+    useOnboardingStore.setState({ isDialogOpen: true, flowOwnsSyncOffer: true })
+
+    renderDialogs()
+
+    fireEvent.click(await screen.findByRole('button', { name: /check again/i }))
+    expect(await screen.findByText('Local models are ready')).toBeInTheDocument()
+    expect(mockedInvoke).toHaveBeenCalledWith('detect_local_model_servers')
+    expect(screen.getByText(/Found 1 model in LM Studio/)).toBeInTheDocument()
+  })
+
+  it('says so when checking again still finds nothing', async () => {
+    mockInvokeByCommand({
+      get_setting: null,
+      set_setting: undefined,
+      detect_local_model_servers: undefined,
+      list_all_models: [],
+      list_providers: [],
+    })
+    useSyncSetupStore.setState({ info: syncInfo() })
+    useOnboardingStore.setState({ isDialogOpen: true, flowOwnsSyncOffer: true })
+
+    renderDialogs()
+
+    fireEvent.click(await screen.findByRole('button', { name: /check again/i }))
+    expect(await screen.findByRole('status')).toHaveTextContent(/No local models found/)
+    expect(useOnboardingStore.getState().step).toBe('no-provider')
+  })
+
   it('shows the local-ready step for auto-imported Ollama models, then continues to sync', async () => {
     mockInvokeByCommand({ get_setting: null, set_setting: undefined })
     const ollama = makeProvider({ id: 'provider-ollama', provider_type: 'ollama', name: 'Ollama' })
@@ -127,7 +203,11 @@ describe('onboarding flow: provider stage -> embedded sync step', () => {
 
     // Detected + auto-imported: acknowledge, but keep the provider stage
     // visible ("Connect another service") instead of silently skipping it.
-    expect(await screen.findByText('Ollama is ready')).toBeInTheDocument()
+    expect(await screen.findByText('Local models are ready')).toBeInTheDocument()
+    expect(screen.getByText(/Found 2 models in Ollama on this computer/)).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('local-provider-logos')).getByRole('img', { name: 'Ollama' })
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /connect another service/i })).toBeInTheDocument()
     expect(useOnboardingStore.getState().step).toBe('local-ready')
     expect(screen.queryByText('Sync your chats across devices')).toBeNull()

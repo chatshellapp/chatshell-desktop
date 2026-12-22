@@ -40,3 +40,14 @@ pub async fn delete_provider(state: State<'_, AppState>, id: String) -> Result<(
         .await
         .map_err(|e| e.to_string())
 }
+
+/// Look for running local model servers (Ollama, LM Studio, llama.cpp)
+/// again and add what they offer; onboarding's "Check again".
+#[tauri::command]
+pub async fn detect_local_model_servers(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .db
+        .detect_local_model_servers()
+        .await
+        .map_err(|e| e.to_string())
+}

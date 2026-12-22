@@ -3,10 +3,13 @@
   "settingUp": "正在设置 ChatShell...",
   "checkingForModels": "正在检查可用模型",
   "setupProvider": "连接模型",
+  "checkAgain": "重新检测",
+  "checkingAgain": "正在检测…",
+  "nothingFound": "未发现本地模型。请启动 Ollama、LM\u00a0Studio 或 llama.cpp 并加载模型，然后重新检测。",
   "configureProvider": "连接一个 AI 模型即可开始",
-  "configureProviderDesc": "ChatShell 使用你选择的 AI 服务。粘贴 OpenAI、Anthropic 或 OpenRouter 的 API 密钥，或使用通过 Ollama 在本机免费运行的模型。",
-  "ollamaReady": "Ollama 已就绪",
-  "ollamaFoundModels": "发现本机正在运行的 {{count}} 个模型，已为你添加。它们私密且可离线使用。你可以随时连接其他服务。",
+  "configureProviderDesc": "ChatShell 使用你选择的 AI 服务。粘贴 OpenAI、Anthropic 或 OpenRouter 的 API 密钥，或使用通过 Ollama 或 LM\u00a0Studio 在本机免费运行的模型。",
+  "localReady": "本地模型已就绪",
+  "localFoundModels": "在本机的 {{providers}} 中发现 {{count}} 个模型，已为你添加。它们私密且可离线使用。你可以随时连接其他服务。",
   "addMoreProviders": "连接其他服务",
   "continue": "继续"
 }
