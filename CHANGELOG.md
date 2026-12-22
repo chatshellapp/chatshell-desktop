@@ -8,6 +8,24 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-22
+
+### Changed
+
+- Settings has a new layout. Every section uses the same page header and grouped rows, the sidebar is grouped into AI, Tools, App, and System, and a search box finds settings by name or description. Appearance and Language are merged into General, and About shows the version and update status.
+- MCP servers in Settings have an empty state, ask before deleting, and keep edit and delete in a menu.
+- The LLM Provider page shows a compact header with the provider's logo, name, and whether it is configured.
+- Onboarding detects LM Studio and llama.cpp as well as Ollama, shows the logo of each server it found, and offers "Check again" when none is running.
+- File sizes of 1 GB and more show in GB instead of thousands of MB.
+
+### Fixed
+
+- On macOS, the app comes to the front after an update restarts it, and clicking the Dock icon during the restart no longer opens a second instance.
+- On Windows, installing an update saves running replies, closes shell sessions, and finishes syncing before the installer starts.
+- When the sidebar is collapsed, the New conversation button no longer covers the settings icon.
+- Web search result titles from Yahoo no longer include the site name and page path, and Bing snippets no longer end in "Read more".
+- A Yahoo search whose connection dropped is retried once instead of falling back to the much slower system WebView.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added
@@ -571,7 +589,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.13.0...v0.14.0
