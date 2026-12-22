@@ -13,6 +13,8 @@ interface ModelState {
   loadModels: () => Promise<void>
   loadProviders: () => Promise<void>
   loadAll: () => Promise<void>
+  /** Look for running local model servers again, then reload. */
+  detectLocalModelServers: () => Promise<void>
   updateModel: (id: string, req: CreateModelRequest) => Promise<Model>
   deleteModel: (id: string) => Promise<void>
   getModelById: (id: string) => Model | undefined
@@ -94,6 +96,15 @@ export const useModelStore = create<ModelState>()(
           draft.isLoading = false
         })
       }
+    },
+
+    detectLocalModelServers: async () => {
+      try {
+        await invoke('detect_local_model_servers')
+      } catch (error) {
+        logger.error('[modelStore] Failed to detect local model servers:', error)
+      }
+      await get().loadAll()
     },
 
     updateModel: async (id: string, req: CreateModelRequest) => {
