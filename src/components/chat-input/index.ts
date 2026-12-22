@@ -34,7 +34,6 @@ export {
   type AttachmentType,
   getMimeType,
   getImageMimeType,
-  formatFileSize,
   getFileType,
   getAttachmentIcon,
   SUPPORTED_DOCUMENT_EXTENSIONS,

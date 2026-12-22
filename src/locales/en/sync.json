@@ -43,7 +43,7 @@
   },
   "settings": {
     "title": "Cloud sync",
-    "description": "Encrypted conversation sync through iCloud Drive (ADR: transport encryption). The cloud copy is unreadable without a key held on your devices.",
+    "description": "Encrypted conversation sync through iCloud Drive. The cloud copy is unreadable without a key held on your devices.",
     "statusEnabled": "Sync is on.",
     "statusDisabled": "Sync is off.",
     "statusLocked": "Waiting for your sync passphrase.",
@@ -66,7 +66,11 @@
     "deleteConfirm": "Delete cloud data",
     "description_folder": "Encrypted conversation sync through a folder that your sync service keeps up to date. The copy in that folder is unreadable without a key held on your devices.",
     "forcePublishHint_folder": "Re-sends this device's full state to the sync folder even if sync thinks it is up to date. Use it when another device is missing recent changes.",
-    "deleteDescription_folder": "This removes the encrypted snapshot and attachment store from the sync folder. Your other devices stop receiving updates. Data on this device is untouched. This cannot be undone."
+    "deleteDescription_folder": "This removes the encrypted snapshot and attachment store from the sync folder. Your other devices stop receiving updates. Data on this device is untouched. This cannot be undone.",
+    "badgeOn": "On",
+    "badgeLocked": "Locked",
+    "manageGroup": "Manage sync",
+    "stopPublishingDescription": "This device stops sending its changes. Your other devices and the cloud copy are untouched."
   },
   "folder": {
     "label": "Sync folder",

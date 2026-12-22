@@ -10,7 +10,6 @@ export {
   ThinkingPreview,
   getDomain,
   getFaviconUrl,
-  formatFileSize,
   isMarkdownFile,
 } from './attachment-preview/index'
 

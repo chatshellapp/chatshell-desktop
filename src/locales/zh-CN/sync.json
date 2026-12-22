@@ -66,7 +66,11 @@
     "deleteConfirm": "删除云端数据",
     "description_folder": "通过由同步服务保持更新的文件夹进行加密对话同步。该文件夹中的副本在没有你设备上持有的密钥时无法读取。",
     "forcePublishHint_folder": "即使同步认为已是最新，也会将本设备的完整状态重新写入同步文件夹。当其他设备缺少最近更改时使用。",
-    "deleteDescription_folder": "这将从同步文件夹中移除加密快照与附件存储。你的其他设备将停止接收更新。本设备上的数据不受影响。此操作不可撤销。"
+    "deleteDescription_folder": "这将从同步文件夹中移除加密快照与附件存储。你的其他设备将停止接收更新。本设备上的数据不受影响。此操作不可撤销。",
+    "badgeOn": "已开启",
+    "badgeLocked": "已锁定",
+    "manageGroup": "管理同步",
+    "stopPublishingDescription": "本设备将停止发送更改。你的其他设备和云端副本不受影响。"
   },
   "folder": {
     "label": "同步文件夹",

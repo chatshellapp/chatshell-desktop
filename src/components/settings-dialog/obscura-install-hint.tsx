@@ -28,7 +28,7 @@ export function ObscuraInstallHint() {
   }
 
   return (
-    <div className="flex max-w-md items-start gap-2 rounded-md border border-muted bg-muted/30 px-3 py-2.5">
+    <div className="flex items-start gap-3 rounded-xl border bg-muted/30 px-4 py-3">
       <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <div className="grid gap-1 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{t('obscuraHintTitle')}</span>

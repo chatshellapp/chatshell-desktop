@@ -13,11 +13,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import { syncErrorCopy } from '@/lib/sync-error'
 import { SyncOnboardingCard } from '@/components/sync/sync-onboarding-card'
 import { SyncFolderPicker } from '@/components/sync/sync-folder-picker'
 import { useSyncSetupStore, type ICloudTransferIssue } from '@/stores/syncSetupStore'
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsRowIcon,
+} from '@/components/settings-dialog/settings-layout'
 
 /** User-facing text for an iCloud Drive transfer problem. */
 function transferIssueText(t: TFunction<'sync'>, issue: ICloudTransferIssue): string {
@@ -167,100 +172,136 @@ export function SyncSettingsSection() {
     setUnlockOpen(true)
   }
 
+  const statusBadge = !enabled ? null : needsPassphrase ? (
+    <Badge variant="outline" className="border-warning/40 text-warning">
+      {t('settings.badgeLocked')}
+    </Badge>
+  ) : (
+    <Badge variant="secondary">{t('settings.badgeOn')}</Badge>
+  )
+
   return (
-    <div className="grid gap-6">
-      <div className="grid gap-2">
-        <Label className="flex items-center gap-2">
-          <CloudCog className="h-4 w-4" />
-          {t('settings.title')}
-        </Label>
-        <p className="text-xs text-muted-foreground max-w-md">{t('settings.description', copy)}</p>
-        <p className="text-sm">
-          {enabled ? t('settings.statusEnabled') : t('settings.statusDisabled')}
-          {enabled && needsPassphrase && (
-            <span className="ml-2 text-warning">{t('settings.statusLocked')}</span>
-          )}
-        </p>
-        {enabled && lastError && (
-          <p className="text-sm text-destructive max-w-md">
-            {t('settings.lastErrorPrefix')} {lastError}
-          </p>
-        )}
-        {enabled && transferIssue && (
-          <p className="text-sm text-warning max-w-md" role="status">
-            {transferIssueText(t, transferIssue)}
-          </p>
-        )}
-        {!folderProvider && !enabled && info !== null && !containerAvailable && (
-          <p className="text-sm text-muted-foreground max-w-md">{t('settings.icloudRequired')}</p>
-        )}
-      </div>
-
-      {folderProvider && (
-        <div className="grid gap-2 max-w-md">
-          {syncFolder && !containerAvailable ? (
-            <p className="text-sm text-warning" role="status">
-              {t('folder.missing', { path: syncFolder })}
+    <>
+      <SettingsGroup title={t('settings.title')} description={t('settings.description', copy)}>
+        <SettingsRow
+          media={<SettingsRowIcon icon={CloudCog} />}
+          label={
+            <>
+              {enabled ? t('settings.statusEnabled') : t('settings.statusDisabled')}
+              {statusBadge}
+            </>
+          }
+          description={enabled && needsPassphrase ? t('settings.statusLocked') : undefined}
+          control={
+            <>
+              {!enabled && containerAvailable && (
+                <Button
+                  onClick={onboarded ? handleEnable : () => setOnboardingOpen(true)}
+                  disabled={busy}
+                >
+                  {busy && <Loader2 className="size-4 animate-spin" />}
+                  {t('settings.enable')}
+                </Button>
+              )}
+              {enabled && needsPassphrase && (
+                <Button variant="outline" size="sm" onClick={openUnlockDialog} disabled={busy}>
+                  <KeyRound className="size-4" />
+                  {t('settings.unlock')}
+                </Button>
+              )}
+              {enabled && (
+                <Button variant="outline" size="sm" onClick={handleSyncNow} disabled={busy}>
+                  {busy ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-4" />
+                  )}
+                  {t('settings.syncNow')}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {enabled && lastError && (
+            <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+              {t('settings.lastErrorPrefix')} {lastError}
             </p>
-          ) : (
-            !syncFolder && <p className="text-sm text-muted-foreground">{t('folder.explainer')}</p>
           )}
-          <SyncFolderPicker />
-          <p className="text-xs text-muted-foreground">{t('folder.otherDevices')}</p>
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {!enabled && containerAvailable && onboarded && (
-          <Button variant="outline" onClick={handleEnable} disabled={busy}>
-            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {t('settings.enable')}
-          </Button>
-        )}
-        {!enabled && containerAvailable && !onboarded && (
-          <Button variant="outline" onClick={() => setOnboardingOpen(true)}>
-            {t('settings.enable')}
-          </Button>
-        )}
-        {enabled && (
-          <>
-            <Button variant="outline" onClick={handleSyncNow} disabled={busy}>
-              {busy ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="mr-2 h-4 w-4" />
-              )}
-              {t('settings.syncNow')}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={handleForcePublish}
-              disabled={busy}
-              title={t('settings.forcePublishHint', copy)}
+          {enabled && transferIssue && (
+            <p
+              className="rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning"
+              role="status"
             >
-              {busy ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <CloudUpload className="mr-2 h-4 w-4" />
-              )}
-              {t('settings.forcePublish')}
-            </Button>
-            {needsPassphrase && (
-              <Button variant="outline" onClick={openUnlockDialog} disabled={busy}>
-                <KeyRound className="mr-2 h-4 w-4" />
-                {t('settings.unlock')}
-              </Button>
+              {transferIssueText(t, transferIssue)}
+            </p>
+          )}
+          {!folderProvider && !enabled && info !== null && !containerAvailable && (
+            <p className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t('settings.icloudRequired')}
+            </p>
+          )}
+        </SettingsRow>
+
+        {folderProvider && (
+          <div className="grid gap-2 px-4 py-3.5">
+            {syncFolder && !containerAvailable ? (
+              <p className="text-xs text-warning" role="status">
+                {t('folder.missing', { path: syncFolder })}
+              </p>
+            ) : (
+              !syncFolder && (
+                <p className="text-xs text-muted-foreground">{t('folder.explainer')}</p>
+              )
             )}
-            <Button variant="outline" onClick={() => handleDisable(false)} disabled={busy}>
-              {t('settings.stopPublishing')}
-            </Button>
-            <Button variant="destructive" onClick={() => setDeleteOpen(true)} disabled={busy}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              {t('settings.deleteCloudData')}
-            </Button>
-          </>
+            <SyncFolderPicker />
+            <p className="text-xs text-muted-foreground">{t('folder.otherDevices')}</p>
+          </div>
         )}
-      </div>
+      </SettingsGroup>
+
+      {enabled && (
+        <SettingsGroup title={t('settings.manageGroup')}>
+          <SettingsRow
+            label={t('settings.forcePublish')}
+            description={t('settings.forcePublishHint', copy)}
+            control={
+              <Button variant="outline" size="sm" onClick={handleForcePublish} disabled={busy}>
+                <CloudUpload className="size-4" />
+                {t('settings.forcePublish')}
+              </Button>
+            }
+          />
+          <SettingsRow
+            label={t('settings.stopPublishing')}
+            description={t('settings.stopPublishingDescription')}
+            control={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDisable(false)}
+                disabled={busy}
+              >
+                {t('settings.stopPublishing')}
+              </Button>
+            }
+          />
+          <SettingsRow
+            label={t('settings.deleteCloudData')}
+            description={t('settings.deleteDescription', copy)}
+            control={
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => setDeleteOpen(true)}
+                disabled={busy}
+              >
+                <Trash2 className="size-4" />
+                {t('settings.deleteCloudData')}
+              </Button>
+            }
+          />
+        </SettingsGroup>
+      )}
 
       <Dialog open={unlockOpen} onOpenChange={setUnlockOpen}>
         <DialogContent className="sm:max-w-md">
@@ -311,6 +352,6 @@ export function SyncSettingsSection() {
           <SyncOnboardingCard onDone={() => setOnboardingOpen(false)} />
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   )
 }

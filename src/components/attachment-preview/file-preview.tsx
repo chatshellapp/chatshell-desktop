@@ -14,7 +14,8 @@ import { MarkdownContent } from '@/components/markdown-content'
 import { useAttachmentBlobStore } from '@/stores/attachmentBlobStore'
 import type { FileAttachment } from '@/types'
 import type { FilePreviewDialogProps, AttachmentLocalData, ImageAttachmentData } from './types'
-import { formatFileSize, isMarkdownFile } from './utils'
+import { formatBytes } from '@/lib/utils'
+import { isMarkdownFile } from './utils'
 import { ImageLightbox } from './image-lightbox'
 import { isBinaryDocument, isVideoFile } from '@/lib/document-files'
 import { logger } from '@/lib/logger'
@@ -120,7 +121,7 @@ export function FilePreviewDialog({
         </DialogHeader>
 
         <div className="flex items-center gap-4 text-sm text-muted-foreground">
-          {size !== undefined && <span>{formatFileSize(size)}</span>}
+          {size !== undefined && <span>{formatBytes(size)}</span>}
           {mimeType && <span>{mimeType}</span>}
         </div>
 
@@ -247,7 +248,7 @@ export function FileAttachmentPreview({
 
         {!isGone && !isDownloading && (
           <span className="text-sm text-muted-foreground flex-shrink-0">
-            {formatFileSize(fileAttachment.file_size)}
+            {formatBytes(fileAttachment.file_size)}
           </span>
         )}
       </button>

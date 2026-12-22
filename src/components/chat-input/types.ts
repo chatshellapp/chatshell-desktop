@@ -138,13 +138,6 @@ export function getImageMimeType(fileName: string): string {
   return mimeTypes[ext || ''] || 'image/png'
 }
 
-// Helper function to format file size
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 // Helper function to check if file type is supported
 export function getFileType(fileName: string): 'document' | 'image' | 'unsupported' {
   const ext = fileName.split('.').pop()?.toLowerCase() || ''

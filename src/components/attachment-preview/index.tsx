@@ -15,7 +15,7 @@ export { ToolCallPreview, PendingToolCallPreview } from './tool-call-preview'
 export type { StreamingToolCall } from './tool-call-preview'
 
 // Re-export utilities
-export { getDomain, getFaviconUrl, formatFileSize, isMarkdownFile } from './utils'
+export { getDomain, getFaviconUrl, isMarkdownFile } from './utils'
 
 // Import for internal use
 import type { AttachmentPreviewProps } from './types'
