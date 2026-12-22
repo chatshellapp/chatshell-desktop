@@ -173,6 +173,9 @@ export const useUpdaterStore = create<UpdaterStore>()(
         draft.error = null
       })
       try {
+        // Windows ends the process inside install() without the exit event;
+        // the backend runs the shutdown work first there.
+        await invoke('prepare_update_install')
         await update.install()
         // Not plugin-process relaunch(): on macOS the backend reopens the app
         // through LaunchServices so the new window comes to the front.

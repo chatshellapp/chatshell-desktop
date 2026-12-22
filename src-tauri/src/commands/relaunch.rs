@@ -1,4 +1,4 @@
-//! Relaunch after an installed update.
+//! Shutdown and relaunch around an update install.
 
 use tauri::AppHandle;
 
@@ -32,6 +32,27 @@ pub fn relaunch_after_update(app: AppHandle) {
         }
     }
     app.request_restart();
+}
+
+/// Runs the app's shutdown work right before an update is installed.
+///
+/// On Windows the updater starts the MSI installer and then calls
+/// `std::process::exit`, so `RunEvent::Exit` never fires: running turns would
+/// not save their replies, bash sessions would outlive the app and the final
+/// sync pass would not run. Elsewhere the install returns and the relaunch
+/// goes through `RunEvent::Exit`, so this does nothing there.
+#[tauri::command]
+pub async fn prepare_update_install(app: AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        tracing::info!("Update install will end the process, running shutdown tasks");
+        tauri::async_runtime::spawn_blocking(move || crate::run_shutdown_tasks(&app))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+    Ok(())
 }
 
 /// The `.app` bundle an executable at `<bundle>/Contents/MacOS/<name>` lives in.

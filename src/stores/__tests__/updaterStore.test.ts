@@ -188,7 +188,12 @@ describe('useUpdaterStore', () => {
 
       await useUpdaterStore.getState().installAndRestart()
       expect(update.install).toHaveBeenCalled()
-      expect(mockInvoke).toHaveBeenCalledWith('relaunch_after_update')
+      // Shutdown work before install (Windows exits inside it), relaunch after.
+      const order = (cmd: string) =>
+        mockInvoke.mock.invocationCallOrder[mockInvoke.mock.calls.findIndex(([c]) => c === cmd)]
+      const installed = update.install.mock.invocationCallOrder[0]
+      expect(order('prepare_update_install')).toBeLessThan(installed)
+      expect(order('relaunch_after_update')).toBeGreaterThan(installed)
     })
 
     it('resets to idle on download failure and keeps the update discovered', async () => {

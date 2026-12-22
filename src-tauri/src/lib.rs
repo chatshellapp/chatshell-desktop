@@ -667,6 +667,7 @@ pub fn run() {
             commands::get_reasoning_levels,
             commands::get_capabilities_cache_info,
             commands::relaunch_after_update,
+            commands::prepare_update_install,
             commands::refresh_capabilities_cache,
             commands::chat::aux_models::get_vision_fallback_status,
         ])
@@ -678,20 +679,27 @@ pub fn run() {
         .run(move |app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 tracing::info!("Application exiting, cleaning up bash sessions");
-                let state: tauri::State<'_, AppState> = app_handle.state();
-                // Running turns save their replies before the sessions
-                // they may be waiting on go away and before the final pass.
-                commands::chat::stop_turns_for_exit(&state);
-                state.bash_session_manager.kill_all_sync();
-                // Final sync pass so other devices see the latest local
-                // state: pull first (a blind publish could overwrite a newer
-                // peer snapshot), blobs before the snapshot, unthrottled
-                // flush, bounded so quitting never hangs.
-                sync_scheduler::run_exit_pass(
-                    state.sync_engine.clone(),
-                    state.db.clone(),
-                    app_handle.clone(),
-                );
+                run_shutdown_tasks(app_handle);
             }
         });
+}
+
+/// Work to finish before the process goes away. Runs from `RunEvent::Exit`,
+/// and before an update install that ends the process without that event
+/// (see `commands::prepare_update_install`). Blocks; call it off the async
+/// runtime.
+pub(crate) fn run_shutdown_tasks(app_handle: &tauri::AppHandle) {
+    let state: tauri::State<'_, AppState> = app_handle.state();
+    // Running turns save their replies before the sessions they may be
+    // waiting on go away and before the final pass.
+    commands::chat::stop_turns_for_exit(&state);
+    state.bash_session_manager.kill_all_sync();
+    // Final sync pass so other devices see the latest local state: pull
+    // first (a blind publish could overwrite a newer peer snapshot), blobs
+    // before the snapshot, unthrottled flush, bounded so quitting never hangs.
+    sync_scheduler::run_exit_pass(
+        state.sync_engine.clone(),
+        state.db.clone(),
+        app_handle.clone(),
+    );
 }
