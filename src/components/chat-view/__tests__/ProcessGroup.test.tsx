@@ -265,6 +265,30 @@ describe('ProcessGroup', () => {
     expect(icon()).toHaveClass('lucide-terminal')
   })
 
+  it("leads running and queued entries with their tool's icon, shimmering the running one", () => {
+    render(
+      <ProcessGroup
+        foldKey={liveRunFoldKey('c1')}
+        live
+        startedAt={Date.now()}
+        hasAnswer={false}
+        steps={[
+          toolStep(savedTool('t1', 'bash', 'running'), true),
+          toolStep(savedTool('t2', 'web_search', 'pending'), true),
+        ]}
+      />
+    )
+    fireEvent.click(document.querySelector('[data-process-cluster]') as HTMLElement)
+    const row = (id: string) => document.querySelector(`[data-process-step="${id}"]`) as HTMLElement
+    // No spinner: the tool's own glyph leads the row
+    expect(row('t1').querySelector('svg')).toHaveClass('lucide-terminal')
+    expect(row('t2').querySelector('svg')).toHaveClass('lucide-search')
+    expect(document.querySelector('[data-process-step] .lucide-loader-circle')).toBeNull()
+    // Only the call executing now shimmers
+    expect(within(row('t1')).getByText('Running command')).toHaveClass('process-shimmer')
+    expect(within(row('t2')).getByText('Searching the web')).not.toHaveClass('process-shimmer')
+  })
+
   it('leads a done line with its first tool call, not the thinking before it', () => {
     render(
       <ProcessGroup
