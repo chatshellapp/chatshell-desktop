@@ -274,28 +274,32 @@
   "jumpToLatest": "跳到最新",
   "welcome": {
     "title": "有什么可以帮你？",
-    "subtitle": "随便问。ChatShell 可以搜索网页、读取你的文件，并在电脑上帮你完成任务。",
     "pickModelTitle": "选择一个模型即可开始",
     "pickModelBody": "在输入框底部的菜单中选择一个模型。",
     "noModelTitle": "连接一个 AI 模型即可开始",
     "noModelBody": "添加 OpenAI、OpenRouter 等服务的 API 密钥，或使用通过 Ollama 在本机运行的模型。",
     "connectModel": "连接模型",
+    "startersLabel": "建议",
     "starters": {
-      "search": {
-        "title": "搜索网页",
-        "prompt": "今天最重要的新闻有哪些？请总结前 5 条并附上来源。"
+      "news": {
+        "title": "今日新闻",
+        "prompt": "今天全球最重要的 5 条新闻是什么？每条用几句话概括，并附上来源链接。"
       },
-      "files": {
-        "title": "整理文件夹",
-        "prompt": "查看我的下载文件夹，并建议一个简单的整理方法。暂时不要移动或删除任何文件。"
+      "markets": {
+        "title": "上周股市",
+        "prompt": "上一个完整交易周全球主要股市表现如何？用卡片展示各指数的周涨跌幅，用一张柱状图对比，并用通俗的话解释主要原因，附上来源。只需周涨跌幅，不用查逐日价格。"
       },
-      "write": {
-        "title": "帮我写作",
-        "prompt": "帮我写一封简短友好的邮件，通知团队每周例会改到周四。"
+      "onThisDay": {
+        "title": "历史上的今天",
+        "prompt": "查一查历史上的今天发生了哪些事，从中选 5 件出题考我，每次一道选择题，最后告诉我得分。"
       },
-      "explain": {
-        "title": "解释概念",
-        "prompt": "用简单的话解释复利是怎么回事，并举一个小例子。"
+      "checkup": {
+        "title": "检查电脑",
+        "prompt": "我的电脑运行正常吗？检查一下存储空间、内存、电池，以及有没有拖慢速度的东西，用卡片展示关键数据，并告诉我是否需要处理。"
+      },
+      "tips": {
+        "title": "ChatShell 小技巧",
+        "prompt": "访问 chatshell.app，挑一个我可能还不知道的 ChatShell 功能，用简单的话介绍它，并在这里给我演示一个小例子。"
       }
     }
   },
