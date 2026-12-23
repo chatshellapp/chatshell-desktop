@@ -235,13 +235,62 @@ pub async fn set_bash_environment_options(
     Ok(bash_environment_view(saved))
 }
 
+/// The bash tool's shell on this device: what it resolved to and the
+/// user's choice.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellView {
+    /// `None` when Windows has no usable PowerShell.
+    pub info: Option<chatshell_agent_core::shell_resolver::ShellInfo>,
+    pub choice: chatshell_agent_core::shell_resolver::ShellChoice,
+}
+
+fn shell_view() -> ShellView {
+    let sandboxed = crate::llm::permission::sandbox_backend().is_some();
+    let (profile, notes) = crate::llm::permission::configured_shell(sandboxed);
+    ShellView {
+        info: profile
+            .map(|profile| crate::llm::permission::describe_shell(&profile, sandboxed, notes)),
+        choice: crate::llm::permission::shell_choice(),
+    }
+}
+
+/// The resolved shell (name, version, path, sandboxed) and the choice.
+#[tauri::command]
+pub async fn get_shell_profile() -> Result<ShellView, String> {
+    tokio::task::spawn_blocking(shell_view)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Choose the bash tool's shell (Windows: the PowerShell edition or a
+/// custom path). New sessions use it.
+#[tauri::command]
+pub async fn set_shell_choice(
+    choice: chatshell_agent_core::shell_resolver::ShellChoice,
+) -> Result<ShellView, String> {
+    choice.validate().map_err(|e| e.to_string())?;
+    let store = crate::llm::permission::bash_env_store()
+        .ok_or_else(|| "Bash environment store is not initialized".to_string())?;
+    let current = store.load().unwrap_or_default();
+    store
+        .save_config(&chatshell_agent_core::shell_env::BashEnvConfig {
+            shell: choice,
+            ..current
+        })
+        .map_err(|e| format!("{e:#}"))?;
+    tokio::task::spawn_blocking(shell_view)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Capture the login-shell (or PowerShell) environment again now.
 #[tauri::command]
 pub async fn refresh_bash_environment() -> Result<BashEnvironmentView, String> {
     let config = load_bash_env_config()?;
     let view_config = config.clone();
     tokio::task::spawn_blocking(move || {
-        let shell = chatshell_agent_core::shell_resolver::platform_shell(false);
+        let (shell, _) = crate::llm::permission::configured_shell(false);
         let options = capture_options(&config, shell.as_ref());
         chatshell_agent_core::login_env::refresh(&options)
     })

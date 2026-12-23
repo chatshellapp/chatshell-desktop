@@ -563,6 +563,8 @@ pub fn run() {
             commands::update_cli_rule,
             commands::remove_cli_rule,
             commands::get_sandbox_status,
+            commands::get_shell_profile,
+            commands::set_shell_choice,
             commands::get_auto_review_status,
             commands::auto_review_run_anyway,
             commands::list_auto_review_markers,

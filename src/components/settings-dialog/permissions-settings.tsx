@@ -12,6 +12,7 @@ import { RememberedApprovals } from './remembered-approvals'
 import { SavedRules } from './saved-rules'
 import { SettingsCard } from './settings-card'
 import { SettingsPage } from './settings-layout'
+import { ShellSettings } from './shell-settings'
 
 function SandboxStatusCard() {
   const { t } = useTranslation('settings')
@@ -54,6 +55,7 @@ export function PermissionsSettings() {
       <SandboxStatusCard />
       <RememberedApprovals />
       <SavedRules />
+      <ShellSettings />
       <BashEnvironment />
     </SettingsPage>
   )

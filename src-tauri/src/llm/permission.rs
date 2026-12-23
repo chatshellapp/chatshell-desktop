@@ -49,6 +49,40 @@ pub fn bash_env_store() -> Option<&'static BashEnvStore> {
     BASH_ENV.get()
 }
 
+/// The device's shell choice (Settings > Permissions > Shell); Automatic
+/// when unset or unreadable.
+pub fn shell_choice() -> chatshell_agent_core::shell_resolver::ShellChoice {
+    bash_env_store()
+        .and_then(|store| store.load().ok())
+        .map(|config| config.shell)
+        .unwrap_or_default()
+}
+
+/// The bash tool's shell under the device's choice, with resolution
+/// notes. Blocking: it probes the PowerShell version on Windows.
+pub fn configured_shell(
+    sandboxed: bool,
+) -> (
+    Option<chatshell_agent_core::shell_resolver::ShellProfile>,
+    Vec<String>,
+) {
+    chatshell_agent_core::shell_resolver::resolve_shell(&shell_choice(), sandboxed)
+}
+
+/// What Settings and the model are told about `profile`: name, version,
+/// path (bash is found on the `PATH` its session gets), sandboxed.
+pub fn describe_shell(
+    profile: &chatshell_agent_core::shell_resolver::ShellProfile,
+    sandboxed: bool,
+    notes: Vec<String>,
+) -> chatshell_agent_core::shell_resolver::ShellInfo {
+    let path = chatshell_agent_core::login_env::source_env()
+        .into_iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value);
+    chatshell_agent_core::shell_resolver::shell_info(profile, sandboxed, path.as_deref(), notes)
+}
+
 /// The device's remembered-grant store, if initialized.
 pub fn persistent_grants() -> Option<&'static PersistentGrantStore> {
     PERSISTENT_GRANTS.get()

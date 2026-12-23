@@ -494,18 +494,22 @@ pub(crate) async fn handle_agent_streaming(
     // every command. `yolo` is never jailed.
     let sandboxed =
         crate::llm::permission::sandbox_enabled_for(core_mode) && bash_enabled && backend.is_some();
-    // The shell this turn: bash, or on Windows PowerShell — an unpackaged
-    // one when jailed (a Store package cannot start in the sandbox, PS-10).
-    let shell_profile = if bash_enabled {
+    // The shell this turn under the device's choice: bash, or on Windows
+    // PowerShell — an unpackaged one when jailed (a Store package cannot
+    // start in the sandbox, PS-10). The model is told which one it is.
+    let (shell_profile, shell_info) = if bash_enabled {
         tokio::task::spawn_blocking(move || {
-            chatshell_agent_core::shell_resolver::platform_shell(sandboxed)
-                .or_else(|| chatshell_agent_core::shell_resolver::platform_shell(false))
+            let (profile, notes) = crate::llm::permission::configured_shell(sandboxed);
+            let profile = profile.or_else(|| crate::llm::permission::configured_shell(false).0);
+            let info = profile
+                .as_ref()
+                .map(|profile| crate::llm::permission::describe_shell(profile, sandboxed, notes));
+            (profile, info)
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or_default()
     } else {
-        None
+        (None, None)
     };
     let dialect = shell_profile
         .as_ref()
@@ -772,11 +776,8 @@ pub(crate) async fn handle_agent_streaming(
             use chatshell_agent_core::environment_prompt;
 
             let today = environment_prompt::today_label();
-            // Windows names the shell bash commands run in (ADR 11).
-            let shell = shell_profile
-                .as_ref()
-                .filter(|shell| shell.dialect().is_powershell())
-                .map(|shell| shell.display_name());
+            // The shell commands run in, on every platform.
+            let shell = shell_info.as_ref().map(|info| info.summary());
             let env_block =
                 environment_prompt::environment_block(&environment_prompt::Environment {
                     provider_type: &provider_type,
