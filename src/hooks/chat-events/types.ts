@@ -1,5 +1,6 @@
 import type {
   PermissionEscalation,
+  PermissionDeclared,
   PermissionEscape,
   PermissionGrant,
   PermissionWarning,
@@ -129,6 +130,8 @@ export interface PermissionRequestedEvent {
   escalation?: PermissionEscalation | null
   /** Jailed bash: what approving widens for this one execution. */
   escape?: PermissionEscape | null
+  /** Shell calls: what the agent declared (justification, suggested rule). */
+  declared?: PermissionDeclared | null
 }
 
 export interface PermissionResolvedEvent {

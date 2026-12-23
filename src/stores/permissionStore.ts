@@ -28,6 +28,7 @@ export type PermissionWarningKind =
   | 'sensitive_write'
   | 'outside_deletion'
   | 'mcp_destructive'
+  | 'outside_sandbox'
   | 'sandbox'
   | 'sandbox_network'
   | 'sandbox_credentials'
@@ -54,6 +55,15 @@ export interface PermissionRequest {
   escalation?: PermissionEscalation | null
   /** Jailed bash only: what approving widens for this one execution. */
   escape?: PermissionEscape | null
+  /** What the agent declared about a shell command (its own claim). */
+  declared?: PermissionDeclared | null
+}
+
+/** A shell call's declaration: the agent's one-sentence reason and the
+ * command prefix it suggests saving as a rule. */
+export interface PermissionDeclared {
+  justification?: string | null
+  suggested_rule: string[]
 }
 
 /** The write widening an approval carries (ADR 08 SA-3): directories the
@@ -64,6 +74,8 @@ export interface PermissionEscape {
   unbounded: string[]
   /** Detected egress the approval opens the network for, this run only. */
   network?: string | null
+  /** Approving runs this one execution outside the sandbox. */
+  outside?: boolean
 }
 
 /** Options of a sandbox escalation card. */

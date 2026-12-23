@@ -179,7 +179,8 @@
       "sandbox": "The sandbox blocked this command: it wrote outside the workspace or touched a protected file.",
       "sandboxNetwork": "The sandbox blocked this command's network access.",
       "sandboxCredentials": "The sandbox blocked access to your stored credentials (keychain or credential helper).",
-      "sandboxStartup": "A program in this command cannot start inside the sandbox (MSYS2 or Cygwin tools such as Git's sh.exe or ssh.exe). It can only run outside the sandbox."
+      "sandboxStartup": "A program in this command cannot start inside the sandbox (MSYS2 or Cygwin tools such as Git's sh.exe or ssh.exe). It can only run outside the sandbox.",
+      "outsideSandbox": "The agent asked to run this command outside the sandbox, with full access to your files, network and system."
     },
     "escalation": {
       "title": "Command blocked by the sandbox",
@@ -192,7 +193,12 @@
     "escape": {
       "widens": "Approving also lets this run write to:",
       "network": "Approving also lets this run use the network (this run only):",
-      "unbounded": "The sandbox will still block writes to the paths below; if it does, you will be asked again:"
+      "unbounded": "The sandbox will still block writes to the paths below; if it does, you will be asked again:",
+      "outside": "Approving runs this command once outside the sandbox, with no sandbox limits."
+    },
+    "declared": {
+      "justification": "The agent says it needs this because:",
+      "suggestedRule": "Suggested rule:"
     },
     "escalateTitle": "Allow full access?",
     "escalateBody": "Yolo gives the agent full access with no review of individual actions: it can read, write, and delete files anywhere your account can, use the network, and run any terminal command or MCP tool, all without asking and without the sandbox. Only a small built-in blocklist of catastrophic operations still applies.",

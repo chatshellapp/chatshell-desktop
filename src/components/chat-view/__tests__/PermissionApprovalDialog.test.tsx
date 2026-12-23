@@ -340,4 +340,28 @@ describe('PermissionApprovalDialog', () => {
     expect(screen.getByText('curl -> example.com')).toBeInTheDocument()
     expect(screen.queryByText(/approving also lets this run write to/i)).not.toBeInTheDocument()
   })
+
+  it('shows an outside-the-sandbox request with the agent justification', () => {
+    usePermissionStore.getState().show({
+      requestId: 'req-o',
+      conversationId: 'conv-1',
+      toolName: 'bash',
+      subject: 'open -a Preview report.pdf',
+      tier: 'exec',
+      grant: null,
+      warning: { kind: 'outside_sandbox', detail: 'Run outside the sandbox: Open the report' },
+      escape: { writable_roots: [], unbounded: [], outside: true },
+      declared: { justification: 'Open the report in Preview', suggested_rule: ['open'] },
+    })
+    render(<PermissionApprovalDialog />)
+    expect(screen.getByText(/asked to run this command outside the sandbox/i)).toBeInTheDocument()
+    expect(screen.getByText(/runs this command once outside the sandbox/i)).toBeInTheDocument()
+    expect(screen.getByText(/the agent says it needs this because/i)).toBeInTheDocument()
+    expect(screen.getByText('Open the report in Preview')).toBeInTheDocument()
+    expect(screen.getByText(/suggested rule/i)).toBeInTheDocument()
+    expect(screen.getByText('open')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /allow for this session/i })
+    ).not.toBeInTheDocument()
+  })
 })

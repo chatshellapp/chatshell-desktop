@@ -25,6 +25,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import {
   usePermissionStore,
+  type PermissionDeclared,
   type PermissionEscape,
   type PermissionGrant,
   type PermissionWarningKind,
@@ -74,11 +75,35 @@ function GrantScopeView({
   return <p className="text-xs text-muted-foreground break-all">{text}</p>
 }
 
+/** The agent's own reason for a shell command and the rule it suggests.
+ * Shown as the agent's claim, never as an authorization. */
+function DeclaredView({ t, declared }: { t: TFunction; declared: PermissionDeclared }) {
+  return (
+    <div className="grid gap-1.5 rounded-md border px-3 py-2 text-xs">
+      {declared.justification && (
+        <div className="space-y-0.5">
+          <p>{t('permission.declared.justification')}</p>
+          <p className="break-words text-muted-foreground">{declared.justification}</p>
+        </div>
+      )}
+      {declared.suggested_rule.length > 0 && (
+        <div className="space-y-0.5">
+          <p>{t('permission.declared.suggestedRule')}</p>
+          <p className="font-mono break-all text-muted-foreground">
+            {declared.suggested_rule.join(' ')}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** What approving also widens for this one run, and what the sandbox will
  * still block (disclosed up front: a second card follows if it does). */
 function EscapeView({ t, escape }: { t: TFunction; escape: PermissionEscape }) {
   return (
     <div className="grid gap-1.5 rounded-md border px-3 py-2 text-xs">
+      {escape.outside && <p>{t('permission.escape.outside')}</p>}
       {escape.writable_roots.length > 0 && (
         <div className="space-y-0.5">
           <p>{t('permission.escape.widens')}</p>
@@ -127,6 +152,8 @@ function warningText(t: TFunction, kind: PermissionWarningKind): string {
       return t('permission.warning.outsideDeletion')
     case 'mcp_destructive':
       return t('permission.warning.mcpDestructive')
+    case 'outside_sandbox':
+      return t('permission.warning.outsideSandbox')
     case 'sandbox':
       return t('permission.warning.sandbox')
     case 'sandbox_network':
@@ -228,6 +255,7 @@ export function PermissionApprovalDialog() {
             </div>
           </div>
         )}
+        {pending.declared && <DeclaredView t={t} declared={pending.declared} />}
         {escape && <EscapeView t={t} escape={escape} />}
         {pending.grant && <GrantScopeView t={t} grant={pending.grant} label="scope" />}
         {pending.remember && (
