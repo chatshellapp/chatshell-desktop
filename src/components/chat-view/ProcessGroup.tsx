@@ -10,7 +10,6 @@ import {
   ChevronRight,
   CircleSlash,
   Lightbulb,
-  Loader2,
   ShieldAlert,
   ShieldCheck,
   ShieldX,
@@ -669,9 +668,6 @@ function DisclosureChevron({ expanded, className }: { expanded: boolean; classNa
 
 function statusIcon(view: StepView, Icon: ToolIconComponent): ReactNode {
   switch (view.status) {
-    case 'pending':
-    case 'running':
-      return <Loader2 className={cn(ICON, 'text-muted-foreground/70')} aria-hidden="true" />
     case 'failed':
       return <XCircle className={cn(ICON, 'text-destructive')} aria-hidden="true" />
     case 'canceled':
@@ -687,6 +683,10 @@ function statusIcon(view: StepView, Icon: ToolIconComponent): ReactNode {
           aria-hidden="true"
         />
       )
+    // A running step shows its own glyph (the search engine for a search,
+    // the site for a fetch); the present-tense label already says it runs.
+    case 'pending':
+    case 'running':
     case 'completed':
       return <Icon className={cn(ICON, 'text-muted-foreground/70')} aria-hidden="true" />
   }
@@ -823,7 +823,15 @@ function EntryRow({
       data-process-step={entry.id}
     >
       {statusIcon(view, resolveToolIcon(toolCall, iconContext))}
-      <span className="shrink-0 text-foreground/80">{label}</span>
+      {/* The call executing now shimmers, as on the line; queued ones do not */}
+      <span
+        className={cn(
+          'shrink-0 text-foreground/80',
+          view.status === 'running' && 'process-shimmer'
+        )}
+      >
+        {label}
+      </span>
       {object && <span className="truncate font-mono text-muted-foreground/60">{object}</span>}
       {review?.kind === 'allowed' && (
         <ShieldCheck
