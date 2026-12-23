@@ -20,7 +20,18 @@ function mockBackend(sandbox: { available: boolean; backend: string | null }) {
       case 'count_permission_grants':
         return 0
       case 'get_bash_environment':
-        return { allowlist: ['PATH'], passthrough: [], suggestions: [] }
+        return {
+          mode: 'inherited',
+          allowlist: ['PATH'],
+          passthrough: [],
+          suggestions: [],
+          passedCount: 3,
+          withheld: [],
+          masked: [],
+          skipStartupFiles: false,
+          vsDevShell: false,
+          capture: { state: 'captured', shell: 'zsh', capturedAt: 0, count: 3, error: null },
+        }
       default:
         return null
     }

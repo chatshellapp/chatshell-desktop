@@ -83,7 +83,7 @@ pub struct AgentConfig {
     pub bash_temp_files: Option<TempFileList>,
     /// Extra app variables passed to bash; `Some` minimizes the bash
     /// environment to the allowlist plus these.
-    pub bash_env_passthrough: Option<Vec<String>>,
+    pub bash_env_policy: Option<chatshell_agent_core::shell_env::EnvPolicy>,
     /// Backs up files before the turn's first write/edit to them.
     pub file_history: Option<Arc<chatshell_agent_core::file_history::FileHistory>>,
     /// Where bash output past the inline cap streams to.
@@ -131,7 +131,7 @@ impl AgentConfig {
             bash_session: self.bash_session.clone(),
             bash_abort_notify: self.bash_abort_notify.clone(),
             bash_temp_files: self.bash_temp_files.clone(),
-            bash_env_passthrough: self.bash_env_passthrough.clone(),
+            bash_env_policy: self.bash_env_policy.clone(),
             bash_spill_target: self.bash_spill_target.clone(),
             bash_sandbox: self.bash_sandbox.clone(),
             bash_shell: self.bash_shell.clone(),
@@ -363,9 +363,12 @@ impl AgentConfig {
         self
     }
 
-    /// Minimize the bash environment to the allowlist plus `passthrough`.
-    pub fn with_bash_env_passthrough(mut self, passthrough: Vec<String>) -> Self {
-        self.bash_env_passthrough = Some(passthrough);
+    /// Environment policy of the bash tool (inherited or strict).
+    pub fn with_bash_env_policy(
+        mut self,
+        policy: chatshell_agent_core::shell_env::EnvPolicy,
+    ) -> Self {
+        self.bash_env_policy = Some(policy);
         self
     }
 

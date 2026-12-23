@@ -611,18 +611,26 @@ pub(crate) async fn handle_agent_streaming(
     }
 
     if bash_enabled {
-        // Bash never inherits the full app environment: allowlist plus the
-        // device's passthrough list (requirements FR-20).
-        let passthrough = crate::llm::permission::bash_env_store()
+        // The device's environment policy: the user's environment minus the
+        // hijack/own-name filter (default), or the strict allowlist. An
+        // unreadable config falls back to the default.
+        let env_config = crate::llm::permission::bash_env_store()
             .and_then(|store| match store.load() {
-                Ok(config) => Some(config.passthrough),
+                Ok(config) => Some(config),
                 Err(e) => {
                     tracing::warn!("⚠️ [agent_streaming] Bash environment unreadable: {e:#}");
                     None
                 }
             })
             .unwrap_or_default();
-        config = config.with_bash_env_passthrough(passthrough);
+        // Capture again if a start-up file changed since the last capture
+        // (or, on Windows, the profile options changed). New sessions only.
+        let options = crate::commands::capture_options(&env_config, shell_profile.as_ref());
+        let _ = tokio::task::spawn_blocking(move || {
+            chatshell_agent_core::login_env::refresh_if_stale(&options)
+        })
+        .await;
+        config = config.with_bash_env_policy(env_config.policy());
 
         if let Some(scratch_dir) = scratch_dir.filter(|_| sandboxed) {
             tracing::info!(
