@@ -84,5 +84,13 @@
   "nameIsRequired": "名称为必填项",
   "selectModel": "请选择模型",
   "configuration": "配置",
-  "custom": "自定义"
+  "custom": "自定义",
+  "cliRule": {
+    "network": "{{command}} 可以使用网络",
+    "networkHost": "{{command}} 可以访问 {{host}}",
+    "write": "{{command}} 可以写入 {{path}}",
+    "writeAny": "任何命令都可以写入 {{path}}",
+    "denyCommand": "永不运行 {{command}}",
+    "denyPath": "永不访问 {{path}}"
+  }
 }

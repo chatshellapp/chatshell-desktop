@@ -200,6 +200,14 @@
       "justification": "智能体给出的理由：",
       "suggestedRule": "建议的规则："
     },
+    "alwaysAllow": "始终允许",
+    "alwaysAllowNetwork": "始终允许网络",
+    "never": "永不",
+    "rules": {
+      "allow_other": "“始终允许”会保存以下规则，今后匹配的命令无需询问即可运行：",
+      "deny_other": "“永不”会保存以下规则，在任何模式下都拒绝匹配的命令：",
+      "manage": "已保存的规则可在“设置 > 权限”中查看。"
+    },
     "escalateTitle": "允许完全访问?",
     "escalateBody": "Yolo 会给智能体完全访问权限,且不逐项审核:它可以在你的账户可访问的任何位置读取、写入和删除文件,访问网络,运行任意终端命令或 MCP 工具,全程不询问,也不经过沙盒。只有一小份内置的灾难性操作黑名单仍然生效。",
     "escalateConfirm": "允许完全访问",
@@ -356,6 +364,10 @@
     "runAnywayMessage": "仍要运行:{{subject}}",
     "runAnywayUnsandboxedMessage": "仍要运行,在沙盒外:{{subject}}",
     "runAnywayFailed": "此操作已无法从这里运行。",
+    "alwaysAllowNetwork": "始终允许网络",
+    "rulesSaved_other": "已保存 {{count}} 条规则。今后匹配的命令无需审查即可使用网络。",
+    "rulesSavedInline": "已保存。可在“设置 > 权限”中管理已保存的规则。",
+    "rulesSaveFailed": "无法保存规则：{{error}}",
     "suggestModeSwitch": "自动模式已在此对话中拦截多个操作。如果你信任智能体正在做的事,可切换到\"询问\"模式自行批准操作。",
     "risk": {
       "low": "低风险",

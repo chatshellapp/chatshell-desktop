@@ -64,6 +64,57 @@ pub async fn clear_permission_grants() -> Result<usize, String> {
         .map_err(|e| format!("{e:#}"))
 }
 
+// ---------------------------------------------------------------------------
+// Saved rules for shell commands
+// ---------------------------------------------------------------------------
+
+fn rule_store() -> Result<chatshell_agent_core::cli_rules::RuleStore, String> {
+    crate::llm::permission::cli_rule_store()
+        .cloned()
+        .ok_or_else(|| "Rule store is not available".to_string())
+}
+
+async fn with_rule_store<T: Send + 'static>(
+    action: impl FnOnce(chatshell_agent_core::cli_rules::RuleStore) -> anyhow::Result<T>
+    + Send
+    + 'static,
+) -> Result<T, String> {
+    let store = rule_store()?;
+    tokio::task::spawn_blocking(move || action(store))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Every rule saved on this device.
+#[tauri::command]
+pub async fn list_cli_rules() -> Result<Vec<chatshell_agent_core::cli_rules::SavedRule>, String> {
+    with_rule_store(|store| store.load()).await
+}
+
+/// Save rules (from Settings, or from an auto-mode marker's "Always
+/// allow"). Each rule is validated; the error names the first problem.
+#[tauri::command]
+pub async fn add_cli_rules(
+    rules: Vec<chatshell_agent_core::cli_rules::SavedRule>,
+) -> Result<Vec<chatshell_agent_core::cli_rules::SavedRule>, String> {
+    with_rule_store(move |store| store.add(&rules)).await
+}
+
+/// Replace a saved rule (same id), validated.
+#[tauri::command]
+pub async fn update_cli_rule(
+    rule: chatshell_agent_core::cli_rules::SavedRule,
+) -> Result<chatshell_agent_core::cli_rules::SavedRule, String> {
+    with_rule_store(move |store| store.update(&rule)).await
+}
+
+/// Remove a saved rule; `false` when it was already gone.
+#[tauri::command]
+pub async fn remove_cli_rule(id: String) -> Result<bool, String> {
+    with_rule_store(move |store| store.remove(&id)).await
+}
+
 /// Bash environment settings for the Settings UI.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

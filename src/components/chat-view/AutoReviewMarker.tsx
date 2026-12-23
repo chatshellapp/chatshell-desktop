@@ -10,7 +10,15 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
-import { ChevronDown, ChevronUp, Play, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Play,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldX,
+} from 'lucide-react'
 import {
   canRunAnyway,
   requestComposeSubmit,
@@ -20,6 +28,7 @@ import {
 } from '@/stores/autoReviewStore'
 import { useMessageStore } from '@/stores/message'
 import { formatDuration } from '@/components/attachment-preview/tool-output-renderers'
+import { addCliRules, describeRule } from '@/lib/cli-rules'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 
@@ -112,6 +121,8 @@ function ReviewCard({
 }) {
   const { t } = useTranslation('chat')
   const markOverridden = useAutoReviewStore((state) => state.markOverridden)
+  const markRulesSaved = useAutoReviewStore((state) => state.markRulesSaved)
+  const [saving, setSaving] = useState(false)
   const isStreaming = useMessageStore(
     (state) => state.getConversationState(marker.conversationId).isStreaming
   )
@@ -129,7 +140,8 @@ function ReviewCard({
         level: t(`autoReview.authorizationLevel.${marker.userAuthorization}`),
       })
     : null
-  const canExpand = Boolean(detail || authorization || marker.overridden)
+  const proposals = marker.kind === 'allowed' ? (marker.ruleProposals ?? null) : null
+  const canExpand = Boolean(detail || authorization || marker.overridden || proposals)
   const duration = formatDuration(marker.durationMs ?? undefined)
   const showRunAnyway = canRunAnyway(marker)
 
@@ -160,6 +172,21 @@ function ReviewCard({
       toast.error(t('autoReview.runAnywayFailed'))
     } finally {
       setRunning(false)
+    }
+  }
+
+  const saveRules = async () => {
+    if (!proposals) return
+    setSaving(true)
+    try {
+      await addCliRules(proposals)
+      markRulesSaved(marker.toolCallId)
+      toast.success(t('autoReview.rulesSaved', { count: proposals.length }))
+    } catch (error) {
+      logger.error('[AutoReviewMarker] saving rules failed:', error)
+      toast.error(t('autoReview.rulesSaveFailed', { error: String(error) }))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -243,6 +270,40 @@ function ReviewCard({
               {authorization && <span>{authorization}</span>}
               {authorization && marker.overridden && <span>·</span>}
               {marker.overridden && <span>{t('autoReview.overridden')}</span>}
+            </div>
+          )}
+          {proposals && (
+            <div
+              className={cn(
+                'space-y-1.5',
+                (detail || authorization) && 'border-t border-muted/50 pt-2'
+              )}
+              data-testid="auto-review-rules"
+            >
+              {proposals.map((rule) => (
+                <p
+                  key={describeRule(t, rule)}
+                  className="font-mono break-all text-muted-foreground"
+                >
+                  {describeRule(t, rule)}
+                </p>
+              ))}
+              {marker.rulesSaved ? (
+                <p className="inline-flex items-center gap-1 text-muted-foreground/70">
+                  <Check className="size-3" />
+                  {t('autoReview.rulesSavedInline')}
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void saveRules()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ShieldCheck className="size-3" />
+                  {t('autoReview.alwaysAllowNetwork')}
+                </button>
+              )}
             </div>
           )}
         </div>

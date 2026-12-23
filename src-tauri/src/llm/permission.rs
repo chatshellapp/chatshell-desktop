@@ -7,6 +7,7 @@
 
 pub use chatshell_agent_core::gate::*;
 
+use chatshell_agent_core::cli_rules::RuleStore;
 use chatshell_agent_core::permission_store::PersistentGrantStore;
 use chatshell_agent_core::shell_env::BashEnvStore;
 use std::sync::OnceLock;
@@ -17,6 +18,9 @@ static PERSISTENT_GRANTS: OnceLock<PersistentGrantStore> = OnceLock::new();
 
 /// The device's bash environment settings (passthrough variables).
 static BASH_ENV: OnceLock<BashEnvStore> = OnceLock::new();
+
+/// The device's saved rules for shell commands (network, write, deny).
+static CLI_RULES: OnceLock<RuleStore> = OnceLock::new();
 
 /// Point the device-local stores (remembered grants, bash environment,
 /// auto-review decision log) at files in the app data directory. Called
@@ -29,7 +33,15 @@ pub fn init_device_stores(app_data_dir: &std::path::Path) {
     let _ = BASH_ENV.set(BashEnvStore::new(
         app_data_dir.join(chatshell_agent_core::shell_env::CONFIG_FILE_NAME),
     ));
+    let _ = CLI_RULES.set(RuleStore::new(
+        app_data_dir.join(chatshell_agent_core::cli_rules::STORE_FILE_NAME),
+    ));
     super::auto_review::init_decision_log(app_data_dir);
+}
+
+/// The device's saved-rule store, if initialized.
+pub fn cli_rule_store() -> Option<&'static RuleStore> {
+    CLI_RULES.get()
 }
 
 /// The device's bash environment store, if initialized.

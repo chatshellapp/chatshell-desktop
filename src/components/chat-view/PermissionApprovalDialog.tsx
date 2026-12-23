@@ -29,7 +29,9 @@ import {
   type PermissionEscape,
   type PermissionGrant,
   type PermissionWarningKind,
+  type SavedRule,
 } from '@/stores/permissionStore'
+import { describeRule } from '@/lib/cli-rules'
 import { logger } from '@/lib/logger'
 
 /// Buttons stay disabled for this long after the dialog opens.
@@ -134,6 +136,28 @@ function EscapeView({ t, escape }: { t: TFunction; escape: PermissionEscape }) {
   )
 }
 
+/** The rules "Always allow" or "Never" would save, one line each. */
+function RuleProposalView({
+  t,
+  rules,
+  label,
+}: {
+  t: TFunction
+  rules: SavedRule[]
+  label: 'allow' | 'deny'
+}) {
+  return (
+    <div className="space-y-0.5" data-testid={`rules-${label}`}>
+      <p>{t(`permission.rules.${label}`, { count: rules.length })}</p>
+      {rules.map((rule) => (
+        <p key={describeRule(t, rule)} className="font-mono break-all text-muted-foreground">
+          {describeRule(t, rule)}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 function warningText(t: TFunction, kind: PermissionWarningKind): string {
   switch (kind) {
     case 'security':
@@ -171,6 +195,8 @@ type Decision =
   | 'deny'
   | 'retry-unsandboxed'
   | 'allow-network-session'
+  | 'allow-always'
+  | 'deny-always'
 
 export function PermissionApprovalDialog() {
   const { t } = useTranslation('chat')
@@ -195,6 +221,11 @@ export function PermissionApprovalDialog() {
   // blocked yet), as opposed to a denial card after a sandboxed run.
   const beforeRun = escalation?.retry_option === false
   const escape = pending.escape ?? null
+  const allowRules = pending.rules?.allow?.length ? pending.rules.allow : null
+  const denyRules = pending.rules?.deny?.length ? pending.rules.deny : null
+  // On an escalation card "Always allow" saves a network rule, so it only
+  // stands next to the network option.
+  const offerAllowAlways = Boolean(allowRules) && (!escalation || escalation.network_option)
 
   const answer = async (decision: Decision) => {
     const requestId = pending.requestId
@@ -258,6 +289,15 @@ export function PermissionApprovalDialog() {
         {pending.declared && <DeclaredView t={t} declared={pending.declared} />}
         {escape && <EscapeView t={t} escape={escape} />}
         {pending.grant && <GrantScopeView t={t} grant={pending.grant} label="scope" />}
+        {((offerAllowAlways && allowRules) || denyRules) && (
+          <div className="grid gap-1.5 rounded-md border px-3 py-2 text-xs">
+            {offerAllowAlways && allowRules && (
+              <RuleProposalView t={t} rules={allowRules} label="allow" />
+            )}
+            {denyRules && <RuleProposalView t={t} rules={denyRules} label="deny" />}
+            <p className="text-muted-foreground">{t('permission.rules.manage')}</p>
+          </div>
+        )}
         {pending.remember && (
           <div className="grid gap-1.5 rounded-md border px-3 py-2.5">
             {/* Checkbox and label share one centered row; the scope text
@@ -296,6 +336,16 @@ export function PermissionApprovalDialog() {
                 {t('permission.escalation.allowNetwork')}
               </Button>
             )}
+            {offerAllowAlways && (
+              <Button
+                className="w-full"
+                variant="secondary"
+                disabled={!armed}
+                onClick={() => answer('allow-always')}
+              >
+                {t('permission.alwaysAllowNetwork')}
+              </Button>
+            )}
             {escalation.retry_option !== false && (
               <Button
                 className="w-full"
@@ -314,13 +364,39 @@ export function PermissionApprovalDialog() {
             >
               {t('permission.deny')}
             </Button>
+            {denyRules && (
+              <Button
+                className="w-full"
+                variant="outline"
+                disabled={!armed}
+                onClick={() => answer('deny-always')}
+              >
+                {t('permission.never')}
+              </Button>
+            )}
           </DialogFooter>
         ) : (
           <DialogFooter className="gap-2 sm:justify-between">
-            <Button variant="outline" disabled={!armed} onClick={() => answer('deny')}>
-              {t('permission.deny')}
-            </Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <Button variant="outline" disabled={!armed} onClick={() => answer('deny')}>
+                {t('permission.deny')}
+              </Button>
+              {denyRules && (
+                <Button variant="outline" disabled={!armed} onClick={() => answer('deny-always')}>
+                  {t('permission.never')}
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              {offerAllowAlways && (
+                <Button
+                  variant="secondary"
+                  disabled={!armed}
+                  onClick={() => answer('allow-always')}
+                >
+                  {t('permission.alwaysAllow')}
+                </Button>
+              )}
               {pending.grant && (
                 <Button
                   variant="secondary"

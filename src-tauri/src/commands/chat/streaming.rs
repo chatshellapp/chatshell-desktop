@@ -542,6 +542,7 @@ pub(crate) async fn handle_agent_streaming(
                 cwd_drifted: cwd_drift_flag.load(std::sync::atomic::Ordering::SeqCst),
                 mcp_tool_hints: Default::default(),
                 dialect,
+                rules: Default::default(),
             };
             let posture = chatshell_agent_core::judgment::ruleset::Posture {
                 os: std::env::consts::OS.to_string(),
@@ -598,6 +599,7 @@ pub(crate) async fn handle_agent_streaming(
             mcp_tool_hints: mcp_tool_hints.clone(),
             dialect,
             persistent: crate::llm::permission::persistent_grants().cloned(),
+            rules: crate::llm::permission::cli_rule_store().cloned(),
             review: state_clone.session.gate().review().clone(),
             call_ids: Some(row_ids.clone()),
         },

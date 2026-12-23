@@ -57,6 +57,31 @@ export interface PermissionRequest {
   escape?: PermissionEscape | null
   /** What the agent declared about a shell command (its own claim). */
   declared?: PermissionDeclared | null
+  /** Rules "Always allow" / "Never" would save; null when neither is offered. */
+  rules?: PermissionRuleProposals | null
+}
+
+/** What a saved command rule grants or refuses; mirrors the backend RuleKind. */
+export type SavedRuleKind = 'network' | 'write' | 'deny'
+
+/** A saved command rule (Settings > Shell > Saved rules); mirrors the
+ * backend SavedRule. `id` and `createdAt` are assigned by the store. */
+export interface SavedRule {
+  id: string
+  kind: SavedRuleKind
+  /** Command words the rule matches, e.g. ["gh", "pr"]. */
+  prefix: string[]
+  /** Network rules for general-purpose clients: the destination host. */
+  host?: string | null
+  /** Write rules: the folder; deny rules: a path instead of a prefix. */
+  path?: string | null
+  createdAt: number
+}
+
+/** Rules a card offers to save: `allow` for "Always allow", `deny` for "Never". */
+export interface PermissionRuleProposals {
+  allow?: SavedRule[] | null
+  deny?: SavedRule[] | null
 }
 
 /** A shell call's declaration: the agent's one-sentence reason and the

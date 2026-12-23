@@ -364,4 +364,79 @@ describe('PermissionApprovalDialog', () => {
       screen.queryByRole('button', { name: /allow for this session/i })
     ).not.toBeInTheDocument()
   })
+
+  it('offers Always allow and Never with the rules they save', async () => {
+    usePermissionStore.getState().show({
+      requestId: 'req-r',
+      conversationId: 'conv-1',
+      toolName: 'bash',
+      subject: 'gh pr list',
+      tier: 'exec',
+      grant: null,
+      escape: { writable_roots: [], unbounded: [], network: 'gh pr list' },
+      rules: {
+        allow: [{ id: '', kind: 'network', prefix: ['gh'], createdAt: 0 }],
+        deny: [{ id: '', kind: 'deny', prefix: ['gh', 'pr'], createdAt: 0 }],
+      },
+    })
+    render(<PermissionApprovalDialog />)
+    expect(screen.getByTestId('rules-allow')).toHaveTextContent('gh may use the network')
+    expect(screen.getByTestId('rules-deny')).toHaveTextContent('Never run gh pr')
+    const always = screen.getByRole('button', { name: /always allow/i })
+    await waitFor(() => expect(always).toBeEnabled())
+    always.click()
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('resolve_permission', {
+        request: { requestId: 'req-r', decision: 'allow-always', remember: false },
+      })
+    )
+  })
+
+  it('answers Never with deny-always', async () => {
+    usePermissionStore.getState().show({
+      requestId: 'req-d',
+      conversationId: 'conv-1',
+      toolName: 'bash',
+      subject: 'git push --force',
+      tier: 'exec',
+      grant: null,
+      rules: { deny: [{ id: '', kind: 'deny', prefix: ['git', 'push'], createdAt: 0 }] },
+    })
+    render(<PermissionApprovalDialog />)
+    expect(screen.queryByRole('button', { name: /always allow/i })).not.toBeInTheDocument()
+    const never = screen.getByRole('button', { name: /^never$/i })
+    await waitFor(() => expect(never).toBeEnabled())
+    never.click()
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('resolve_permission', {
+        request: { requestId: 'req-d', decision: 'deny-always', remember: false },
+      })
+    )
+  })
+
+  it('offers Always allow network on the before-run network card', async () => {
+    usePermissionStore.getState().show({
+      requestId: 'req-an',
+      conversationId: 'conv-1',
+      toolName: 'bash',
+      subject: 'curl https://example.com',
+      tier: 'exec',
+      grant: null,
+      warning: { kind: 'sandbox_network', detail: 'curl https://example.com' },
+      escalation: { network_option: true, retry_option: false },
+      rules: {
+        allow: [{ id: '', kind: 'network', prefix: ['curl'], host: 'example.com', createdAt: 0 }],
+      },
+    })
+    render(<PermissionApprovalDialog />)
+    expect(screen.getByTestId('rules-allow')).toHaveTextContent('curl may reach example.com')
+    const always = screen.getByRole('button', { name: /always allow network/i })
+    await waitFor(() => expect(always).toBeEnabled())
+    always.click()
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('resolve_permission', {
+        request: { requestId: 'req-an', decision: 'allow-always', remember: false },
+      })
+    )
+  })
 })
