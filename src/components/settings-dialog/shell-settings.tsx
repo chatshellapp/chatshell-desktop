@@ -18,6 +18,8 @@ import { SettingsSelect } from './settings-select'
 /** Mirrors the backend ShellChoice (tagged by `kind`). */
 export type ShellChoice =
   | { kind: 'auto' }
+  | { kind: 'bash' }
+  | { kind: 'zsh' }
   | { kind: 'powershell7' }
   | { kind: 'windows_powershell' }
   | { kind: 'custom'; path: string }
@@ -39,6 +41,7 @@ interface ShellView {
 }
 
 const WINDOWS_KINDS: ShellChoiceKind[] = ['auto', 'powershell7', 'windows_powershell', 'custom']
+const POSIX_KINDS: ShellChoiceKind[] = ['auto', 'bash', 'zsh']
 
 function ShellSummary({ info }: { info: ShellInfo }) {
   const { t } = useTranslation('settings')
@@ -105,24 +108,22 @@ export function ShellSettings() {
       title={t('shell')}
       description={IS_WINDOWS ? t('shellDescriptionWindows') : t('shellDescription')}
       action={
-        IS_WINDOWS ? (
-          <SettingsSelect<ShellChoiceKind>
-            value={kind}
-            aria-label={t('shellChoice')}
-            options={WINDOWS_KINDS.map((value) => ({
-              value,
-              label: t(`shellChoices.${value}`),
-            }))}
-            onValueChange={(next) => {
-              if (next === 'custom') {
-                setCustomKind(true)
-                return
-              }
-              setCustomKind(false)
-              void save({ kind: next })
-            }}
-          />
-        ) : undefined
+        <SettingsSelect<ShellChoiceKind>
+          value={kind}
+          aria-label={t('shellChoice')}
+          options={(IS_WINDOWS ? WINDOWS_KINDS : POSIX_KINDS).map((value) => ({
+            value,
+            label: t(`shellChoices.${value}`),
+          }))}
+          onValueChange={(next) => {
+            if (next === 'custom') {
+              setCustomKind(true)
+              return
+            }
+            setCustomKind(false)
+            void save({ kind: next })
+          }}
+        />
       }
     >
       {view.info ? (

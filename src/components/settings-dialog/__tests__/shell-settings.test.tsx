@@ -35,7 +35,7 @@ describe('ShellSettings', () => {
     expect(info).toHaveTextContent('bash 5.2.37')
     expect(info).toHaveTextContent('/opt/homebrew/bin/bash')
     expect(info).toHaveTextContent('sandboxed')
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Shell to use' })).toHaveTextContent('Automatic')
   })
 
   it('saves a custom PowerShell path on Windows and shows resolution notes', async () => {

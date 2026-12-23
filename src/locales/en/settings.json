@@ -97,11 +97,13 @@
   "savedRulesInvalid": "Could not save the rule: {{error}}",
   "savedRulesRemoveFailed": "Could not remove the rule",
   "shell": "Shell",
-  "shellDescription": "The shell terminal commands run in. Commands run in the OS sandbox when it is available.",
+  "shellDescription": "The shell terminal commands run in. Automatic uses bash; zsh starts without its startup files (the captured environment already holds what they set). Commands run in the OS sandbox when it is available. New sessions use a change.",
   "shellDescriptionWindows": "The PowerShell terminal commands run in. Automatic prefers PowerShell 7, then Windows PowerShell. New sessions use a change.",
   "shellChoice": "Shell to use",
   "shellChoices": {
     "auto": "Automatic",
+    "bash": "bash",
+    "zsh": "zsh",
     "powershell7": "PowerShell 7",
     "windows_powershell": "Windows PowerShell 5.1",
     "custom": "Custom path"
