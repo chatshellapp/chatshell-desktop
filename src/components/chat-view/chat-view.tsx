@@ -4,7 +4,7 @@ import { Clock } from 'lucide-react'
 import { ChatInput } from '@/components/chat-input'
 import { ScrollToBottomButton } from './scroll-to-bottom-button'
 import { PendingMessageItem } from './PendingMessageItem'
-import { WelcomeState } from './WelcomeState'
+import { StarterSuggestions, WelcomeState } from './WelcomeState'
 import { MessageList } from './MessageList'
 import { PermissionApprovalDialog } from './PermissionApprovalDialog'
 import { McpElicitationDialog } from './McpElicitationDialog'
@@ -15,6 +15,7 @@ import { liveRunFoldKey } from '@/stores/runFoldStore'
 import { unconfirmedMessageIds, useMessageStore } from '@/stores/message'
 import { useAttachmentBlobStore } from '@/stores/attachmentBlobStore'
 import { requestTranscriptScroll } from '@/lib/transcript-scroll'
+import { cn } from '@/lib/utils'
 import type { Message } from '@/types'
 import {
   useTranscriptScroll,
@@ -87,6 +88,13 @@ export function ChatView() {
 
   const { rootRef, inputAreaRef, inputAreaHeight, manualInputHeight, handleDragStart } =
     useInputResize()
+
+  // An empty conversation that can send centers the composer under the
+  // greeting, with the starters below it; the first send drops it to the
+  // bottom.
+  const canChat = !!selectedModel || !!selectedAssistant
+  const isEmptyConversation = messages.length === 0 && !isStreaming && !isWaitingForAI && !isLoading
+  const isComposerCentered = isEmptyConversation && canChat
 
   const messageResources = useMessageResources({
     messages,
@@ -258,7 +266,7 @@ export function ChatView() {
                 <p className="text-sm animate-pulse">{t('loadingMessages')}</p>
               </div>
             ) : (
-              <WelcomeState canChat={!!selectedModel || !!selectedAssistant} />
+              <WelcomeState canChat={canChat} />
             )
           ) : (
             <MessageList
@@ -328,25 +336,44 @@ export function ChatView() {
         </div>
       )}
 
-      {/* Input Area */}
+      {/* Input Area: one element in both positions, so the draft, the
+          attachments and the focus survive the move */}
       <div
         ref={inputAreaRef}
-        className="shrink-0 bg-background border-t relative flex flex-col"
-        style={manualInputHeight ? { height: manualInputHeight } : undefined}
+        className={cn(
+          'shrink-0 bg-background relative flex flex-col',
+          isComposerCentered ? 'w-full max-w-3xl self-center' : 'border-t'
+        )}
+        style={manualInputHeight && !isComposerCentered ? { height: manualInputHeight } : undefined}
       >
         {/* Drag Handle */}
-        <div
-          className="absolute top-0 left-0 right-0 h-3 -mt-1.5 cursor-ns-resize z-50 flex items-center justify-center hover:bg-accent/10 transition-colors group"
-          onMouseDown={handleDragStart}
-          title={t('dragToResize')}
-        >
-          <div className="w-12 h-1 bg-muted-foreground/20 rounded-full backdrop-blur-sm group-hover:bg-muted-foreground/40 transition-colors" />
-        </div>
+        {!isComposerCentered && (
+          <div
+            className="absolute top-0 left-0 right-0 h-3 -mt-1.5 cursor-ns-resize z-50 flex items-center justify-center hover:bg-accent/10 transition-colors group"
+            onMouseDown={handleDragStart}
+            title={t('dragToResize')}
+          >
+            <div className="w-12 h-1 bg-muted-foreground/20 rounded-full backdrop-blur-sm group-hover:bg-muted-foreground/40 transition-colors" />
+          </div>
+        )}
 
-        <div className="p-4 flex flex-col h-full overflow-y-auto">
+        <div
+          className={cn(
+            'flex flex-col h-full overflow-y-auto',
+            isComposerCentered ? 'px-4 pt-2 pb-4' : 'p-4'
+          )}
+        >
           <ChatInput />
         </div>
       </div>
+
+      {/* Below the centered composer: the starters, and the space that
+          balances the greeting above */}
+      {isComposerCentered && (
+        <div className="min-h-0 flex-1 overflow-hidden px-4">
+          <StarterSuggestions draftKey={conversationId ?? ''} />
+        </div>
+      )}
 
       <PermissionApprovalDialog />
       <McpElicitationDialog />

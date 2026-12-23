@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import i18n from '@/lib/i18n'
-import { WelcomeState } from '../WelcomeState'
+import { StarterSuggestions, WelcomeState } from '../WelcomeState'
 import { useConversationStore } from '@/stores/conversation'
+import { useComposerDraftStore } from '@/stores/composerDraftStore'
 import { useModelStore } from '@/stores/modelStore'
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore'
 import type { Model } from '@/types'
@@ -26,14 +27,14 @@ describe('WelcomeState', () => {
     useConversationStore.setState({ pendingInput: null })
     useModelStore.setState({ models: [] })
     useProviderSettingsStore.setState({ open: false })
+    useComposerDraftStore.setState({ drafts: {} })
   })
 
-  it('prefills the composer from a starter instead of sending', () => {
+  it('shows only the greeting when the composer can send', () => {
     render(<WelcomeState canChat />)
 
-    fireEvent.click(screen.getByText('Help me write'))
-
-    expect(useConversationStore.getState().pendingInput).toMatch(/^Help me write a short/)
+    expect(screen.getByText('What can I help with?')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('offers to connect a model when none is configured', () => {
@@ -57,5 +58,45 @@ describe('WelcomeState', () => {
     render(<WelcomeState canChat={false} />)
 
     expect(screen.getByText('Connect an AI model to start')).toBeInTheDocument()
+  })
+})
+
+describe('StarterSuggestions', () => {
+  beforeEach(() => {
+    useConversationStore.setState({ pendingInput: null })
+    useComposerDraftStore.setState({ drafts: {} })
+  })
+
+  it('offers every desktop starter', () => {
+    render(<StarterSuggestions draftKey="c1" />)
+
+    const ids = screen.getAllByRole('button').map((b) => b.getAttribute('data-starter'))
+    expect(ids).toEqual(['news', 'markets', 'onThisDay', 'checkup', 'tips'])
+  })
+
+  it('prefills the composer from a starter instead of sending', () => {
+    render(<StarterSuggestions draftKey="c1" />)
+
+    fireEvent.click(screen.getByText('On this day quiz'))
+
+    expect(useConversationStore.getState().pendingInput).toMatch(
+      /^Look up what happened on this day in history/
+    )
+  })
+
+  it('steps aside while the draft holds text', () => {
+    useComposerDraftStore.getState().setText('c1', 'my own question')
+    render(<StarterSuggestions draftKey="c1" />)
+
+    const group = screen.getByRole('group', { hidden: true })
+    expect(group).toHaveAttribute('data-hidden', 'true')
+    expect(screen.getByText("Today's news").closest('button')).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('reads the draft of its own conversation only', () => {
+    useComposerDraftStore.getState().setText('other', 'draft elsewhere')
+    render(<StarterSuggestions draftKey="c1" />)
+
+    expect(screen.getByRole('group')).toHaveAttribute('data-hidden', 'false')
   })
 })

@@ -274,28 +274,32 @@
   "jumpToLatest": "Jump to latest",
   "welcome": {
     "title": "What can I help with?",
-    "subtitle": "Ask anything. ChatShell can search the web, read your files, and get things done on your computer.",
     "pickModelTitle": "Choose a model to start",
     "pickModelBody": "Pick a model from the menu at the bottom of the message box.",
     "noModelTitle": "Connect an AI model to start",
     "noModelBody": "Add an API key from a service like OpenAI or OpenRouter, or use a model running on your own computer with Ollama.",
     "connectModel": "Connect a model",
+    "startersLabel": "Suggestions",
     "starters": {
-      "search": {
-        "title": "Search the web",
-        "prompt": "What are the most important news stories today? Summarize the top 5 and include the sources."
+      "news": {
+        "title": "Today's news",
+        "prompt": "What are the 5 biggest news stories in the world today? Sum up each in a few sentences and link the sources."
       },
-      "files": {
-        "title": "Tidy up a folder",
-        "prompt": "Look through my Downloads folder and suggest a simple way to organize it. Don't move or delete anything yet."
+      "markets": {
+        "title": "Last week's markets",
+        "prompt": "How did the major stock markets do in the last full trading week? Show each index's weekly change as cards, compare them in one bar chart, and explain the main reasons in plain language, with sources. The weekly changes are enough, no need for daily prices."
       },
-      "write": {
-        "title": "Help me write",
-        "prompt": "Help me write a short, friendly email to my team about moving our weekly meeting to Thursday."
+      "onThisDay": {
+        "title": "On this day quiz",
+        "prompt": "Look up what happened on this day in history and quiz me on 5 of those events, one multiple-choice question at a time. Tell me my score at the end."
       },
-      "explain": {
-        "title": "Explain something",
-        "prompt": "Explain how compound interest works in simple terms, with a small example."
+      "checkup": {
+        "title": "Check my computer",
+        "prompt": "Is my computer running OK? Check storage, memory, battery, and anything slowing it down, show the key numbers as cards, and tell me if I should do anything."
+      },
+      "tips": {
+        "title": "ChatShell tips",
+        "prompt": "Visit chatshell.app, pick one ChatShell feature I might not know about, explain it in simple terms, and show me a quick example of it right here."
       }
     }
   },
