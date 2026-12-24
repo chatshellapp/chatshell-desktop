@@ -199,6 +199,7 @@ describe('useTranslationStore', () => {
       primarySuggestion: null,
       suggestionStreak: null,
       dismissedPrimarySuggestions: [],
+      formatMarkdown: true,
     })
   })
 
@@ -475,6 +476,17 @@ describe('useTranslationStore', () => {
         return undefined
       })
     }
+
+    it('restores a turned-off formatting toggle and keeps it on otherwise', async () => {
+      mockSettings({})
+      await initializeTranslationLanguages()
+      expect(useTranslationStore.getState().formatMarkdown).toBe(true)
+
+      useTranslationStore.setState({ languagesLoaded: false })
+      mockSettings({ [TRANSLATION_SETTING_KEYS.formatMarkdown]: 'false' })
+      await initializeTranslationLanguages()
+      expect(useTranslationStore.getState().formatMarkdown).toBe(false)
+    })
 
     it('derives defaults from the system locales, not the UI language', async () => {
       mockSettings({}, ['ko-KR', 'en-US'])
@@ -867,6 +879,56 @@ describe('useTranslationStore', () => {
       expect(Object.values(state.jobs)).toEqual([
         expect.objectContaining({ id: state.viewedJobId, status: 'running', targetLanguage: 'ja' }),
       ])
+    })
+
+    it('asks for standard Markdown formatting by default', async () => {
+      setupTranslate()
+
+      await useTranslationStore.getState().translate('en')
+
+      expect(invokeMock).toHaveBeenCalledWith(
+        'send_message',
+        expect.objectContaining({
+          systemPrompt: expect.stringMatching(/\*\*Formatting:\*\*[\s\S]*Markdown table/),
+        })
+      )
+    })
+
+    it('leaves the formatting alone when the toggle is off, and saves the choice', async () => {
+      setupTranslate()
+      useTranslationStore.getState().setFormatMarkdown(false)
+
+      await useTranslationStore.getState().translate('en')
+
+      expect(invokeMock).toHaveBeenCalledWith('set_setting', {
+        key: TRANSLATION_SETTING_KEYS.formatMarkdown,
+        value: 'false',
+      })
+      expect(invokeMock).toHaveBeenCalledWith(
+        'send_message',
+        expect.objectContaining({
+          systemPrompt: expect.not.stringContaining('**Formatting:**'),
+        })
+      )
+    })
+
+    it('does not reuse a cached result across the formatting toggle', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('en')
+      fire('chat-stream', { conversation_id: 'conv-1', content: '- Hello' })
+      fire('chat-complete', { conversation_id: 'conv-1', message: {} })
+      const sends = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'send_message').length
+      expect(sends()).toBe(1)
+
+      useTranslationStore.getState().setFormatMarkdown(false)
+      await useTranslationStore.getState().translate('en')
+      expect(sends()).toBe(2)
+
+      useTranslationStore.getState().stopTranslation()
+      useTranslationStore.getState().setFormatMarkdown(true)
+      await useTranslationStore.getState().translate('en')
+      expect(sends()).toBe(2)
+      expect(useTranslationStore.getState().outputText).toBe('- Hello')
     })
 
     it('names the concrete source language in the prompt when not auto', async () => {

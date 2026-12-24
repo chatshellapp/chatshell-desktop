@@ -480,6 +480,17 @@ describe('TranslationContent', () => {
       expect(screen.queryByRole('button', { name: 'translationHistory' })).not.toBeInTheDocument()
     })
 
+    it('toggles Markdown formatting from translation settings, on by default', () => {
+      const setFormatMarkdown = vi.fn()
+      useTranslationStore.setState({ formatMarkdown: true, setFormatMarkdown })
+      render(<TranslationContent />)
+      fireEvent.click(screen.getByRole('button', { name: 'languageSettings' }))
+      const toggle = screen.getByRole('switch', { name: 'translationFormatMarkdown' })
+      expect(toggle).toBeChecked()
+      fireEvent.click(toggle)
+      expect(setFormatMarkdown).toHaveBeenCalledWith(false)
+    })
+
     it('toggles saving history from translation settings', () => {
       render(<TranslationContent />)
       fireEvent.click(screen.getByRole('button', { name: 'languageSettings' }))
@@ -606,6 +617,7 @@ describe('TranslationContent', () => {
         sourceLanguage: 'auto',
         targetLanguage: 'fr',
         modelId: 'model-1',
+        formatMarkdown: true,
         outputText: '',
         isThinking: false,
         error: null,

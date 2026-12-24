@@ -90,6 +90,8 @@
   "translationHistory": "History",
   "newTranslation": "New translation",
   "translationFailed": "Failed",
+  "translationFormatMarkdown": "Fix formatting",
+  "translationFormatMarkdownDescription": "Turn lists and tables into standard Markdown",
   "translationHistorySave": "Save history",
   "translationHistorySaveDescription": "Keep new translations on this device",
   "translationHistorySearch": "Search history",

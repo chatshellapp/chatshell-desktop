@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { ModelAvatar } from '@/components/model-avatar'
 import {
@@ -810,6 +811,8 @@ function LanguageSettingsPopover({
   const setPrimaryLanguage = useTranslationStore((s) => s.setPrimaryLanguage)
   const setSecondaryLanguage = useTranslationStore((s) => s.setSecondaryLanguage)
   const swapPrimaryAndSecondary = useTranslationStore((s) => s.swapPrimaryAndSecondary)
+  const formatMarkdown = useTranslationStore((s) => s.formatMarkdown)
+  const setFormatMarkdown = useTranslationStore((s) => s.setFormatMarkdown)
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -862,6 +865,21 @@ function LanguageSettingsPopover({
             <ArrowUpDown data-icon="inline-start" />
             {t('swapLanguages')}
           </Button>
+        </div>
+        <Separator className="my-3" />
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="translation-format-markdown" className="min-w-0">
+            <p className="text-sm font-medium">{t('translationFormatMarkdown')}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('translationFormatMarkdownDescription')}
+            </p>
+          </label>
+          <Switch
+            id="translation-format-markdown"
+            checked={formatMarkdown}
+            onCheckedChange={setFormatMarkdown}
+            aria-label={t('translationFormatMarkdown')}
+          />
         </div>
         <Separator className="my-3" />
         <div className="flex items-center justify-between gap-3">
