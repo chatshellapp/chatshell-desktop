@@ -180,6 +180,43 @@ describe('TranslationContent', () => {
     expect(translateToSlot).toHaveBeenCalledTimes(2)
   })
 
+  it('recalls earlier source texts with Up and Down from an empty input', () => {
+    useTranslationStore.setState({ inputText: '', outputText: '' })
+    useTranslationHistoryStore.setState({
+      entries: [
+        historyEntry('a', { source_text: 'Newest' }),
+        historyEntry('b', { source_text: 'Newest' }),
+        historyEntry('c', { source_text: 'Older' }),
+      ],
+    })
+    render(<TranslationContent />)
+    const input = screen.getByRole('textbox', { name: 'translationInputPlaceholder' })
+    const inputText = () => useTranslationStore.getState().inputText
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(inputText()).toBe('Newest')
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(inputText()).toBe('Older')
+    // Duplicates collapse, so the oldest entry is the end of the list.
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(inputText()).toBe('Older')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(inputText()).toBe('Newest')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(inputText()).toBe('')
+  })
+
+  it('keeps Up for cursor movement once the input has text', () => {
+    useTranslationStore.setState({ inputText: 'typed', outputText: '' })
+    useTranslationHistoryStore.setState({ entries: [historyEntry('a', { source_text: 'Old' })] })
+    render(<TranslationContent />)
+    const input = screen.getByRole('textbox', { name: 'translationInputPlaceholder' })
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+
+    expect(useTranslationStore.getState().inputText).toBe('typed')
+  })
+
   it('ignores Enter during IME composition', () => {
     render(<TranslationContent />)
     const input = screen.getByRole('textbox', { name: 'translationInputPlaceholder' })

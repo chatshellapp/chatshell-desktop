@@ -51,6 +51,8 @@ import {
   type TargetSlot,
 } from '@/stores/translationStore'
 import { useModelStore } from '@/stores/modelStore'
+import { useTranslationHistoryStore } from '@/stores/translationHistoryStore'
+import { useInputHistoryNavigation } from '@/hooks/useInputHistoryNavigation'
 import {
   AUTO_LANGUAGE,
   TRANSLATION_LANGUAGES,
@@ -172,31 +174,45 @@ export function TranslationContent({ banners }: { banners?: React.ReactNode } = 
   // "New translation" starts another one beside it.
   const canTranslate = !!inputText.trim() && !!selectedModel && !isImporting && !isTranslating
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.nativeEvent.keyCode === 229 || e.nativeEvent.isComposing) {
-        return
-      }
-      if (e.key !== 'Enter') return
-
-      if (e.metaKey || e.ctrlKey) {
-        e.preventDefault()
-        const textarea = e.currentTarget
-        const start = textarea.selectionStart
-        const end = textarea.selectionEnd
-        const newValue = inputText.substring(0, start) + '\n' + inputText.substring(end)
-        setInputText(newValue)
-        requestAnimationFrame(() => {
-          textarea.selectionStart = textarea.selectionEnd = start + 1
-        })
-      } else if (!e.shiftKey) {
-        e.preventDefault()
-        const slot = e.altKey ? alternateSlot : mainSlot
-        if (canTranslate && slot) translateToSlot(slot)
-      }
-    },
-    [inputText, setInputText, alternateSlot, mainSlot, canTranslate, translateToSlot]
+  // Earlier source texts (newest first) for Up/Down recall, like the chat input
+  const historyEntries = useTranslationHistoryStore((s) => s.entries)
+  const ensureHistoryLoaded = useTranslationHistoryStore((s) => s.ensureLoaded)
+  useEffect(() => {
+    ensureHistoryLoaded()
+  }, [ensureHistoryLoaded])
+  const inputHistory = useMemo(
+    () => [...new Set(historyEntries.map((entry) => entry.source_text))],
+    [historyEntries]
   )
+  const { handleHistoryKeyDown } = useInputHistoryNavigation({
+    input: inputText,
+    setInput: setInputText,
+    history: inputHistory,
+  })
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.keyCode === 229 || e.nativeEvent.isComposing) {
+      return
+    }
+    if (handleHistoryKeyDown(e)) return
+    if (e.key !== 'Enter') return
+
+    if (e.metaKey || e.ctrlKey) {
+      e.preventDefault()
+      const textarea = e.currentTarget
+      const start = textarea.selectionStart
+      const end = textarea.selectionEnd
+      const newValue = inputText.substring(0, start) + '\n' + inputText.substring(end)
+      setInputText(newValue)
+      requestAnimationFrame(() => {
+        textarea.selectionStart = textarea.selectionEnd = start + 1
+      })
+    } else if (!e.shiftKey) {
+      e.preventDefault()
+      const slot = e.altKey ? alternateSlot : mainSlot
+      if (canTranslate && slot) translateToSlot(slot)
+    }
+  }
 
   // Page-level shortcuts: the input is disabled while translating, so Esc
   // cannot rely on the textarea having focus.
