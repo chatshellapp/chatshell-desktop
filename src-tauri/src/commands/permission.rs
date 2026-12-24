@@ -247,7 +247,7 @@ pub struct ShellView {
 
 fn shell_view() -> ShellView {
     let sandboxed = crate::llm::permission::sandbox_backend().is_some();
-    let (profile, notes) = crate::llm::permission::configured_shell(sandboxed);
+    let (profile, notes) = crate::llm::permission::configured_shell();
     ShellView {
         info: profile
             .map(|profile| crate::llm::permission::describe_shell(&profile, sandboxed, notes)),
@@ -290,7 +290,7 @@ pub async fn refresh_bash_environment() -> Result<BashEnvironmentView, String> {
     let config = load_bash_env_config()?;
     let view_config = config.clone();
     tokio::task::spawn_blocking(move || {
-        let (shell, _) = crate::llm::permission::configured_shell(false);
+        let (shell, _) = crate::llm::permission::configured_shell();
         let options = capture_options(&config, shell.as_ref());
         chatshell_agent_core::login_env::refresh(&options)
     })

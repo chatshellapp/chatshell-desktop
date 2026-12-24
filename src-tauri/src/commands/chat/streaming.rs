@@ -232,7 +232,7 @@ pub(crate) async fn handle_agent_streaming(
     // so only a turn that offers the tool pays for it.)
     let bash_enabled = turn_tools.offers(BUILTIN_BASH_ID)
         && tokio::task::spawn_blocking(|| {
-            chatshell_agent_core::shell_resolver::platform_shell(false).is_some()
+            chatshell_agent_core::shell_resolver::platform_shell().is_some()
         })
         .await
         .unwrap_or(false);
@@ -495,12 +495,10 @@ pub(crate) async fn handle_agent_streaming(
     let sandboxed =
         crate::llm::permission::sandbox_enabled_for(core_mode) && bash_enabled && backend.is_some();
     // The shell this turn under the device's choice: bash, or on Windows
-    // PowerShell — an unpackaged one when jailed (a Store package cannot
-    // start in the sandbox, PS-10). The model is told which one it is.
+    // PowerShell, jailed or not. The model is told which one it is.
     let (shell_profile, shell_info) = if bash_enabled {
         tokio::task::spawn_blocking(move || {
-            let (profile, notes) = crate::llm::permission::configured_shell(sandboxed);
-            let profile = profile.or_else(|| crate::llm::permission::configured_shell(false).0);
+            let (profile, notes) = crate::llm::permission::configured_shell();
             let info = profile
                 .as_ref()
                 .map(|profile| crate::llm::permission::describe_shell(profile, sandboxed, notes));

@@ -60,13 +60,11 @@ pub fn shell_choice() -> chatshell_agent_core::shell_resolver::ShellChoice {
 
 /// The bash tool's shell under the device's choice, with resolution
 /// notes. Blocking: it probes the PowerShell version on Windows.
-pub fn configured_shell(
-    sandboxed: bool,
-) -> (
+pub fn configured_shell() -> (
     Option<chatshell_agent_core::shell_resolver::ShellProfile>,
     Vec<String>,
 ) {
-    chatshell_agent_core::shell_resolver::resolve_shell(&shell_choice(), sandboxed)
+    chatshell_agent_core::shell_resolver::resolve_shell(&shell_choice())
 }
 
 /// What Settings and the model are told about `profile`: name, version,
