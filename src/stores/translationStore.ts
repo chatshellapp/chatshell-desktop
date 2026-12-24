@@ -125,6 +125,16 @@ interface JobRuntime {
 
 const jobRuntimes = new Map<string, JobRuntime>()
 
+/**
+ * Unsent text of the new translation, kept while the editor shows a history
+ * entry or another translation, like the composer draft of a new chat.
+ * Memory only.
+ */
+export interface NewTranslationDraft {
+  inputText: string
+  sourceLanguage: string
+}
+
 interface TranslationState {
   sourceLanguage: string
   primaryLanguage: string
@@ -159,6 +169,10 @@ interface TranslationState {
   detection: { text: string; result: LanguageDetection } | null
   /** Language offered as the new primary, if the suggestion is showing. */
   primarySuggestion: string | null
+  /** The editor holds the new translation (not a history entry or a job). */
+  editingNew: boolean
+  /** The new translation's text, saved while the editor shows something else. */
+  newDraft: NewTranslationDraft | null
   suggestionStreak: { language: string; count: number } | null
   dismissedPrimarySuggestions: string[]
 }
@@ -180,10 +194,13 @@ interface TranslationActions {
   moveOutputToInput: () => void
   /** Stops one translation; without an id, the one shown in the editor. */
   stopTranslation: (jobId?: string) => void
+  /** "New translation": back to the new translation, with its unsent draft. */
+  startNewTranslation: () => void
   /** Shows a running or failed translation in the editor. */
   viewJob: (jobId: string) => void
   /** Stops a running translation or forgets a failed one. */
   dismissJob: (jobId: string) => void
+  /** Empties the new translation; elsewhere, same as `startNewTranslation`. */
   clear: () => void
   /** Stops listening for every translation and forgets them all. */
   cleanup: () => void
@@ -196,6 +213,37 @@ interface TranslationActions {
 }
 
 type TranslationStore = TranslationState & TranslationActions
+
+/** Saves the new translation's text before the editor shows something else. */
+function leaveNewTranslation(draft: TranslationState) {
+  if (!draft.editingNew) return
+  draft.newDraft = draft.inputText
+    ? { inputText: draft.inputText, sourceLanguage: draft.sourceLanguage }
+    : null
+  draft.editingNew = false
+}
+
+/**
+ * Shows the new translation with its saved draft, if any. Like a new
+ * conversation, a translation shown here keeps running and stays listed in
+ * the sidebar.
+ */
+function openNewTranslation(draft: TranslationState) {
+  draft.viewedJobId = null
+  draft.isTranslating = false
+  draft.isThinking = false
+  draft.activeTargetLanguage = null
+  draft.sourceLanguage = draft.newDraft?.sourceLanguage ?? AUTO_LANGUAGE
+  draft.detection = null
+  draft.inputText = draft.newDraft?.inputText ?? ''
+  draft.outputText = ''
+  draft.error = null
+  draft.canContinue = false
+  draft.lastTranslationContext = null
+  draft.lastAttempt = null
+  draft.newDraft = null
+  draft.editingNew = true
+}
 
 function cacheKey(input: string, source: string, target: string, modelId: string): string {
   return JSON.stringify([input, source, target, modelId])
@@ -489,6 +537,8 @@ export const useTranslationStore = create<TranslationStore>()(
       resultCache: {},
       detection: null,
       primarySuggestion: null,
+      editingNew: true,
+      newDraft: null,
       suggestionStreak: null,
       dismissedPrimarySuggestions: [],
 
@@ -583,6 +633,10 @@ export const useTranslationStore = create<TranslationStore>()(
             job.modelId === selectedModel?.id
         )
         if (running) {
+          // The new translation's text was sent: it is no longer a draft.
+          set((draft) => {
+            draft.editingNew = false
+          })
           get().viewJob(running.id)
           return
         }
@@ -616,6 +670,7 @@ export const useTranslationStore = create<TranslationStore>()(
         const cached = get().resultCache[key]
         if (cached !== undefined && !options.bypassCache) {
           set((draft) => {
+            draft.editingNew = false
             draft.outputText = cached
             draft.error = null
             draft.canContinue = true
@@ -646,6 +701,7 @@ export const useTranslationStore = create<TranslationStore>()(
             error: null,
             startedAt: new Date().toISOString(),
           }
+          draft.editingNew = false
           draft.viewedJobId = jobId
           draft.isTranslating = true
           draft.isThinking = false
@@ -900,6 +956,7 @@ export const useTranslationStore = create<TranslationStore>()(
         if (!job) return
         const failed = job.status === 'failed'
         set((draft) => {
+          leaveNewTranslation(draft)
           draft.inputText = job.inputText
           // Detection re-runs on the shown text; the job's direction still
           // drives the label and retry.
@@ -948,6 +1005,7 @@ export const useTranslationStore = create<TranslationStore>()(
           ? entry.source_language
           : AUTO_LANGUAGE
         set((draft) => {
+          leaveNewTranslation(draft)
           // A running translation shown in the editor keeps going in the
           // background.
           draft.viewedJobId = null
@@ -975,23 +1033,16 @@ export const useTranslationStore = create<TranslationStore>()(
         })
       },
 
+      startNewTranslation: () => {
+        // Already on the new translation: keep its text, like "New chat".
+        if (get().editingNew) return
+        set(openNewTranslation)
+      },
+
+      // On the new translation the draft is the editor's text, so this
+      // empties it; elsewhere it opens the new translation and its draft.
       clear: () => {
-        set((draft) => {
-          // Also "New translation": like a new conversation, a translation
-          // shown here keeps running and stays listed in the sidebar.
-          draft.viewedJobId = null
-          draft.isTranslating = false
-          draft.isThinking = false
-          draft.activeTargetLanguage = null
-          draft.sourceLanguage = AUTO_LANGUAGE
-          draft.detection = null
-          draft.inputText = ''
-          draft.outputText = ''
-          draft.error = null
-          draft.canContinue = false
-          draft.lastTranslationContext = null
-          draft.lastAttempt = null
-        })
+        set(openNewTranslation)
       },
 
       detectInputLanguage: async () => {
@@ -1125,13 +1176,7 @@ export const useTranslationStore = create<TranslationStore>()(
 
           await useConversationStore.getState().selectConversation(conversation.id)
 
-          set((draft) => {
-            draft.inputText = ''
-            draft.outputText = ''
-            draft.error = null
-            draft.lastTranslationContext = null
-            draft.lastAttempt = null
-          })
+          set(openNewTranslation)
         } catch (error) {
           logger.error('[translationStore] Failed to continue in conversation:', error)
         }

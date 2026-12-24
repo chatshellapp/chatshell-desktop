@@ -4,10 +4,10 @@ import { useTranslationStore } from '@/stores/translationStore'
 export const TRANSLATION_INPUT_ID = 'translation-input'
 
 /**
- * Blank editor for a new translation, like "New conversation": a translation
- * still running keeps going and stays listed in the sidebar.
+ * Opens the new translation with its unsent draft, like "New conversation": a
+ * translation still running keeps going and stays listed in the sidebar.
  */
 export function startNewTranslation() {
-  useTranslationStore.getState().clear()
+  useTranslationStore.getState().startNewTranslation()
   requestAnimationFrame(() => document.getElementById(TRANSLATION_INPUT_ID)?.focus())
 }
