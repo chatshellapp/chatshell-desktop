@@ -96,7 +96,7 @@
   "savedRulesInvalid": "无法保存规则：{{error}}",
   "savedRulesRemoveFailed": "无法删除规则",
   "shell": "Shell",
-  "shellDescription": "终端命令运行所用的 Shell。“自动”使用 bash；zsh 启动时不读取启动文件（捕获的环境已包含它们设置的内容）。可用时，命令在操作系统沙箱中运行。更改对新会话生效。",
+  "shellDescription": "终端命令运行所用的 Shell。“自动”跟随你的登录 Shell（zsh 或 bash；其他 Shell 使用 bash）；zsh 启动时不读取启动文件（捕获的环境已包含它们设置的内容）。可用时，命令在操作系统沙箱中运行。更改对新会话生效。",
   "shellDescriptionWindows": "终端命令运行所用的 PowerShell。“自动”优先使用 PowerShell 7，其次是 Windows PowerShell。更改对新会话生效。",
   "shellChoice": "使用的 Shell",
   "shellChoices": {
