@@ -89,6 +89,8 @@
   "translationHistory": "历史记录",
   "newTranslation": "新建翻译",
   "translationFailed": "失败",
+  "translationFormatMarkdown": "修正格式",
+  "translationFormatMarkdownDescription": "将列表和表格转换为标准 Markdown",
   "translationHistorySave": "保存历史",
   "translationHistorySaveDescription": "在此设备上保存新的翻译",
   "translationHistorySearch": "搜索历史记录",
