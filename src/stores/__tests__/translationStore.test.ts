@@ -14,7 +14,7 @@ import {
   type LanguageDetection,
 } from '../translationStore'
 import { logger } from '@/lib/logger'
-import type { Model, Provider } from '@/types'
+import type { Model, Provider, TranslationHistoryEntry } from '@/types'
 
 const {
   listenHandlers,
@@ -199,6 +199,8 @@ describe('useTranslationStore', () => {
       primarySuggestion: null,
       suggestionStreak: null,
       dismissedPrimarySuggestions: [],
+      editingNew: true,
+      newDraft: null,
     })
   })
 
@@ -1503,6 +1505,81 @@ describe('useTranslationStore', () => {
       expect(state.sourceLanguage).toBe('auto')
       expect(state.primaryLanguage).toBe('en')
       expect(state.lastAttempt).toBeNull()
+    })
+  })
+
+  describe('new translation draft', () => {
+    const entry: TranslationHistoryEntry = {
+      id: 'entry-1',
+      source_text: 'hello',
+      translated_text: 'bonjour',
+      source_language: 'en',
+      target_language: 'fr',
+      model_id: 'model-1',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+
+    it('keeps unsent text across opening a history entry', () => {
+      useTranslationStore.getState().setInputText('unsent text')
+      useTranslationStore.getState().setSourceLanguage('de')
+
+      useTranslationStore.getState().restoreFromHistory(entry)
+      expect(useTranslationStore.getState().inputText).toBe('hello')
+
+      useTranslationStore.getState().startNewTranslation()
+      const state = useTranslationStore.getState()
+      expect(state.inputText).toBe('unsent text')
+      expect(state.sourceLanguage).toBe('de')
+      expect(state.outputText).toBe('')
+      expect(state.lastAttempt).toBeNull()
+      expect(state.newDraft).toBeNull()
+    })
+
+    it('keeps unsent text across viewing another translation', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
+      const jobId = useTranslationStore.getState().viewedJobId!
+      useTranslationStore.getState().startNewTranslation()
+      useTranslationStore.getState().setInputText('unsent text')
+
+      useTranslationStore.getState().viewJob(jobId)
+      expect(useTranslationStore.getState().inputText).toBe('hello')
+
+      useTranslationStore.getState().startNewTranslation()
+      expect(useTranslationStore.getState().inputText).toBe('unsent text')
+    })
+
+    it('does not touch the text when already on the new translation', () => {
+      useTranslationStore.getState().setInputText('unsent text')
+      useTranslationStore.getState().startNewTranslation()
+      expect(useTranslationStore.getState().inputText).toBe('unsent text')
+    })
+
+    it('a translated text is no longer a draft', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('fr')
+
+      useTranslationStore.getState().restoreFromHistory(entry)
+      useTranslationStore.getState().startNewTranslation()
+
+      expect(useTranslationStore.getState().inputText).toBe('')
+    })
+
+    it('clear empties the new translation for good', () => {
+      useTranslationStore.getState().setInputText('unsent text')
+      useTranslationStore.getState().clear()
+      useTranslationStore.getState().restoreFromHistory(entry)
+      useTranslationStore.getState().startNewTranslation()
+
+      expect(useTranslationStore.getState().inputText).toBe('')
+    })
+
+    it('clear on a history entry returns to the draft', () => {
+      useTranslationStore.getState().setInputText('unsent text')
+      useTranslationStore.getState().restoreFromHistory(entry)
+      useTranslationStore.getState().clear()
+
+      expect(useTranslationStore.getState().inputText).toBe('unsent text')
     })
   })
 

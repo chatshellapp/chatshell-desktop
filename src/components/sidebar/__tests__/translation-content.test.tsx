@@ -59,6 +59,7 @@ const viewJob = vi.fn()
 const dismissJob = vi.fn()
 // Tests that replace it get the real action back before the next test.
 const realClear = useTranslationStore.getState().clear
+const realStartNewTranslation = useTranslationStore.getState().startNewTranslation
 const removeHistoryEntry = vi.fn().mockResolvedValue(undefined)
 const setHistoryEnabled = vi.fn()
 
@@ -114,6 +115,9 @@ beforeEach(() => {
     viewJob,
     dismissJob,
     clear: realClear,
+    startNewTranslation: realStartNewTranslation,
+    editingNew: true,
+    newDraft: null,
     jobs: {},
     viewedJobId: null,
   })
@@ -540,12 +544,12 @@ describe('TranslationContent', () => {
       })
 
       it('starts a new translation from the popover', () => {
-        const clear = vi.fn()
-        useTranslationStore.setState({ clear })
+        const startNewTranslation = vi.fn()
+        useTranslationStore.setState({ startNewTranslation })
         render(<TranslationContent />)
         fireEvent.click(historyButton())
         fireEvent.click(screen.getByRole('button', { name: 'newTranslation' }))
-        expect(clear).toHaveBeenCalledTimes(1)
+        expect(startNewTranslation).toHaveBeenCalledTimes(1)
       })
     })
 
