@@ -162,6 +162,12 @@ describe('ChatInput drafts', () => {
     expect(useConversationStore.getState().selectedModel?.id).toBe(second.id)
   })
 
+  it('turns spell checking off, so macOS does not rewrite quotes and dashes', async () => {
+    await act(() => useConversationStore.getState().openDraftConversation())
+    render(<ChatInput />)
+    expect(textarea().getAttribute('spellcheck')).toBe('false')
+  })
+
   it('keeps text typed in an old conversation separate from the new chat', async () => {
     await act(() => useConversationStore.getState().openDraftConversation())
     render(<ChatInput />)
