@@ -1,4 +1,5 @@
 export { ProviderSettingsDialog } from './provider-settings-dialog'
+export { ProviderSettingsPanel } from './provider-settings-panel'
 export type {
   ProviderSettingsDialogProps,
   ModelItem,

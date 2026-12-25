@@ -1,9 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import i18n from '@/lib/i18n'
 import { ProviderSettingsDialog } from '../provider-settings-dialog'
-import { LLMProviderSettings } from '@/components/settings-dialog/llm-provider-settings'
+import { ProviderSettingsPanel } from '../provider-settings-panel'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useModelStore } from '@/stores/modelStore'
 import type { Model, Provider } from '@/types'
@@ -137,6 +137,9 @@ describe('ProviderSettingsDialog deep link', () => {
 
     const save = await screen.findByRole('button', { name: 'Save Configuration' })
     expect(save).toBeDisabled()
+    // The open-time load fills the form; typing before it lands is overwritten.
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('list_providers'))
+    await act(async () => {})
 
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-test' } })
 
@@ -153,7 +156,7 @@ describe.each(['dialog', 'settings'] as const)('Add Provider in %s', (entryPoint
     }
     return (
       <SidebarProvider>
-        <LLMProviderSettings open={open} />
+        <ProviderSettingsPanel open={open} />
       </SidebarProvider>
     )
   }

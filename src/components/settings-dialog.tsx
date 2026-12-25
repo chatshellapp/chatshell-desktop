@@ -20,13 +20,13 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from '@/components/ui/sidebar'
+import { ProviderSettingsPanel } from '@/components/provider-settings-dialog/provider-settings-panel'
 import { SyncSettingsSection } from '@/components/sync/sync-settings-section'
 import { AboutSettings } from '@/components/settings-dialog/about-settings'
 import { AdvancedSettings } from '@/components/settings-dialog/advanced-settings'
 import { AuxModelsSettings } from '@/components/settings-dialog/aux-models-settings'
 import { BuiltinToolsSettings } from '@/components/settings-dialog/builtin-tools-settings'
 import { GeneralSettings } from '@/components/settings-dialog/general-settings'
-import { LLMProviderSettings } from '@/components/settings-dialog/llm-provider-settings'
 import { McpServersSettings } from '@/components/settings-dialog/mcp-servers-settings'
 import { PermissionsSettings } from '@/components/settings-dialog/permissions-settings'
 import { SettingsPage } from '@/components/settings-dialog/settings-layout'
@@ -59,7 +59,7 @@ function SectionContent({
     case 'llmProvider':
       return (
         <SettingsPage section="llmProvider" bleed>
-          <LLMProviderSettings open={open} />
+          <ProviderSettingsPanel open={open} />
         </SettingsPage>
       )
     case 'auxModels':

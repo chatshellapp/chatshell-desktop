@@ -80,7 +80,6 @@
   "restoreDefault": "恢复默认",
   "manageModels": "管理模型",
   "noModelsAdded": "尚未添加任何模型",
-  "providers": "提供商",
   "manageProviderDescription": "管理你的 {{name}} 配置和模型",
   "configureCustomEndpoint": "配置自定义提供商端点",
   "configureApiSettings": "配置你的 {{name}} API 设置",
