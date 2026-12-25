@@ -81,7 +81,6 @@
   "restoreDefault": "Restore default",
   "manageModels": "Manage Models",
   "noModelsAdded": "No models added yet",
-  "providers": "Providers",
   "manageProviderDescription": "Manage your {{name}} configuration and models",
   "configureCustomEndpoint": "Configure a custom provider endpoint",
   "configureApiSettings": "Configure your {{name}} API settings",

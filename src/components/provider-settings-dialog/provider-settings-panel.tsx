@@ -1,26 +1,49 @@
-'use client'
+// The provider editor: provider list on the left, the selected provider's
+// form, models and save footer on the right. The one implementation behind
+// both the Settings "LLM Provider" page and the standalone provider dialog
+// (onboarding, composer setup CTA), so the two never drift apart.
 
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { ProviderForm } from '@/components/provider-settings-dialog/provider-form'
-import { ModelsTable } from '@/components/provider-settings-dialog/models-table'
-import { FetchModelsDialog } from '@/components/provider-settings-dialog/fetch-models-dialog'
-import { AddModelDialog } from '@/components/provider-settings-dialog/add-model-dialog'
-import { EditModelDialog } from '@/components/provider-settings-dialog/edit-model-dialog'
-import { useProviderSettings } from '@/components/provider-settings-dialog/useProviderSettings'
-import { ProviderSidebar } from '@/components/provider-settings-dialog/provider-sidebar'
-import { ProviderLogo } from '@/components/provider-settings-dialog/provider-logo'
-import { isCustomProvider, type LLMProvider } from '@/components/provider-settings-dialog/types'
-import { hasCredential } from '@/components/provider-settings-dialog/constants'
+import { useModelStore } from '@/stores/modelStore'
+import { ProviderForm } from './provider-form'
+import { ModelsTable } from './models-table'
+import { FetchModelsDialog } from './fetch-models-dialog'
+import { AddModelDialog } from './add-model-dialog'
+import { EditModelDialog } from './edit-model-dialog'
+import { useProviderSettings } from './useProviderSettings'
+import { ProviderSidebar } from './provider-sidebar'
+import { ProviderLogo } from './provider-logo'
+import { isCustomProvider, isCustomProviderType, type LLMProvider } from './types'
+import {
+  BUILTIN_PROVIDERS,
+  hasCredential,
+  isSupportedFetchProvider,
+  requiresApiKey,
+} from './constants'
 
-interface LLMProviderSettingsProps {
+const noop = () => {}
+
+interface ProviderSettingsPanelProps {
   open: boolean
+  /** Called with `false` after a save that leaves the provider usable, so a
+   * hosting dialog can close. */
+  onOpenChange?: (open: boolean) => void
+  /** Provider row to focus on open (composer's setup CTA). */
+  initialProviderId?: string | null
+  /** Shows a Cancel button in the footer (dialog hosts). */
+  onCancel?: () => void
 }
 
-export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
+export function ProviderSettingsPanel({
+  open,
+  onOpenChange = noop,
+  initialProviderId,
+  onCancel,
+}: ProviderSettingsPanelProps) {
   const { t } = useTranslation('providers')
   const {
     selectedProvider,
@@ -70,7 +93,8 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
     handleSave,
     groupedModels,
     savedWithoutModels,
-  } = useProviderSettings(open, () => {})
+    isDataLoaded,
+  } = useProviderSettings(open, onOpenChange)
 
   const isCustom = isCustomProvider(selectedProvider)
   const displayName = existingProvider ? existingProvider.name : selectedProvider.name
@@ -99,6 +123,83 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
         existingProvider.api_style !== effectiveApiStyle)) ||
     (!existingProvider && (isCustom || hasCredential(effectiveProviderType, apiKey, signedIn)))
 
+  const appliedFocusRef = React.useRef<string | null>(null)
+  const autoOpenedModelsRef = React.useRef<string | null>(null)
+
+  // Focus the provider the composer asked for (setup CTA). Runs after the
+  // data load so storeProviders carries the synced row.
+  React.useEffect(() => {
+    if (!open) {
+      appliedFocusRef.current = null
+      autoOpenedModelsRef.current = null
+      return
+    }
+    if (!initialProviderId || !isDataLoaded) return
+    if (appliedFocusRef.current === initialProviderId) return
+    const provider = storeProviders.find((p) => p.id === initialProviderId)
+    if (!provider) return
+    appliedFocusRef.current = initialProviderId
+    if (isCustomProviderType(provider.provider_type)) {
+      setEditingCustomProviderId(provider.id)
+      setSelectedProvider({
+        id: provider.provider_type,
+        name: provider.name,
+        baseUrl: provider.base_url || '',
+        isCustom: true,
+      })
+    } else {
+      setEditingCustomProviderId(null)
+      const template = BUILTIN_PROVIDERS.find((p) => p.id === provider.provider_type)
+      if (template) setSelectedProvider(template)
+    }
+  }, [
+    open,
+    initialProviderId,
+    isDataLoaded,
+    storeProviders,
+    setEditingCustomProviderId,
+    setSelectedProvider,
+  ])
+
+  // A focused provider with zero models opens model selection immediately,
+  // mirroring the iOS setup CTA. Only for the deep-linked entry point.
+  React.useEffect(() => {
+    if (!open || !initialProviderId || !isDataLoaded) return
+    if (autoOpenedModelsRef.current === initialProviderId) return
+    const provider = storeProviders.find((p) => p.id === initialProviderId)
+    if (!provider) return
+    const focusApplied = isCustomProviderType(provider.provider_type)
+      ? editingCustomProviderId === provider.id
+      : selectedProvider.id === provider.provider_type
+    if (!focusApplied) return
+    // Wait until the form holds THIS provider's credentials; otherwise the
+    // auto-open can fire with the previous provider's key during the reload.
+    if (existingProvider?.id !== provider.id) return
+    const count = useModelStore
+      .getState()
+      .models.filter((model) => !model.is_deleted && model.provider_id === provider.id).length
+    if (count > 0) {
+      autoOpenedModelsRef.current = initialProviderId
+      return
+    }
+    if (!isSupportedFetchProvider(provider.provider_type)) return
+    if (requiresApiKey(provider.provider_type) && !apiKey.trim()) return
+    if (isCustomProviderType(provider.provider_type) && !apiBaseUrl.trim()) return
+    autoOpenedModelsRef.current = initialProviderId
+    handleOpenFetchModal()
+  }, [
+    open,
+    initialProviderId,
+    isDataLoaded,
+    storeProviders,
+    editingCustomProviderId,
+    selectedProvider.id,
+    existingProvider?.id,
+    apiKey,
+    apiBaseUrl,
+    handleOpenFetchModal,
+  ])
+
   const handleSelectProvider = (provider: LLMProvider) => {
     if (provider.isCustom) {
       const storeProvider = storeProviders.find(
@@ -114,7 +215,6 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
   return (
     <div className="flex min-h-0 flex-1">
       <ProviderSidebar
-        className="h-auto min-h-0"
         selectedProvider={selectedProvider}
         onSelectProvider={handleSelectProvider}
         storeProviders={storeProviders}
@@ -122,7 +222,7 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
       />
 
       {/* Provider Content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto p-6">
           <div className="space-y-6">
             {/* Compact provider identity; the page header already names the section. */}
@@ -190,6 +290,11 @@ export function LLMProviderSettings({ open }: LLMProviderSettingsProps) {
         <div className="shrink-0 border-t p-4 flex items-center justify-end gap-2">
           {savedWithoutModels && (
             <p className="mr-auto text-sm text-warning">{t('addModelsBeforeChatting')}</p>
+          )}
+          {onCancel && (
+            <Button variant="outline" onClick={onCancel} disabled={isSaving}>
+              {t('common:cancel')}
+            </Button>
           )}
           <Button
             onClick={handleSave}
