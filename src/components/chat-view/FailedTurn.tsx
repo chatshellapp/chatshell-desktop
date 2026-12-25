@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, CircleSlash, RotateCcw } from 'lucide-react'
+import { AlertTriangle, CircleSlash, Play, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { FailedTurn as FailedTurnState, RunOutcome } from '@/stores/message/types'
 import { ApiErrorPreview } from './api-error-preview'
@@ -73,13 +73,23 @@ export function FailedTurn({
 interface RunOutcomeFooterProps {
   outcome: RunOutcome
   onRetry: () => void
+  /** Continue the reply where it stopped; absent when it cannot be
+   * continued now (not the last reply, or a generation is running). */
+  onContinue?: () => void
 }
 
 /** Status line under a saved reply that kept partial output after a
- * failure or a stop. */
-export function RunOutcomeFooter({ outcome, onRetry }: RunOutcomeFooterProps) {
+ * failure, a stop or the output limit. Continue resumes the reply in place;
+ * Retry answers the question again from the start. */
+export function RunOutcomeFooter({ outcome, onRetry, onContinue }: RunOutcomeFooterProps) {
   const { t } = useTranslation(['chat', 'common'])
   const failed = outcome.kind === 'failed'
+  const label =
+    outcome.kind === 'failed'
+      ? t('chat:turn.runFailed')
+      : outcome.kind === 'limited'
+        ? t('chat:turn.runLimited')
+        : t('chat:turn.runStopped')
 
   return (
     <div data-run-outcome={outcome.kind} className="flex items-center gap-2 mb-2 min-w-0">
@@ -91,22 +101,31 @@ export function RunOutcomeFooter({ outcome, onRetry }: RunOutcomeFooterProps) {
       <span
         className={`text-xs font-medium shrink-0 ${failed ? 'text-destructive' : 'text-muted-foreground'}`}
       >
-        {failed ? t('chat:turn.runFailed') : t('chat:turn.runStopped')}
+        {label}
       </span>
       {outcome.error && (
         <div className="min-w-0 flex-1">
           <ApiErrorPreview error={outcome.error} />
         </div>
       )}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-6 gap-1 px-2 text-xs shrink-0 ml-auto"
-        onClick={onRetry}
-      >
-        <RotateCcw className="h-3 w-3" />
-        {t('common:retry')}
-      </Button>
+      <div className="flex items-center gap-1 shrink-0 ml-auto">
+        {onContinue && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 gap-1 px-2 text-xs"
+            data-run-continue="true"
+            onClick={onContinue}
+          >
+            <Play className="h-3 w-3" />
+            {t('chat:turn.continue')}
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={onRetry}>
+          <RotateCcw className="h-3 w-3" />
+          {t('common:retry')}
+        </Button>
+      </div>
     </div>
   )
 }

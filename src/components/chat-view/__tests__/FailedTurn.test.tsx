@@ -76,4 +76,28 @@ describe('RunOutcomeFooter', () => {
 
     expect(screen.getByText('Stopped')).toBeInTheDocument()
   })
+
+  it('offers Continue next to Retry when the reply can be continued', () => {
+    const onRetry = vi.fn()
+    const onContinue = vi.fn()
+    render(
+      <RunOutcomeFooter outcome={{ kind: 'failed' }} onRetry={onRetry} onContinue={onContinue} />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue/ }))
+    expect(onContinue).toHaveBeenCalledTimes(1)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
+
+  it('has no Continue when the reply cannot be continued', () => {
+    render(<RunOutcomeFooter outcome={{ kind: 'failed' }} onRetry={vi.fn()} />)
+
+    expect(screen.queryByRole('button', { name: /Continue/ })).toBeNull()
+  })
+
+  it('marks a reply cut at the output limit', () => {
+    render(<RunOutcomeFooter outcome={{ kind: 'limited' }} onRetry={vi.fn()} />)
+
+    expect(screen.getByText('Hit the output limit')).toBeInTheDocument()
+  })
 })

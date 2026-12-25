@@ -237,7 +237,7 @@ export function ProcessGroup({
   )
   const summary = summarizeProcessGroup({
     live,
-    outcome: outcome?.kind,
+    outcome: outcome?.kind === 'limited' ? undefined : outcome?.kind,
     thinkingBlocks: steps.filter((s) => s.kind === 'thinking').length,
     thinkingActive: steps.some((s) => s.kind === 'thinking' && s.active),
     tools: toolSteps.map((s) => {

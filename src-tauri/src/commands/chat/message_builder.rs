@@ -118,6 +118,7 @@ pub async fn build_chat_messages(
     read_available: bool,
     bash_copies: Option<&BashCopies<'_>>,
     context_message_count: Option<i64>,
+    continue_reply_id: Option<&str>,
 ) -> Vec<ChatMessage> {
     let attachment_reference = crate::storage::attachment_reference;
 
@@ -193,6 +194,20 @@ pub async fn build_chat_messages(
         tool_result_call_id: None,
         reasoning_content: None,
     });
+
+    // Continuing a cut-off reply: the reply as saved, then (unless it ends
+    // on finished tool results) the core's note to carry on.
+    if let Some(reply_id) = continue_reply_id {
+        match chatshell_agent_core::request_history::continuation(&state.db, reply_id).await {
+            Ok(continuation) => chat_messages.extend(
+                continuation
+                    .messages
+                    .into_iter()
+                    .map(|message| chat_message(message, &continuation.tool_outputs)),
+            ),
+            Err(e) => tracing::error!("Continuing {reply_id} failed: {e:#}"),
+        }
+    }
 
     chat_messages
 }

@@ -139,6 +139,7 @@ pub async fn send_message(
         reuse_fetch_result_ids,
         false,
         reuse_attachment_ids.unwrap_or_default(),
+        None,
     );
     Ok(user_message)
 }
@@ -254,6 +255,92 @@ pub async fn regenerate_message(
         None,
         true,
         Vec::new(),
+        None,
+    );
+    Ok(())
+}
+
+/// Continue a reply that was cut off (a dropped connection, the app
+/// interrupted, the output limit, a stop): the turn answers the same user
+/// message with the reply as saved plus the core's note to carry on, and
+/// appends what it writes to that reply instead of starting a new one.
+/// The user message's attachments and fetched pages are reused from
+/// storage.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn continue_message(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    conversation_id: String,
+    message_id: String,
+    provider: String,
+    model: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    api_style: Option<String>,
+    model_db_id: Option<String>,
+    assistant_db_id: Option<String>,
+    context_message_count: Option<i64>,
+) -> Result<(), String> {
+    super::ensure_no_generation(&state, &conversation_id).await?;
+
+    let reply = state
+        .db
+        .get_message(&message_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Message not found: {message_id}"))?;
+    if reply.conversation_id.as_deref() != Some(conversation_id.as_str()) {
+        return Err(format!(
+            "Message {message_id} does not belong to conversation {conversation_id}"
+        ));
+    }
+    if reply.sender_type == "user" {
+        return Err("Only a reply can be continued".to_string());
+    }
+    let parent = regenerate_parent(&state, &conversation_id, &message_id).await?;
+
+    // The continued reply stays the active leaf.
+    state
+        .db
+        .rewind_active_to(&conversation_id, &message_id)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let cancel_token = CancellationToken::new();
+    {
+        let mut tasks = state.generation_tasks.write().await;
+        tasks.insert(conversation_id.clone(), cancel_token.clone());
+    }
+
+    spawn_background_task(
+        state.inner().clone(),
+        app,
+        conversation_id,
+        parent.content,
+        provider,
+        model,
+        api_key,
+        base_url,
+        api_style,
+        None,
+        None,
+        None,
+        model_db_id,
+        assistant_db_id,
+        None,
+        None,
+        None,
+        parent.id,
+        cancel_token,
+        None,
+        context_message_count,
+        false,
+        false,
+        None,
+        true,
+        Vec::new(),
+        Some(message_id),
     );
     Ok(())
 }
@@ -501,6 +588,7 @@ fn spawn_background_task(
     reuse_fetch_result_ids: Option<Vec<String>>,
     reuse_persisted_turn: bool,
     reuse_attachment_ids: Vec<String>,
+    continue_reply_id: Option<String>,
 ) {
     tracing::info!("🔄 [send_message] Spawning background task...");
 
@@ -532,6 +620,7 @@ fn spawn_background_task(
             reuse_fetch_result_ids,
             reuse_persisted_turn,
             reuse_attachment_ids,
+            continue_reply_id,
         )
         .await;
     });
@@ -603,6 +692,7 @@ async fn process_llm_request(
     reuse_fetch_result_ids: Option<Vec<String>>,
     reuse_persisted_turn: bool,
     reuse_attachment_ids: Vec<String>,
+    continue_reply_id: Option<String>,
 ) {
     tracing::info!("🎯 [background_task] Started processing LLM request");
 
@@ -804,6 +894,7 @@ async fn process_llm_request(
         read_available,
         bash_copies.as_ref(),
         context_message_count,
+        continue_reply_id.as_deref(),
     )
     .await;
 
@@ -872,6 +963,7 @@ async fn process_llm_request(
         assistant_db_id,
         disable_tools,
         stored_images,
+        continue_reply_id,
     )
     .await;
 }

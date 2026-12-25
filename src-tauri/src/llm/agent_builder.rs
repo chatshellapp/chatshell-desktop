@@ -605,8 +605,10 @@ pub fn replay_history(
         }
     }
     let mut history = replay.finish();
+    // The last message is the prompt: the user's input, or the results of
+    // the tool calls a continued reply ends on.
     let prompt = match messages.last() {
-        Some(last) if last.role == "user" => history.pop(),
+        Some(last) if last.role == "user" || last.role == "tool" => history.pop(),
         _ => None,
     };
     (history, prompt)
@@ -1169,11 +1171,12 @@ mod tests {
             ..chat("tool", "out")
         };
         let messages = [chat("user", "go"), assistant, result("a"), result("b")];
+        // A continued reply that ends on finished tool calls: their merged
+        // results are the prompt the model answers next.
         let (history, prompt) = replay_history(&messages, true);
-        assert!(prompt.is_none());
-        assert_eq!(history.len(), 3);
-        let Message::User { content } = &history[2] else {
-            panic!("{history:?}");
+        assert_eq!(history.len(), 2);
+        let Some(Message::User { content }) = &prompt else {
+            panic!("{prompt:?}");
         };
         let names: Vec<_> = content
             .iter()

@@ -52,6 +52,7 @@
   "cannotRegenerateMessage": "Cannot regenerate: reply not found",
   "failedToDeleteFrom": "Failed to delete messages",
   "generationInProgress": "A generation is already running",
+  "failedToContinueMessage": "Failed to continue the reply",
   "conversationForked": "Conversation forked",
   "noMessagesToCapture": "No messages to capture",
   "failedToExportAllMessages": "Failed to load all messages for export",

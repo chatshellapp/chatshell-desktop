@@ -61,8 +61,12 @@ interface MessageItemProps {
   /** Previous message in the window; assistant items read the prior user
    * message's resources from it. Null at the window head. */
   prevUserMessage: Message | null
-  /** Session-only outcome of a reply that failed or was stopped mid-run. */
+  /** Outcome of a reply that did not complete: the session's (with the
+   * error) or else the saved `message.outcome`. */
   runOutcome?: RunOutcome
+  /** Continue this reply where it stopped (the last reply, nothing
+   * running); absent otherwise. */
+  onContinue?: (messageId: string) => void
   messageResources: Record<string, MessageResources>
   urlStatuses: Record<string, Record<string, UrlStatus>>
   getMessageDisplayInfo: (message: Message) => DisplayInfo
@@ -87,6 +91,7 @@ function messageItemPropsEqual(prev: MessageItemProps, next: MessageItemProps): 
   if (prev.message !== next.message) return false
   if (prev.prevUserMessage !== next.prevUserMessage) return false
   if (prev.runOutcome !== next.runOutcome) return false
+  if (prev.onContinue !== next.onContinue) return false
   if (prev.getMessageDisplayInfo !== next.getMessageDisplayInfo) return false
   if (
     prev.onCopy !== next.onCopy ||
@@ -126,6 +131,7 @@ export const MessageItem = memo(function MessageItem({
   message,
   prevUserMessage,
   runOutcome,
+  onContinue,
   messageResources,
   urlStatuses,
   getMessageDisplayInfo,
@@ -274,6 +280,10 @@ export const MessageItem = memo(function MessageItem({
     () => onRegenerate(messageId),
     [onRegenerate, messageId]
   )
+  const handleContinueClick = useMemo(
+    () => (onContinue ? () => onContinue(messageId) : undefined),
+    [onContinue, messageId]
+  )
 
   const renderStep = (item: GroupedItem) => {
     switch (item.kind) {
@@ -416,7 +426,13 @@ export const MessageItem = memo(function MessageItem({
         {assistantImageAttachments.length > 0 && (
           <GeneratedImageGallery attachments={assistantImageAttachments} />
         )}
-        {runOutcome && <RunOutcomeFooter outcome={runOutcome} onRetry={handleRegenerateClick} />}
+        {runOutcome && (
+          <RunOutcomeFooter
+            outcome={runOutcome}
+            onRetry={handleRegenerateClick}
+            onContinue={handleContinueClick}
+          />
+        )}
       </>
     ) : undefined
 

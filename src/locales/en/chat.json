@@ -285,7 +285,9 @@
     "stoppedBeforeResponse": "Stopped before a response",
     "showPreviousReply": "Show previous reply",
     "runFailed": "Run failed",
-    "runStopped": "Stopped"
+    "runStopped": "Stopped",
+    "runLimited": "Hit the output limit",
+    "continue": "Continue"
   },
   "jumpToLatest": "Jump to latest",
   "welcome": {

@@ -49,11 +49,14 @@ export function useChatHandlers() {
       if (message) {
         store.addMessage(convId, message)
         // A reply that kept partial output after a failure or a stop gets a
-        // session-only outcome; the saved row itself looks like any reply.
+        // session outcome carrying the error; the saved row records only how
+        // it ended (`outcome`), which shows after a reload.
         if (error) {
           store.setRunOutcome(convId, message.id, { kind: 'failed', error })
         } else if (stopRequested) {
           store.setRunOutcome(convId, message.id, { kind: 'stopped' })
+        } else {
+          store.clearRunOutcome(convId, message.id)
         }
         // A toggle on the live run fold carries over to the saved reply
         useRunFoldStore.getState().adoptLiveOverride(convId, message.id)

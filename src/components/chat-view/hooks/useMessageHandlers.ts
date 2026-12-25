@@ -25,6 +25,7 @@ export interface UseMessageHandlersReturn {
   handleRevert: (messageId: string) => Promise<void>
   handleDeleteFromHere: (messageId: string) => Promise<void>
   handleRegenerate: (messageId: string) => Promise<void>
+  handleContinue: (messageId: string) => Promise<void>
   handleFork: (messageId: string) => Promise<void>
   handleExportAll: () => Promise<void>
   handleExportConversation: (messageId: string | null) => Promise<void>
@@ -45,6 +46,7 @@ export function useMessageHandlers({
 
   const resendMessage = useMessageStore((state) => state.resendMessage)
   const regenerateMessage = useMessageStore((state) => state.regenerateMessage)
+  const continueMessage = useMessageStore((state) => state.continueMessage)
   const getConversationState = useMessageStore((state) => state.getConversationState)
   const loadAllMessages = useMessageStore((state) => state.loadAllMessages)
   const handleCopy = useCallback(() => {
@@ -271,6 +273,68 @@ export function useMessageHandlers({
     ]
   )
 
+  // Continue a cut-off reply in place with the same model resolution as a
+  // regenerate; the backend replays what the reply already holds.
+  const handleContinue = useCallback(
+    async (messageId: string) => {
+      if (!currentConversation) {
+        toast.error(t('noActiveConversation'))
+        return
+      }
+      if (getConversationState(currentConversation.id).isStreaming) {
+        toast.error(t('generationInProgress'))
+        return
+      }
+
+      const modelToUse = selectedAssistant
+        ? getModelById(selectedAssistant.model_id)
+        : selectedModel
+      if (!modelToUse) {
+        toast.error(t('pleaseSelectModelOrAssistant'))
+        return
+      }
+      const provider = getProviderById(modelToUse.provider_id)
+      if (!provider) {
+        toast.error(t('providerConfigNotFound'))
+        return
+      }
+
+      try {
+        const settings =
+          getSettings(currentConversation.id) ?? (await loadSettings(currentConversation.id))
+        await continueMessage(
+          currentConversation.id,
+          messageId,
+          provider.provider_type,
+          modelToUse.model_id,
+          provider.api_key,
+          provider.base_url,
+          provider.api_style,
+          selectedAssistant ? undefined : modelToUse.id,
+          selectedAssistant?.id,
+          settings?.contextMessageCount ?? undefined
+        )
+      } catch (error) {
+        logger.error('Failed to continue message:', error)
+        toast.error(t('failedToContinueMessage'), {
+          description: error instanceof Error ? error.message : String(error),
+        })
+      }
+    },
+    [
+      currentConversation,
+      selectedModel,
+      selectedAssistant,
+      loadSettings,
+      getModelById,
+      getProviderById,
+      getSettings,
+      continueMessage,
+      getConversationState,
+      t,
+    ]
+  )
+
   const loadConversations = useConversationStore((state) => state.loadConversations)
   const selectConversation = useConversationStore((state) => state.selectConversation)
 
@@ -428,6 +492,7 @@ export function useMessageHandlers({
     handleRevert,
     handleDeleteFromHere,
     handleRegenerate,
+    handleContinue,
     handleFork,
     handleExportAll,
     handleExportConversation,

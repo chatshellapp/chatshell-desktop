@@ -283,7 +283,9 @@
     "stoppedBeforeResponse": "已在回复前停止",
     "showPreviousReply": "显示上一个回复",
     "runFailed": "运行失败",
-    "runStopped": "已停止"
+    "runStopped": "已停止",
+    "runLimited": "已达到输出上限",
+    "continue": "继续"
   },
   "jumpToLatest": "跳到最新",
   "welcome": {

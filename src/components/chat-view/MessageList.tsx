@@ -3,7 +3,11 @@ import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Message, UrlStatus } from '@/types'
 import type { MessageResources } from '@/types/message-resources'
-import type { FailedTurn as FailedTurnState, RunOutcome } from '@/stores/message/types'
+import {
+  runOutcomeOfMessage,
+  type FailedTurn as FailedTurnState,
+  type RunOutcome,
+} from '@/stores/message/types'
 import { FailedTurn } from './FailedTurn'
 import { MessageItem } from './MessageItem'
 import { StreamingMessage } from './StreamingMessage'
@@ -42,6 +46,8 @@ interface MessageListProps {
   onRevert: (messageId: string) => void
   onDeleteFromHere: (messageId: string) => void
   onRegenerate: (messageId: string) => void
+  /** Continue a cut-off reply in place. */
+  onContinue?: (messageId: string) => void
   onFork: (messageId: string) => void
   onExportAll: () => void
   onExportConversation: (messageId: string) => void
@@ -90,6 +96,7 @@ export function MessageList({
   onRevert,
   onDeleteFromHere,
   onRegenerate,
+  onContinue,
   onFork,
   onExportAll,
   onExportConversation,
@@ -129,27 +136,38 @@ export function MessageList({
           {t('loadingEarlierMessages')}
         </div>
       )}
-      {mounted.map((message, index) => (
-        <MessageItem
-          key={message.id}
-          message={message}
-          prevUserMessage={
-            index > 0 && mounted[index - 1].sender_type === 'user' ? mounted[index - 1] : null
-          }
-          runOutcome={runOutcomes[message.id]}
-          messageResources={messageResources}
-          urlStatuses={urlStatuses}
-          getMessageDisplayInfo={getMessageDisplayInfo}
-          onCopy={onCopy}
-          onRevert={onRevert}
-          onDeleteFromHere={onDeleteFromHere}
-          onRegenerate={onRegenerate}
-          onFork={onFork}
-          onExportAll={onExportAll}
-          onExportConversation={onExportConversation}
-          onExportMessage={onExportMessage}
-        />
-      ))}
+      {mounted.map((message, index) => {
+        const isLast = index === mounted.length - 1
+        // A continuation streams into the last reply: its old outcome no
+        // longer applies, and only the last reply can be continued.
+        const runOutcome =
+          runOutcomes[message.id] ??
+          (isLast && isStreaming ? undefined : runOutcomeOfMessage(message.outcome))
+        return (
+          <MessageItem
+            key={message.id}
+            message={message}
+            prevUserMessage={
+              index > 0 && mounted[index - 1].sender_type === 'user' ? mounted[index - 1] : null
+            }
+            runOutcome={runOutcome}
+            onContinue={
+              isLast && !isStreaming && message.sender_type !== 'user' ? onContinue : undefined
+            }
+            messageResources={messageResources}
+            urlStatuses={urlStatuses}
+            getMessageDisplayInfo={getMessageDisplayInfo}
+            onCopy={onCopy}
+            onRevert={onRevert}
+            onDeleteFromHere={onDeleteFromHere}
+            onRegenerate={onRegenerate}
+            onFork={onFork}
+            onExportAll={onExportAll}
+            onExportConversation={onExportConversation}
+            onExportMessage={onExportMessage}
+          />
+        )
+      })}
       {showStreamingMessage && (
         <div data-streaming-message="true">
           <MarkdownStreamingContext.Provider value={true}>

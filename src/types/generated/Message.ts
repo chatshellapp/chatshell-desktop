@@ -9,4 +9,13 @@ export type Message = { id: string, conversation_id?: string,
  * turn (root level). Siblings under one parent are resend/regenerate
  * variants; the conversation's active_message_id picks the live branch.
  */
-parent_id?: string, sender_type: string, sender_id?: string, content: string, tokens?: number, created_at: string, };
+parent_id?: string, sender_type: string, sender_id?: string, content: string, tokens?: number, created_at: string, 
+/**
+ * How the reply's turn ended when it did not complete:
+ * `interrupted` (a connection or provider failure after output, or the
+ * system ended the run), `output_limited` (the last model call stopped
+ * at its output limit), `stopped` (the user stopped it). `None` for a
+ * completed reply and for user messages. A cut-off reply can be
+ * continued (see [`crate::request_history::continuation`]).
+ */
+outcome?: string, };

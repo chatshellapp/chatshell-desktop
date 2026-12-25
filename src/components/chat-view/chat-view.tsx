@@ -130,6 +130,7 @@ export function ChatView() {
     handleRevert,
     handleDeleteFromHere,
     handleRegenerate,
+    handleContinue,
     handleFork,
     handleExportAll,
     handleExportConversation,
@@ -291,6 +292,7 @@ export function ChatView() {
               onRevert={handleRevert}
               onDeleteFromHere={handleDeleteFromHere}
               onRegenerate={handleRegenerate}
+              onContinue={handleContinue}
               onFork={handleFork}
               onExportAll={handleExportAll}
               onExportConversation={handleExportConversation}

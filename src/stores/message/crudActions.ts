@@ -784,6 +784,65 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
     }
   },
 
+  // Continue a cut-off reply. The reply stays in the window; the live row
+  // streams what the continuation adds, and chat-complete replaces the
+  // reply with the merged one.
+  continueMessage: async (
+    conversationId: string,
+    messageId: string,
+    provider: string,
+    model: string,
+    apiKey?: string,
+    baseUrl?: string,
+    apiStyle?: string,
+    modelDbId?: string,
+    assistantDbId?: string,
+    contextMessageCount?: number | null
+  ) => {
+    get().getConversationState(conversationId)
+    set((draft) => {
+      const convState = draft.conversationStates[conversationId]
+      if (convState) {
+        convState.isStreaming = true
+        convState.isWaitingForAI = true
+        convState.waitingSince = Date.now()
+        convState.respondingSince = null
+        convState.preparing = null
+        convState.streamingContent = ''
+        convState.streamingReasoningContent = ''
+        convState.streamingToolCalls = {}
+        convState.failedTurn = null
+        convState.stopRequested = false
+        delete convState.runOutcomes[messageId]
+      }
+    })
+
+    try {
+      await invoke('continue_message', {
+        conversationId,
+        messageId,
+        provider,
+        model,
+        apiKey,
+        baseUrl,
+        apiStyle,
+        modelDbId,
+        assistantDbId,
+        contextMessageCount,
+      })
+    } catch (error) {
+      logger.error('Failed to continue message:', error)
+      set((draft) => {
+        const convState = draft.conversationStates[conversationId]
+        if (convState) {
+          convState.isStreaming = false
+          convState.isWaitingForAI = false
+        }
+      })
+      throw error
+    }
+  },
+
   addMessage: (conversationId: string, message: Message) => {
     logger.info('[messageStore] Adding message to conversation:', conversationId)
     get().getConversationState(conversationId) // Ensure state exists
@@ -867,6 +926,15 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
       const convState = draft.conversationStates[conversationId]
       if (convState) {
         convState.runOutcomes[messageId] = outcome
+      }
+    })
+  },
+
+  clearRunOutcome: (conversationId: string, messageId: string) => {
+    set((draft) => {
+      const convState = draft.conversationStates[conversationId]
+      if (convState) {
+        delete convState.runOutcomes[messageId]
       }
     })
   },
