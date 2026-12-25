@@ -657,6 +657,10 @@ export function ChatInput(/* _props: ChatInputProps */) {
             />
             <InputGroupTextarea
               ref={textareaRef}
+              // Prompts often carry commands, paths and code. WebKit on macOS
+              // ties smart quotes and dashes to spell checking, so with it on
+              // `"`, `'` and `--` arrive as curly quotes and dashes.
+              spellCheck={false}
               placeholder={t('typeMessage')}
               value={input}
               onChange={(e) => {
