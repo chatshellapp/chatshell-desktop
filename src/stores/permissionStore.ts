@@ -28,6 +28,7 @@ export type PermissionWarningKind =
   | 'sensitive_write'
   | 'outside_deletion'
   | 'mcp_destructive'
+  | 'outside_sandbox'
   | 'sandbox'
   | 'sandbox_network'
   | 'sandbox_credentials'
@@ -54,6 +55,40 @@ export interface PermissionRequest {
   escalation?: PermissionEscalation | null
   /** Jailed bash only: what approving widens for this one execution. */
   escape?: PermissionEscape | null
+  /** What the agent declared about a shell command (its own claim). */
+  declared?: PermissionDeclared | null
+  /** Rules "Always allow" / "Never" would save; null when neither is offered. */
+  rules?: PermissionRuleProposals | null
+}
+
+/** What a saved command rule grants or refuses; mirrors the backend RuleKind. */
+export type SavedRuleKind = 'network' | 'write' | 'deny'
+
+/** A saved command rule (Settings > Shell > Saved rules); mirrors the
+ * backend SavedRule. `id` and `createdAt` are assigned by the store. */
+export interface SavedRule {
+  id: string
+  kind: SavedRuleKind
+  /** Command words the rule matches, e.g. ["gh", "pr"]. */
+  prefix: string[]
+  /** Network rules for general-purpose clients: the destination host. */
+  host?: string | null
+  /** Write rules: the folder; deny rules: a path instead of a prefix. */
+  path?: string | null
+  createdAt: number
+}
+
+/** Rules a card offers to save: `allow` for "Always allow", `deny` for "Never". */
+export interface PermissionRuleProposals {
+  allow?: SavedRule[] | null
+  deny?: SavedRule[] | null
+}
+
+/** A shell call's declaration: the agent's one-sentence reason and the
+ * command prefix it suggests saving as a rule. */
+export interface PermissionDeclared {
+  justification?: string | null
+  suggested_rule: string[]
 }
 
 /** The write widening an approval carries (ADR 08 SA-3): directories the
@@ -64,6 +99,8 @@ export interface PermissionEscape {
   unbounded: string[]
   /** Detected egress the approval opens the network for, this run only. */
   network?: string | null
+  /** Approving runs this one execution outside the sandbox. */
+  outside?: boolean
 }
 
 /** Options of a sandbox escalation card. */

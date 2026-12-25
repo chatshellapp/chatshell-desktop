@@ -179,7 +179,8 @@
       "sandbox": "The sandbox blocked this command: it wrote outside the workspace or touched a protected file.",
       "sandboxNetwork": "The sandbox blocked this command's network access.",
       "sandboxCredentials": "The sandbox blocked access to your stored credentials (keychain or credential helper).",
-      "sandboxStartup": "A program in this command cannot start inside the sandbox (MSYS2 or Cygwin tools such as Git's sh.exe or ssh.exe). It can only run outside the sandbox."
+      "sandboxStartup": "A program in this command cannot start inside the sandbox (MSYS2 or Cygwin tools such as Git's sh.exe or ssh.exe). It can only run outside the sandbox.",
+      "outsideSandbox": "The agent asked to run this command outside the sandbox, with full access to your files, network and system."
     },
     "escalation": {
       "title": "Command blocked by the sandbox",
@@ -192,7 +193,22 @@
     "escape": {
       "widens": "Approving also lets this run write to:",
       "network": "Approving also lets this run use the network (this run only):",
-      "unbounded": "The sandbox will still block writes to the paths below; if it does, you will be asked again:"
+      "unbounded": "The sandbox will still block writes to the paths below; if it does, you will be asked again:",
+      "outside": "Approving runs this command once outside the sandbox, with no sandbox limits."
+    },
+    "declared": {
+      "justification": "The agent says it needs this because:",
+      "suggestedRule": "Suggested rule:"
+    },
+    "alwaysAllow": "Always allow",
+    "alwaysAllowNetwork": "Always allow network",
+    "never": "Never",
+    "rules": {
+      "allow_one": "\"Always allow\" saves this rule and runs matching commands without asking from now on:",
+      "allow_other": "\"Always allow\" saves these rules and runs matching commands without asking from now on:",
+      "deny_one": "\"Never\" saves this rule and refuses matching commands in every mode:",
+      "deny_other": "\"Never\" saves these rules and refuses matching commands in every mode:",
+      "manage": "Saved rules are listed in Settings > Permissions."
     },
     "escalateTitle": "Allow full access?",
     "escalateBody": "Yolo gives the agent full access with no review of individual actions: it can read, write, and delete files anywhere your account can, use the network, and run any terminal command or MCP tool, all without asking and without the sandbox. Only a small built-in blocklist of catastrophic operations still applies.",
@@ -350,6 +366,11 @@
     "runAnywayMessage": "Run it anyway: {{subject}}",
     "runAnywayUnsandboxedMessage": "Run it anyway, outside the sandbox: {{subject}}",
     "runAnywayFailed": "This action can no longer be run from here.",
+    "alwaysAllowNetwork": "Always allow network",
+    "rulesSaved_one": "Rule saved. Matching commands use the network without review from now on.",
+    "rulesSaved_other": "{{count}} rules saved. Matching commands use the network without review from now on.",
+    "rulesSavedInline": "Saved. Manage saved rules in Settings > Permissions.",
+    "rulesSaveFailed": "Could not save the rule: {{error}}",
     "suggestModeSwitch": "Auto mode has blocked several actions in this conversation. If you trust what the agent is doing, switch to Ask to approve actions yourself.",
     "risk": {
       "low": "low risk",

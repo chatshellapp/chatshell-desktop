@@ -85,5 +85,13 @@
   "nameIsRequired": "Name is required",
   "selectModel": "Select a model",
   "configuration": "Configuration",
-  "custom": "Custom"
+  "custom": "Custom",
+  "cliRule": {
+    "network": "{{command}} may use the network",
+    "networkHost": "{{command}} may reach {{host}}",
+    "write": "{{command}} may write to {{path}}",
+    "writeAny": "Any command may write to {{path}}",
+    "denyCommand": "Never run {{command}}",
+    "denyPath": "Never touch {{path}}"
+  }
 }

@@ -76,6 +76,8 @@ export function useToolCallHandlers() {
       remember: request.remember ?? null,
       escalation: request.escalation ?? null,
       escape: request.escape ?? null,
+      declared: request.declared ?? null,
+      rules: request.rules ?? null,
     })
   }, [])
 

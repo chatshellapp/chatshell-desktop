@@ -1,5 +1,6 @@
 // Settings > Permissions: how tool calls (built-in and MCP) are approved,
-// the OS sandbox behind Auto mode, and what the terminal can see.
+// the OS sandbox behind Auto mode, saved command rules, and what the
+// terminal can see.
 
 import { useTranslation } from 'react-i18next'
 import { Box } from 'lucide-react'
@@ -8,8 +9,10 @@ import { useSandboxStatus } from '@/lib/permission-mode'
 import { BashEnvironment } from './bash-environment'
 import { DefaultPermissionMode } from './default-permission-mode'
 import { RememberedApprovals } from './remembered-approvals'
+import { SavedRules } from './saved-rules'
 import { SettingsCard } from './settings-card'
 import { SettingsPage } from './settings-layout'
+import { ShellSettings } from './shell-settings'
 
 function SandboxStatusCard() {
   const { t } = useTranslation('settings')
@@ -51,6 +54,8 @@ export function PermissionsSettings() {
       <DefaultPermissionMode />
       <SandboxStatusCard />
       <RememberedApprovals />
+      <SavedRules />
+      <ShellSettings />
       <BashEnvironment />
     </SettingsPage>
   )

@@ -6,6 +6,7 @@
 import { create } from 'zustand'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from '@/lib/logger'
+import type { PermissionRuleProposals, SavedRule } from '@/stores/permissionStore'
 
 export type AutoReviewMarkerKind = 'allowed' | 'denied' | 'failed' | 'jail_denied' | 'override'
 
@@ -26,6 +27,10 @@ export interface AutoReviewMarker {
   durationMs: number | null
   /** The user ran this denied action anyway. */
   overridden: boolean
+  /** Rules "Always allow network" would save (live allowed markers only). */
+  ruleProposals?: SavedRule[] | null
+  /** The user saved `ruleProposals` from this marker. */
+  rulesSaved?: boolean
 }
 
 /** Payload of the backend's `auto-review-decided` event. */
@@ -41,6 +46,8 @@ export interface AutoReviewDecidedEvent {
   rationale: string | null
   duration_ms?: number | null
   suggest_mode_switch: boolean
+  /** Rules the marker's "Always allow network" button would save. */
+  rules?: PermissionRuleProposals | null
 }
 
 /** A row of `list_auto_review_markers`. */
@@ -86,6 +93,8 @@ interface AutoReviewState {
   load: (conversationId: string) => Promise<void>
   /** Record a run-anyway tap. */
   markOverridden: (decisionId: string) => void
+  /** Record that a marker's proposed rules were saved. */
+  markRulesSaved: (toolCallId: string) => void
   reset: () => void
 }
 
@@ -103,6 +112,8 @@ export const useAutoReviewStore = create<AutoReviewState>()((set) => ({
       rationale: event.rationale,
       durationMs: event.duration_ms ?? null,
       overridden: false,
+      ruleProposals: event.rules?.allow?.length ? event.rules.allow : null,
+      rulesSaved: false,
     }
     set((state) => ({ markers: { ...state.markers, [marker.toolCallId]: marker } }))
   },
@@ -140,6 +151,12 @@ export const useAutoReviewStore = create<AutoReviewState>()((set) => ({
         if (marker.decisionId === decisionId) markers[id] = { ...marker, overridden: true }
       }
       return { markers }
+    }),
+  markRulesSaved: (toolCallId) =>
+    set((state) => {
+      const marker = state.markers[toolCallId]
+      if (!marker) return state
+      return { markers: { ...state.markers, [toolCallId]: { ...marker, rulesSaved: true } } }
     }),
   reset: () => set({ markers: {} }),
 }))

@@ -144,4 +144,26 @@ describe('AutoReviewMarker', () => {
     render(<AutoReviewMarker toolCallId="call-1" />)
     expect(screen.getByRole('button', { name: /run anyway/i })).toBeDisabled()
   })
+
+  it('saves the proposed network rule from an allowed marker', async () => {
+    invoke.mockResolvedValue([])
+    useAutoReviewStore.getState().receive(
+      decided({
+        rules: {
+          allow: [{ id: '', kind: 'network', prefix: ['curl'], host: 'example.com', createdAt: 0 }],
+        },
+      })
+    )
+    render(<AutoReviewMarker toolCallId="call-1" />)
+    fireEvent.click(screen.getByRole('button', { name: /review/i }))
+    expect(screen.getByTestId('auto-review-rules')).toHaveTextContent('curl may reach example.com')
+    fireEvent.click(screen.getByRole('button', { name: /always allow network/i }))
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('add_cli_rules', {
+        rules: [{ id: '', kind: 'network', prefix: ['curl'], host: 'example.com', createdAt: 0 }],
+      })
+    )
+    expect(await screen.findByText(/saved\. manage saved rules/i)).toBeInTheDocument()
+    expect(useAutoReviewStore.getState().markers['call-1'].rulesSaved).toBe(true)
+  })
 })

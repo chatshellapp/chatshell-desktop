@@ -40,12 +40,23 @@ use tokio::sync::RwLock;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // macOS GUI apps launched from Finder/Spotlight inherit a minimal PATH
-    // (/usr/bin:/bin:/usr/sbin:/sbin) that doesn't include user-installed
-    // tools like node/npx. Resolve the full PATH from the user's login shell.
-    #[cfg(target_os = "macos")]
+    // GUI apps launched from Finder, the Dock or a Linux launcher inherit a
+    // minimal environment without the user's shell start-up files. Capture
+    // the login shell's environment once: commands get it (with the
+    // inherited-environment filter), and the app's own PATH is set from it
+    // so MCP servers and helpers find user-installed tools. On Windows the
+    // app already inherits the registry variables; a PowerShell capture
+    // runs only when the user opts in (at the next session start).
+    #[cfg(unix)]
     {
-        if let Some(path) = mcp::resolve_shell_path() {
+        let status = chatshell_agent_core::login_env::refresh(&Default::default());
+        let path = chatshell_agent_core::login_env::captured_var("PATH");
+        #[cfg(target_os = "macos")]
+        let path = path.or_else(mcp::resolve_shell_path);
+        if status.state != "captured" {
+            tracing::warn!("⚠️ Login shell environment unavailable: {:?}", status.error);
+        }
+        if let Some(path) = path {
             // SAFETY: Called at process start before any threads are spawned.
             unsafe {
                 std::env::set_var("PATH", &path);
@@ -545,7 +556,15 @@ pub fn run() {
             commands::clear_permission_grants,
             commands::get_bash_environment,
             commands::set_bash_environment,
+            commands::set_bash_environment_options,
+            commands::refresh_bash_environment,
+            commands::list_cli_rules,
+            commands::add_cli_rules,
+            commands::update_cli_rule,
+            commands::remove_cli_rule,
             commands::get_sandbox_status,
+            commands::get_shell_profile,
+            commands::set_shell_choice,
             commands::get_auto_review_status,
             commands::auto_review_run_anyway,
             commands::list_auto_review_markers,

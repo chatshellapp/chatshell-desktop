@@ -232,7 +232,7 @@ pub(crate) async fn handle_agent_streaming(
     // so only a turn that offers the tool pays for it.)
     let bash_enabled = turn_tools.offers(BUILTIN_BASH_ID)
         && tokio::task::spawn_blocking(|| {
-            chatshell_agent_core::shell_resolver::platform_shell(false).is_some()
+            chatshell_agent_core::shell_resolver::platform_shell().is_some()
         })
         .await
         .unwrap_or(false);
@@ -494,18 +494,20 @@ pub(crate) async fn handle_agent_streaming(
     // every command. `yolo` is never jailed.
     let sandboxed =
         crate::llm::permission::sandbox_enabled_for(core_mode) && bash_enabled && backend.is_some();
-    // The shell this turn: bash, or on Windows PowerShell — an unpackaged
-    // one when jailed (a Store package cannot start in the sandbox, PS-10).
-    let shell_profile = if bash_enabled {
+    // The shell this turn under the device's choice: bash, or on Windows
+    // PowerShell, jailed or not. The model is told which one it is.
+    let (shell_profile, shell_info) = if bash_enabled {
         tokio::task::spawn_blocking(move || {
-            chatshell_agent_core::shell_resolver::platform_shell(sandboxed)
-                .or_else(|| chatshell_agent_core::shell_resolver::platform_shell(false))
+            let (profile, notes) = crate::llm::permission::configured_shell();
+            let info = profile
+                .as_ref()
+                .map(|profile| crate::llm::permission::describe_shell(profile, sandboxed, notes));
+            (profile, info)
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or_default()
     } else {
-        None
+        (None, None)
     };
     let dialect = shell_profile
         .as_ref()
@@ -542,6 +544,7 @@ pub(crate) async fn handle_agent_streaming(
                 cwd_drifted: cwd_drift_flag.load(std::sync::atomic::Ordering::SeqCst),
                 mcp_tool_hints: Default::default(),
                 dialect,
+                rules: Default::default(),
             };
             let posture = chatshell_agent_core::judgment::ruleset::Posture {
                 os: std::env::consts::OS.to_string(),
@@ -598,6 +601,7 @@ pub(crate) async fn handle_agent_streaming(
             mcp_tool_hints: mcp_tool_hints.clone(),
             dialect,
             persistent: crate::llm::permission::persistent_grants().cloned(),
+            rules: crate::llm::permission::cli_rule_store().cloned(),
             review: state_clone.session.gate().review().clone(),
             call_ids: Some(row_ids.clone()),
         },
@@ -611,18 +615,26 @@ pub(crate) async fn handle_agent_streaming(
     }
 
     if bash_enabled {
-        // Bash never inherits the full app environment: allowlist plus the
-        // device's passthrough list (requirements FR-20).
-        let passthrough = crate::llm::permission::bash_env_store()
+        // The device's environment policy: the user's environment minus the
+        // hijack/own-name filter (default), or the strict allowlist. An
+        // unreadable config falls back to the default.
+        let env_config = crate::llm::permission::bash_env_store()
             .and_then(|store| match store.load() {
-                Ok(config) => Some(config.passthrough),
+                Ok(config) => Some(config),
                 Err(e) => {
                     tracing::warn!("⚠️ [agent_streaming] Bash environment unreadable: {e:#}");
                     None
                 }
             })
             .unwrap_or_default();
-        config = config.with_bash_env_passthrough(passthrough);
+        // Capture again if a start-up file changed since the last capture
+        // (or, on Windows, the profile options changed). New sessions only.
+        let options = crate::commands::capture_options(&env_config, shell_profile.as_ref());
+        let _ = tokio::task::spawn_blocking(move || {
+            chatshell_agent_core::login_env::refresh_if_stale(&options)
+        })
+        .await;
+        config = config.with_bash_env_policy(env_config.policy());
 
         if let Some(scratch_dir) = scratch_dir.filter(|_| sandboxed) {
             tracing::info!(
@@ -762,11 +774,8 @@ pub(crate) async fn handle_agent_streaming(
             use chatshell_agent_core::environment_prompt;
 
             let today = environment_prompt::today_label();
-            // Windows names the shell bash commands run in (ADR 11).
-            let shell = shell_profile
-                .as_ref()
-                .filter(|shell| shell.dialect().is_powershell())
-                .map(|shell| shell.display_name());
+            // The shell commands run in, on every platform.
+            let shell = shell_info.as_ref().map(|info| info.summary());
             let env_block =
                 environment_prompt::environment_block(&environment_prompt::Environment {
                     provider_type: &provider_type,
