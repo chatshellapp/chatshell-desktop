@@ -560,21 +560,24 @@ function ClusterLine({
       className="group/disclosure -mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded px-1 py-1 text-left text-sm text-muted-foreground hover:bg-muted/40 transition-colors cursor-pointer"
     >
       <Icon className={cn(ICON, 'text-muted-foreground/70')} aria-hidden="true" />
-      {active ? (
-        <span className={cn('shrink-0', active.running && 'process-shimmer')}>{active.text}</span>
-      ) : (
-        <span className="truncate">
-          {toolCount > 0 ? t('process.toolsUsed') : t('process.thought')}
-        </span>
-      )}
-      {object && (
-        <span
-          className="min-w-0 truncate font-mono text-xs text-muted-foreground/60"
-          data-process-cluster-object="true"
-        >
-          {object}
-        </span>
-      )}
+      {/* Label and object differ in size and face: share a baseline, not a center. */}
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        {active ? (
+          <span className={cn('shrink-0', active.running && 'process-shimmer')}>{active.text}</span>
+        ) : (
+          <span className="truncate">
+            {toolCount > 0 ? t('process.toolsUsed') : t('process.thought')}
+          </span>
+        )}
+        {object && (
+          <span
+            className="min-w-0 truncate font-mono text-xs text-muted-foreground/60"
+            data-process-cluster-object="true"
+          >
+            {object}
+          </span>
+        )}
+      </span>
       {thought !== null && activeEntry && (
         <>
           <span className="shrink-0 text-muted-foreground/50" aria-hidden="true">
