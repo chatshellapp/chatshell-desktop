@@ -10,6 +10,7 @@ import {
 } from '@/stores/message/types'
 import { FailedTurn } from './FailedTurn'
 import { MessageItem } from './MessageItem'
+import { useLiveRun } from './hooks/useLiveRun'
 import { StreamingMessage } from './StreamingMessage'
 import { MarkdownStreamingContext } from '@/components/markdown-content/streaming-context'
 import type { DisplayInfo } from './hooks'
@@ -30,6 +31,9 @@ interface MessageListProps {
   urlStatuses: Record<string, Record<string, UrlStatus>>
   failedTurn: FailedTurnState | null
   runOutcomes: Record<string, RunOutcome>
+  /** The reply a running continuation streams into: it shows the live run
+   * itself, in place of the separate streaming row. */
+  continueTargetId?: string | null
   /** A generation is running: the failed turn's retry is unavailable. */
   isStreaming: boolean
   isLoadingOlder: boolean
@@ -83,6 +87,7 @@ export function MessageList({
   urlStatuses,
   failedTurn,
   runOutcomes,
+  continueTargetId,
   isStreaming,
   isLoadingOlder,
   revealAll = false,
@@ -124,6 +129,10 @@ export function MessageList({
     return () => cancelAnimationFrame(raf)
   }, [growing, conversationId, mountedCount])
 
+  // A continuation streams into its reply's row when that row is mounted
+  const continuing =
+    !!continueTargetId && mounted.some((message) => message.id === continueTargetId)
+
   return (
     <div ref={messagesContentRef} className="w-full max-w-4xl mx-auto py-4">
       {mounted.length === 0 && messages.length > 0 && (
@@ -137,6 +146,34 @@ export function MessageList({
         </div>
       )}
       {mounted.map((message, index) => {
+        if (showStreamingMessage && message.id === continueTargetId) {
+          return (
+            <div key={message.id} data-streaming-message="true">
+              <MarkdownStreamingContext.Provider value={true}>
+                <ContinuedMessageItem
+                  conversationId={conversationId}
+                  message={message}
+                  prevUserMessage={
+                    index > 0 && mounted[index - 1].sender_type === 'user'
+                      ? mounted[index - 1]
+                      : null
+                  }
+                  messageResources={messageResources}
+                  urlStatuses={urlStatuses}
+                  getMessageDisplayInfo={getMessageDisplayInfo}
+                  onCopy={onCopy}
+                  onRevert={onRevert}
+                  onDeleteFromHere={onDeleteFromHere}
+                  onRegenerate={onRegenerate}
+                  onFork={onFork}
+                  onExportAll={onExportAll}
+                  onExportConversation={onExportConversation}
+                  onExportMessage={onExportMessage}
+                />
+              </MarkdownStreamingContext.Provider>
+            </div>
+          )
+        }
         const isLast = index === mounted.length - 1
         // A continuation streams into the last reply: its old outcome no
         // longer applies, and only the last reply can be continued.
@@ -168,7 +205,7 @@ export function MessageList({
           />
         )
       })}
-      {showStreamingMessage && (
+      {showStreamingMessage && !continuing && (
         <div data-streaming-message="true">
           <MarkdownStreamingContext.Provider value={true}>
             <StreamingMessage
@@ -196,4 +233,16 @@ export function MessageList({
       )}
     </div>
   )
+}
+
+/** The reply a continuation streams into: the only history row that
+ * subscribes to the live run (streaming isolation invariant). */
+function ContinuedMessageItem({
+  conversationId,
+  ...props
+}: Omit<Parameters<typeof MessageItem>[0], 'live' | 'runOutcome' | 'onContinue'> & {
+  conversationId: string
+}) {
+  const live = useLiveRun(conversationId)
+  return <MessageItem {...props} live={live} />
 }

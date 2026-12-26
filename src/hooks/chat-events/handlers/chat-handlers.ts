@@ -90,6 +90,7 @@ export function useChatHandlers() {
           if (cs) {
             cs.stopRequested = false
             cs.regenerateTargetId = null
+            cs.continueTargetId = null
           }
         })
       }

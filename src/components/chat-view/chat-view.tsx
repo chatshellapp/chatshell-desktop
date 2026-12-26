@@ -43,6 +43,7 @@ export function ChatView() {
     hasStreamingData,
     failedTurn,
     runOutcomes,
+    continueTargetId,
     attachmentStatus,
     attachmentRefreshKey,
     urlStatuses,
@@ -279,6 +280,7 @@ export function ChatView() {
               urlStatuses={urlStatuses}
               failedTurn={failedTurn}
               runOutcomes={runOutcomes}
+              continueTargetId={continueTargetId}
               isStreaming={isStreaming}
               isLoadingOlder={isLoadingOlder || (hasOlderMessages && messages.length === 0)}
               revealAll={revealAll}

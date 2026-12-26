@@ -108,6 +108,9 @@ export interface ConversationState {
   stopRequested: boolean
   // The reply the current regenerate replaces (restored if it fails empty)
   regenerateTargetId: string | null
+  // The cut-off reply the current continuation streams into: it shows the
+  // live run in place of the separate streaming row
+  continueTargetId: string | null
   // Track streaming tool calls (MCP): { toolCallId: StreamingToolCall }
   streamingToolCalls: Record<string, StreamingToolCall>
   // Track streaming generated images (base64 data URLs)
@@ -158,6 +161,7 @@ export const createDefaultConversationState = (): ConversationState => ({
   runOutcomes: {},
   stopRequested: false,
   regenerateTargetId: null,
+  continueTargetId: null,
   streamingToolCalls: {},
   streamingImages: [],
   pendingMessages: [],

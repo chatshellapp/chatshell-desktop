@@ -403,6 +403,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
           convState.failedTurn = null
           convState.stopRequested = false
           convState.regenerateTargetId = null
+          convState.continueTargetId = null
         }
       })
 
@@ -784,9 +785,9 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
     }
   },
 
-  // Continue a cut-off reply. The reply stays in the window; the live row
-  // streams what the continuation adds, and chat-complete replaces the
-  // reply with the merged one.
+  // Continue a cut-off reply. The reply stays in the window and shows the
+  // live run in place (continueTargetId): the new text carries on its text
+  // as it arrives, and chat-complete replaces it with the merged reply.
   continueMessage: async (
     conversationId: string,
     messageId: string,
@@ -813,6 +814,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
         convState.streamingToolCalls = {}
         convState.failedTurn = null
         convState.stopRequested = false
+        convState.continueTargetId = messageId
         delete convState.runOutcomes[messageId]
       }
     })
@@ -837,6 +839,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
         if (convState) {
           convState.isStreaming = false
           convState.isWaitingForAI = false
+          convState.continueTargetId = null
         }
       })
       throw error
@@ -899,6 +902,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
       if (convState) {
         convState.failedTurn = { kind, error, previousReplyId }
         convState.regenerateTargetId = null
+        convState.continueTargetId = null
         convState.stopRequested = false
         convState.isStreaming = false
         convState.isWaitingForAI = false
@@ -968,6 +972,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
         convState.streamingReasoningContent = ''
         convState.isStreaming = false
         convState.isWaitingForAI = false
+        convState.continueTargetId = null
         convState.attachmentStatus = 'idle'
         convState.pendingMessages = []
       }

@@ -28,6 +28,8 @@ import { GeneratedImageGallery } from './GeneratedImageGallery'
 import { RunOutcomeFooter } from './FailedTurn'
 import type { LocalAttachment, RunOutcome } from '@/stores/message/types'
 import { useMessageStore } from '@/stores/message'
+import { liveRunFoldKey } from '@/stores/runFoldStore'
+import type { LiveRun } from './hooks/useLiveRun'
 import type { UserAttachment } from '@/types'
 
 const EMPTY_LOCAL_ATTACHMENTS: LocalAttachment[] = []
@@ -67,6 +69,9 @@ interface MessageItemProps {
   /** Continue this reply where it stopped (the last reply, nothing
    * running); absent otherwise. */
   onContinue?: (messageId: string) => void
+  /** A continuation streaming into this reply: its live steps and text
+   * join the reply's own, as the merged reply will hold them. */
+  live?: LiveRun
   messageResources: Record<string, MessageResources>
   urlStatuses: Record<string, Record<string, UrlStatus>>
   getMessageDisplayInfo: (message: Message) => DisplayInfo
@@ -92,6 +97,7 @@ function messageItemPropsEqual(prev: MessageItemProps, next: MessageItemProps): 
   if (prev.prevUserMessage !== next.prevUserMessage) return false
   if (prev.runOutcome !== next.runOutcome) return false
   if (prev.onContinue !== next.onContinue) return false
+  if (prev.live !== next.live) return false
   if (prev.getMessageDisplayInfo !== next.getMessageDisplayInfo) return false
   if (
     prev.onCopy !== next.onCopy ||
@@ -132,6 +138,7 @@ export const MessageItem = memo(function MessageItem({
   prevUserMessage,
   runOutcome,
   onContinue,
+  live,
   messageResources,
   urlStatuses,
   getMessageDisplayInfo,
@@ -208,9 +215,14 @@ export const MessageItem = memo(function MessageItem({
   // Check if we have content blocks for interleaved display
   const hasContentBlocks = resources.steps.some(isContentBlock)
   // The web results this reply can cite ([cite:id] markers in its text).
-  const citations = useMemo(
+  const storedCitations = useMemo(
     () => citationSources(resources.steps.filter(isToolCall)),
     [resources.steps]
+  )
+  const liveCitations = live?.citations
+  const citations = useMemo(
+    () => (liveCitations?.length ? [...storedCitations, ...liveCitations] : storedCitations),
+    [storedCitations, liveCitations]
   )
 
   // Get steps that should be displayed in order (thinking, tool calls, content blocks)
@@ -228,9 +240,8 @@ export const MessageItem = memo(function MessageItem({
   // Group steps (thinking attached to tool calls), then split the run: the
   // process up to the last tool call folds, the answer after it does not.
   const groupedSteps = groupOrderedSteps(orderedSteps)
-  const hasGroupedSteps = groupedSteps.length > 0
   const run = splitRunItems(groupedSteps)
-  const processSteps: ProcessStepItem[] = run.fold.map((item) => {
+  const toStep = (item: GroupedItem): ProcessStepItem => {
     switch (item.kind) {
       case 'tool':
         return {
@@ -245,7 +256,35 @@ export const MessageItem = memo(function MessageItem({
       case 'content':
         return { kind: 'content', id: item.id, content: item.content }
     }
-  })
+  }
+  let processSteps = run.fold.map(toStep)
+  let afterItems = run.after
+  // The reply's text outside the process when it has no content blocks
+  let answerText = hasContentBlocks ? '' : message.content
+  if (live) {
+    if (live.hasToolCalls) {
+      // New tool calls come after everything the reply held, so its answer
+      // joins the process before them, as in the merged reply.
+      const heldText: ProcessStepItem[] = answerText.trim()
+        ? [{ kind: 'content', id: `${message.id}-text`, content: answerText }]
+        : []
+      processSteps = [...processSteps, ...run.after.map(toStep), ...heldText, ...live.processSteps]
+      afterItems = []
+      answerText = live.finalContent
+    } else {
+      // The new text carries on the reply's last text, where it stopped.
+      processSteps = [...processSteps, ...live.processSteps]
+      const last = afterItems[afterItems.length - 1]
+      if (hasContentBlocks && last?.kind === 'content') {
+        afterItems = [
+          ...afterItems.slice(0, -1),
+          { ...last, content: last.content + live.finalContent },
+        ]
+      } else {
+        answerText += live.finalContent
+      }
+    }
+  }
   const runTiming = useProcessTimingStore((state) => state.saved[message.id])
   // Not timed in this session: derive it from the stored rows, which only
   // holds for the first reply to the user message (not a regenerate).
@@ -314,14 +353,15 @@ export const MessageItem = memo(function MessageItem({
     ? deriveProducedFiles(resources.steps.filter(isToolCall))
     : []
   const hasFinalAnswer =
-    run.after.some((item) => item.kind === 'content' && item.content.trim().length > 0) ||
-    (!hasContentBlocks && message.content.trim().length > 0) ||
+    afterItems.some((item) => item.kind === 'content' && item.content.trim().length > 0) ||
+    answerText.trim().length > 0 ||
     assistantImageAttachments.length > 0 ||
     producedFiles.length > 0
 
   // Unified header content for assistant messages
   const headerContent =
-    isAssistantMessage && (hasAssistantResources || hasGroupedSteps) ? (
+    isAssistantMessage &&
+    (hasAssistantResources || processSteps.length > 0 || afterItems.length > 0 || live) ? (
       <div className="space-y-1.5 mb-2">
         {/* Search decisions first (from previous user message) */}
         {searchDecisionSteps.map((step) => (
@@ -340,17 +380,31 @@ export const MessageItem = memo(function MessageItem({
             messageId={prevUserMessageId ?? undefined}
           />
         ))}
-        {processSteps.length > 0 && (
+        {live && message.conversation_id ? (
           <ProcessGroup
-            foldKey={message.id}
-            live={false}
-            outcome={runOutcome}
+            // The live key, so the fold carries over to the merged reply
+            // as it does for a new one
+            foldKey={liveRunFoldKey(message.conversation_id)}
+            live={live.isStreaming || live.isWaitingForAI}
+            waiting={live.isWaitingForAI}
+            startedAt={live.startedAt}
+            preparing={live.preparing}
             hasAnswer={hasFinalAnswer}
             steps={processSteps}
-            wallMs={wallMs}
           />
+        ) : (
+          processSteps.length > 0 && (
+            <ProcessGroup
+              foldKey={message.id}
+              live={false}
+              outcome={runOutcome}
+              hasAnswer={hasFinalAnswer}
+              steps={processSteps}
+              wallMs={wallMs}
+            />
+          )
         )}
-        {run.after.map(renderStep)}
+        {afterItems.map(renderStep)}
       </div>
     ) : undefined
 
@@ -491,7 +545,7 @@ export const MessageItem = memo(function MessageItem({
       <CitationSourcesContext.Provider value={citations}>
         <ChatMessage
           role={role}
-          content={hasContentBlocks ? '' : message.content}
+          content={answerText}
           timestamp={formatTimestamp(message.created_at)}
           displayName={info.displayName}
           senderType={info.senderType}
@@ -513,6 +567,8 @@ export const MessageItem = memo(function MessageItem({
             ) : undefined
           }
           footerContent={footerContent}
+          isStreaming={live?.isStreaming}
+          showStreamingIndicator={live?.isWritingText}
           userAfterContent={userAfterContent}
           onCopyOverride={
             assistantImageAttachments.length > 0

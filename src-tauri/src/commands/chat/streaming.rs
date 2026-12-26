@@ -1022,7 +1022,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
     };
     // A new reply stays out of message lists until `chat-complete` delivers
     // it saved; a continued reply is already shown and stays shown, the
-    // live row streaming what the continuation adds below it.
+    // continuation streaming into it.
     let (reply_id, recorder) = match continued {
         Some(continued) => continued,
         None => {
