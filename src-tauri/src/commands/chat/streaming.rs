@@ -1344,10 +1344,15 @@ async fn run_agent_stream<R: tauri::Runtime>(
     );
 
     // Notify frontend that streaming is complete
+    // A dropped connection reads as such, not as the transport's error text.
+    let connection_lost = stream_failure
+        .as_deref()
+        .is_some_and(chatshell_agent_core::conversation::is_connection_error);
     let completion_payload = serde_json::json!({
         "conversation_id": conversation_id_clone,
         "message": assistant_message,
         "error": stream_failure,
+        "connection_lost": connection_lost,
     });
     let _ = app.emit("chat-complete", completion_payload);
 

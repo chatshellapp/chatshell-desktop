@@ -341,7 +341,9 @@ export function ProcessGroup({
       >
         {live ? <LiveMark foldKey={foldKey} waiting={waiting} /> : <EndMark ended={ended} />}
         {headerText}
-        {statusText && !statusInHeader && (
+        {/* A run that ended early names it in the footer under the reply;
+            the header keeps only the mark, not the same words twice. */}
+        {statusText && !statusInHeader && !outcome && (
           <span className="text-muted-foreground">· {statusText}</span>
         )}
         {hasSteps && (

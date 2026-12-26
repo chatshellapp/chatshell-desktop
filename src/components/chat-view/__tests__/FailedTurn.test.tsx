@@ -100,4 +100,32 @@ describe('RunOutcomeFooter', () => {
 
     expect(screen.getByText('Hit the output limit')).toBeInTheDocument()
   })
+
+  it('says in plain words that the app was closed mid-reply', () => {
+    render(
+      <RunOutcomeFooter outcome={{ kind: 'failed', reason: 'interrupted' }} onRetry={vi.fn()} />
+    )
+
+    expect(screen.getByText('Interrupted')).toBeInTheDocument()
+    expect(screen.getByText('The app was closed before the reply finished.')).toBeInTheDocument()
+  })
+
+  it('names a dropped connection instead of the transport error', () => {
+    render(
+      <RunOutcomeFooter
+        outcome={{
+          kind: 'failed',
+          reason: 'connection',
+          error: 'HttpError: Http client error: error decoding response body',
+        }}
+        onRetry={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Connection lost')).toBeInTheDocument()
+    expect(
+      screen.getByText('The connection dropped before the reply finished.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/error decoding response body/)).toBeNull()
+  })
 })

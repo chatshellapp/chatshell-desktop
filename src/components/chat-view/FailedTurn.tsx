@@ -86,10 +86,22 @@ export function RunOutcomeFooter({ outcome, onRetry, onContinue }: RunOutcomeFoo
   const failed = outcome.kind === 'failed'
   const label =
     outcome.kind === 'failed'
-      ? t('chat:turn.runFailed')
+      ? outcome.reason === 'interrupted'
+        ? t('chat:turn.interrupted')
+        : outcome.reason === 'connection'
+          ? t('chat:turn.connectionLost')
+          : t('chat:turn.runFailed')
       : outcome.kind === 'limited'
         ? t('chat:turn.runLimited')
         : t('chat:turn.runStopped')
+  // A known reason is said in plain words; the transport's error text stays
+  // out of the way.
+  const detail =
+    outcome.reason === 'interrupted'
+      ? t('chat:turn.interruptedDetail')
+      : outcome.reason === 'connection'
+        ? t('chat:turn.connectionLostDetail')
+        : null
 
   return (
     <div data-run-outcome={outcome.kind} className="flex items-center gap-2 mb-2 min-w-0">
@@ -103,10 +115,14 @@ export function RunOutcomeFooter({ outcome, onRetry, onContinue }: RunOutcomeFoo
       >
         {label}
       </span>
-      {outcome.error && (
-        <div className="min-w-0 flex-1">
-          <ApiErrorPreview error={outcome.error} />
-        </div>
+      {detail ? (
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{detail}</span>
+      ) : (
+        outcome.error && (
+          <div className="min-w-0 flex-1">
+            <ApiErrorPreview error={outcome.error} />
+          </div>
+        )
       )}
       <div className="flex items-center gap-1 shrink-0 ml-auto">
         {onContinue && (

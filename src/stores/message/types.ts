@@ -42,10 +42,14 @@ export interface RunOutcome {
   /** `limited`: the last model call stopped at its output token limit. */
   kind: 'failed' | 'stopped' | 'limited'
   error?: string
+  /** Why a failed run broke off, when that is known: the app was closed or
+   * killed mid-reply (`interrupted`), or the connection dropped
+   * (`connection`). Shown in plain words instead of the error text. */
+  reason?: 'interrupted' | 'connection'
 }
 
 const SAVED_OUTCOMES: Record<string, RunOutcome> = {
-  interrupted: Object.freeze({ kind: 'failed' }),
+  interrupted: Object.freeze({ kind: 'failed', reason: 'interrupted' }),
   output_limited: Object.freeze({ kind: 'limited' }),
   stopped: Object.freeze({ kind: 'stopped' }),
 }

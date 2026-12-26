@@ -26,7 +26,12 @@ export function useChatHandlers() {
   }, [])
 
   const handleChatComplete = useCallback(
-    async (convId: string, message: Message | null, error?: string | null) => {
+    async (
+      convId: string,
+      message: Message | null,
+      error?: string | null,
+      connectionLost?: boolean
+    ) => {
       logger.info('[useChatEvents] handleChatComplete called', { conversation: convId, message })
       if (message) {
         // The live message stays until the saved reply can render complete:
@@ -52,7 +57,13 @@ export function useChatHandlers() {
         // session outcome carrying the error; the saved row records only how
         // it ended (`outcome`), which shows after a reload.
         if (error) {
-          store.setRunOutcome(convId, message.id, { kind: 'failed', error })
+          store.setRunOutcome(
+            convId,
+            message.id,
+            connectionLost
+              ? { kind: 'failed', error, reason: 'connection' }
+              : { kind: 'failed', error }
+          )
         } else if (stopRequested) {
           store.setRunOutcome(convId, message.id, { kind: 'stopped' })
         } else {

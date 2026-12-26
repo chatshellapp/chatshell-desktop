@@ -4,7 +4,7 @@ import { runOutcomeOfMessage } from '@/stores/message/types'
 
 describe('runOutcomeOfMessage', () => {
   it('maps the endings a reply can be continued from', () => {
-    expect(runOutcomeOfMessage('interrupted')).toEqual({ kind: 'failed' })
+    expect(runOutcomeOfMessage('interrupted')).toEqual({ kind: 'failed', reason: 'interrupted' })
     expect(runOutcomeOfMessage('output_limited')).toEqual({ kind: 'limited' })
     expect(runOutcomeOfMessage('stopped')).toEqual({ kind: 'stopped' })
   })

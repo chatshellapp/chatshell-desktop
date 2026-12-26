@@ -409,7 +409,7 @@ describe('ProcessGroup', () => {
     expect(screen.getByText('Run failed')).toBeInTheDocument()
     expect(screen.queryByText(/Completed/)).toBeNull()
 
-    // With a duration the status follows it
+    // With a duration, the footer under the reply names how it ended
     rerender(
       <ProcessGroup
         foldKey="m1"
@@ -421,7 +421,7 @@ describe('ProcessGroup', () => {
       />
     )
     expect(screen.getByText('Worked for 12 seconds')).toBeInTheDocument()
-    expect(screen.getByText('· Stopped')).toBeInTheDocument()
+    expect(screen.queryByText(/· Stopped/)).toBeNull()
   })
 
   it('shows the running time from its first full second', () => {
