@@ -676,6 +676,17 @@ export const useTranslationStore = create<TranslationStore>()(
           return
         }
 
+        // Asking again for the result already on screen means "translate it
+        // again": the cache would only show the same text and look like a no-op.
+        const shown = get().lastTranslationContext
+        const showsSameResult =
+          !get().viewedJobId &&
+          shown !== null &&
+          shown.inputText === inputText &&
+          shown.sourceLanguage === sourceLanguage &&
+          shown.targetLanguage === targetLanguage &&
+          shown.selectedModel.id === selectedModel?.id
+
         set((draft) => {
           draft.lastAttempt = { sourceLanguage, targetLanguage }
           draft.viewedJobId = null
@@ -709,7 +720,8 @@ export const useTranslationStore = create<TranslationStore>()(
           formatMarkdown
         )
         const cached = get().resultCache[key]
-        if (cached !== undefined && !options.bypassCache) {
+        const showsCachedResult = showsSameResult && get().outputText === cached
+        if (cached !== undefined && !options.bypassCache && !showsCachedResult) {
           set((draft) => {
             draft.editingNew = false
             draft.outputText = cached
@@ -827,42 +839,55 @@ export const useTranslationStore = create<TranslationStore>()(
                   if (draft.viewedJobId === jobId) draft.isThinking = true
                 })
               }),
-              listen<{ conversation_id: string; message: Message }>('chat-complete', (event) => {
-                if (!ours(event.payload.conversation_id)) return
-                const finalOutput = restoreSpecialTokens(stripReasoningTags(rawOutput))
-                set((draft) => {
-                  delete draft.jobs[jobId]
-                  if (draft.viewedJobId === jobId) {
-                    draft.viewedJobId = null
-                    draft.outputText = finalOutput
-                    draft.isTranslating = false
-                    draft.isThinking = false
-                    draft.activeTargetLanguage = null
-                    draft.canContinue = true
-                    draft.lastTranslationContext = {
-                      sourceLanguage,
-                      targetLanguage,
-                      inputText,
-                      outputText: finalOutput,
-                      selectedModel,
+              listen<{ conversation_id: string; message: Message; error?: string | null }>(
+                'chat-complete',
+                (event) => {
+                  if (!ours(event.payload.conversation_id)) return
+                  // A stream that broke after some output still completes, with the
+                  // partial reply and the error: a failure, never a cached result.
+                  if (event.payload.error) {
+                    rememberReasoningControl(controlKey, controlIndex)
+                    failJob(jobId, event.payload.error)
+                    return
+                  }
+                  const finalOutput = restoreSpecialTokens(stripReasoningTags(rawOutput))
+                  set((draft) => {
+                    delete draft.jobs[jobId]
+                    if (draft.viewedJobId === jobId) {
+                      draft.viewedJobId = null
+                      draft.outputText = finalOutput
+                      draft.isTranslating = false
+                      draft.isThinking = false
+                      draft.activeTargetLanguage = null
+                      draft.canContinue = true
+                      draft.lastTranslationContext = {
+                        sourceLanguage,
+                        targetLanguage,
+                        inputText,
+                        outputText: finalOutput,
+                        selectedModel,
+                      }
                     }
-                  }
-                  draft.resultCache[key] = finalOutput
-                  const keys = Object.keys(draft.resultCache)
-                  for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) {
-                    delete draft.resultCache[stale]
-                  }
-                })
-                rememberReasoningControl(controlKey, controlIndex)
-                releaseJob(jobId)
-                useTranslationHistoryStore.getState().record({
-                  source_text: inputText,
-                  translated_text: finalOutput,
-                  source_language: sourceLanguage,
-                  target_language: targetLanguage,
-                  model_id: selectedModel.id,
-                })
-              }),
+                    draft.resultCache[key] = finalOutput
+                    const keys = Object.keys(draft.resultCache)
+                    for (const stale of keys.slice(
+                      0,
+                      Math.max(0, keys.length - MAX_CACHE_ENTRIES)
+                    )) {
+                      delete draft.resultCache[stale]
+                    }
+                  })
+                  rememberReasoningControl(controlKey, controlIndex)
+                  releaseJob(jobId)
+                  useTranslationHistoryStore.getState().record({
+                    source_text: inputText,
+                    translated_text: finalOutput,
+                    source_language: sourceLanguage,
+                    target_language: targetLanguage,
+                    model_id: selectedModel.id,
+                  })
+                }
+              ),
               listen<{ conversation_id: string; error: string }>('chat-error', (event) => {
                 if (!ours(event.payload.conversation_id)) return
                 const error = event.payload.error

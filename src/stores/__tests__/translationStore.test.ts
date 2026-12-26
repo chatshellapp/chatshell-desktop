@@ -431,6 +431,39 @@ describe('useTranslationStore', () => {
       )
     })
 
+    it('translates again when asked for the result already shown', async () => {
+      setupTranslate()
+      await completeTranslation('ja', 'konnichiwa')
+      invokeMock.mockClear()
+
+      await useTranslationStore.getState().translate('ja')
+
+      expect(useTranslationStore.getState().isTranslating).toBe(true)
+      expect(invokeMock).toHaveBeenCalledWith(
+        'send_message',
+        expect.objectContaining({ systemPrompt: expect.stringContaining('to Japanese') })
+      )
+    })
+
+    it('treats a completion carrying an error as a failure, not a cached result', async () => {
+      setupTranslate()
+      await useTranslationStore.getState().translate('ja')
+      fire('chat-stream', { conversation_id: 'conv-1', content: 'konni' })
+      fire('chat-complete', { conversation_id: 'conv-1', message: {}, error: 'stream cut' })
+
+      const state = useTranslationStore.getState()
+      expect(state.isTranslating).toBe(false)
+      expect(state.error).toBe('stream cut')
+      expect(state.outputText).toBe('konni')
+      expect(state.canContinue).toBe(false)
+      expect(state.resultCache).toEqual({})
+      expect(recordHistory).not.toHaveBeenCalled()
+
+      invokeMock.mockClear()
+      await useTranslationStore.getState().translate('ja')
+      expect(invokeMock).toHaveBeenCalledWith('send_message', expect.anything())
+    })
+
     it('records the attempt even when it fails validation so it can be retried', async () => {
       useTranslationStore.getState().setInputText('hello')
 
