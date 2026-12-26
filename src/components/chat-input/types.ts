@@ -1,6 +1,3 @@
-import { Globe, FileText, Image, Plug } from 'lucide-react'
-import React from 'react'
-
 export type AttachmentType = 'webpage' | 'file' | 'image' | 'tools'
 
 export interface Attachment {
@@ -144,18 +141,4 @@ export function getFileType(fileName: string): 'document' | 'image' | 'unsupport
   if (SUPPORTED_IMAGE_EXTENSIONS.includes(ext)) return 'image'
   if (SUPPORTED_DOCUMENT_EXTENSIONS.includes(ext)) return 'document'
   return 'unsupported'
-}
-
-// Helper function to get icon for attachment type
-export function getAttachmentIcon(type: AttachmentType): React.ReactNode {
-  switch (type) {
-    case 'webpage':
-      return React.createElement(Globe, { className: 'size-3' })
-    case 'file':
-      return React.createElement(FileText, { className: 'size-3' })
-    case 'image':
-      return React.createElement(Image, { className: 'size-3' })
-    case 'tools':
-      return React.createElement(Plug, { className: 'size-3' })
-  }
 }

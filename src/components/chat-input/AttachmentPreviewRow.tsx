@@ -1,8 +1,12 @@
-import { X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Globe, Plug, X } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Badge } from '@/components/ui/badge'
 import { formatBytes } from '@/lib/utils'
-import { type Attachment, getAttachmentIcon } from './types'
+import {
+  AttachmentThumbnail,
+  iconForMimeType,
+} from '@/components/attachment-preview/attachment-thumbnail'
+import { type Attachment, getMimeType } from './types'
 
 interface AttachmentPreviewRowProps {
   attachments: Attachment[]
@@ -11,12 +15,29 @@ interface AttachmentPreviewRowProps {
   onFileClick: (fileId: string) => void
 }
 
+function tileIcon(attachment: Attachment) {
+  switch (attachment.type) {
+    case 'webpage':
+      return Globe
+    case 'tools':
+      return Plug
+    case 'image':
+      return iconForMimeType('image/')
+    case 'file':
+      return iconForMimeType(attachment.mimeType ?? getMimeType(attachment.name))
+  }
+}
+
+// Staged attachments as 64px tiles with a remove badge, matching the
+// composer strip of the mobile apps.
 export function AttachmentPreviewRow({
   attachments,
   onRemove,
   onImageClick,
   onFileClick,
 }: AttachmentPreviewRowProps) {
+  const { t } = useTranslation(['attachments'])
+
   if (attachments.length === 0) {
     return null
   }
@@ -27,85 +48,68 @@ export function AttachmentPreviewRow({
   return (
     <div className="order-first w-full flex flex-wrap gap-2 px-3 pt-3 pb-0">
       {attachments.map((attachment) => {
-        // Get image index for lightbox navigation
-        const imageIndex =
-          attachment.type === 'image'
-            ? imageAttachments.findIndex((img) => img.id === attachment.id)
-            : -1
+        const isImage = attachment.type === 'image' && !!attachment.base64
 
-        const handlePreviewClick = () => {
-          if (attachment.type === 'image' && attachment.base64) {
-            onImageClick(imageIndex)
+        const handleOpen = () => {
+          if (isImage) {
+            onImageClick(imageAttachments.findIndex((img) => img.id === attachment.id))
           } else if (attachment.type === 'file' && (attachment.content || attachment.base64)) {
             onFileClick(attachment.id)
+          } else if (attachment.type === 'webpage') {
+            openUrl(attachment.name)
           }
         }
 
-        const isPreviewable =
-          (attachment.type === 'image' && attachment.base64) ||
-          (attachment.type === 'file' && (attachment.content || attachment.base64))
+        const isOpenable =
+          isImage ||
+          attachment.type === 'webpage' ||
+          (attachment.type === 'file' && !!(attachment.content || attachment.base64))
+
+        const Icon = tileIcon(attachment)
+        const title =
+          attachment.size !== undefined
+            ? `${attachment.name} (${formatBytes(attachment.size)})`
+            : attachment.name
+
+        const tile = (
+          <AttachmentThumbnail
+            src={isImage ? attachment.base64 : null}
+            alt={attachment.name}
+            className="size-16 rounded-lg"
+            icon={
+              <span className="flex w-full flex-col items-center gap-1 px-1">
+                <Icon className="size-5" />
+                <span className="line-clamp-2 w-full break-all text-center text-[9px] leading-tight">
+                  {attachment.name}
+                </span>
+              </span>
+            }
+          />
+        )
 
         return (
-          <Badge
-            key={attachment.id}
-            variant="outline"
-            className="hover:bg-accent transition-colors text-muted-foreground hover:text-foreground gap-1.5"
-          >
+          <div key={attachment.id} className="group relative" title={title}>
+            {isOpenable ? (
+              <button
+                type="button"
+                onClick={handleOpen}
+                aria-label={attachment.name}
+                className="block cursor-pointer rounded-lg transition-opacity hover:opacity-85"
+              >
+                {tile}
+              </button>
+            ) : (
+              tile
+            )}
             <button
               type="button"
               onClick={() => onRemove(attachment.id)}
-              className="hover:text-destructive transition-colors -ml-0.5"
+              aria-label={t('removeAttachment')}
+              className="absolute right-1 top-1 flex size-[18px] items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/80"
             >
-              <X className="size-3" />
+              <X className="size-3" strokeWidth={2.5} />
             </button>
-            {isPreviewable ? (
-              <button
-                type="button"
-                onClick={handlePreviewClick}
-                className="flex items-center gap-1.5 hover:opacity-80 transition-opacity cursor-pointer"
-              >
-                {attachment.type === 'image' && attachment.base64 ? (
-                  <img
-                    src={attachment.base64}
-                    alt={attachment.name}
-                    className="h-4 w-4 object-cover rounded"
-                  />
-                ) : (
-                  getAttachmentIcon(attachment.type)
-                )}
-                <span className="max-w-[150px] truncate">{attachment.name}</span>
-                {attachment.size !== undefined && (
-                  <span className="text-xs opacity-60">({formatBytes(attachment.size)})</span>
-                )}
-              </button>
-            ) : (
-              <>
-                {attachment.type === 'image' && attachment.base64 ? (
-                  <img
-                    src={attachment.base64}
-                    alt={attachment.name}
-                    className="h-4 w-4 object-cover rounded"
-                  />
-                ) : (
-                  getAttachmentIcon(attachment.type)
-                )}
-                {attachment.type === 'webpage' ? (
-                  <button
-                    type="button"
-                    onClick={() => openUrl(attachment.name)}
-                    className="hover:underline cursor-pointer"
-                  >
-                    {attachment.name}
-                  </button>
-                ) : (
-                  <span className="max-w-[150px] truncate">{attachment.name}</span>
-                )}
-                {attachment.size !== undefined && (
-                  <span className="text-xs opacity-60">({formatBytes(attachment.size)})</span>
-                )}
-              </>
-            )}
-          </Badge>
+          </div>
         )
       })}
     </div>

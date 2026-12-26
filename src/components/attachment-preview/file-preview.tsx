@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CloudOff, FileText, Image, FileIcon as FileIconLucide, Loader2 } from 'lucide-react'
+import { CloudOff, FileText, FileIcon as FileIconLucide, Loader2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import {
   Dialog,
@@ -17,6 +17,7 @@ import type { FilePreviewDialogProps, AttachmentLocalData, ImageAttachmentData }
 import { formatBytes } from '@/lib/utils'
 import { isMarkdownFile } from './utils'
 import { ImageLightbox } from './image-lightbox'
+import { AttachmentThumbnail, iconForMimeType, useStoredImageSrc } from './attachment-thumbnail'
 import { isBinaryDocument, isVideoFile } from '@/lib/document-files'
 import { logger } from '@/lib/logger'
 
@@ -176,11 +177,7 @@ export function FileAttachmentPreview({
   const [isLightboxOpen, setIsLightboxOpen] = useState(false)
 
   const isImage = fileAttachment.mime_type.startsWith('image/')
-  const IconComponent = isImage
-    ? Image
-    : fileAttachment.mime_type.startsWith('text/')
-      ? FileText
-      : FileIconLucide
+  const IconComponent = iconForMimeType(fileAttachment.mime_type)
 
   // Blob fetch state for this attachment's bytes (plan §5 tri-state).
   // Rows without a content hash predate the sidecar and are local by
@@ -189,6 +186,13 @@ export function FileAttachmentPreview({
   const blobState = useAttachmentBlobStore((s) => (hash ? s.states[hash] : undefined))
   const isGone = blobState === 'gone'
   const isDownloading = blobState === 'downloading'
+
+  // Thumbnail for images: in-memory bytes right after sending, otherwise the
+  // stored file once its bytes are on this device.
+  const storedSrc = useStoredImageSrc(
+    isImage && !localData && !isGone && !isDownloading ? fileAttachment.storage_path : undefined
+  )
+  const thumbnailSrc = isImage ? (localData?.dataUrl ?? storedSrc) : null
 
   // For images, use lightbox; for other files, use dialog
   const handleClick = () => {
@@ -220,37 +224,45 @@ export function FileAttachmentPreview({
 
   return (
     <>
+      {/* Chip layout shared with the mobile apps: 40px thumbnail, name, size */}
       <button
+        type="button"
         onClick={handleClick}
         disabled={isGone || isDownloading}
-        className={`flex items-center gap-2.5 w-full px-3 py-2.5 rounded-lg border border-muted text-left transition-colors ${
+        title={fileAttachment.file_name}
+        className={`flex max-w-full items-center gap-2 rounded-[10px] bg-muted/70 px-2.5 py-2 text-left transition-colors ${
           isGone || isDownloading
             ? 'opacity-60 cursor-not-allowed'
-            : 'hover:border-muted-foreground/50 cursor-pointer'
+            : 'hover:bg-muted cursor-pointer'
         }`}
       >
-        {isDownloading ? (
-          <Loader2 className="h-4 w-4 text-muted-foreground flex-shrink-0 animate-spin" />
-        ) : isGone ? (
-          <CloudOff className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-        ) : (
-          <IconComponent className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-        )}
+        <AttachmentThumbnail
+          src={thumbnailSrc}
+          alt={fileAttachment.file_name}
+          className="size-10 rounded-md bg-background/60"
+          icon={
+            isDownloading ? (
+              <Loader2 className="size-5 animate-spin" />
+            ) : isGone ? (
+              <CloudOff className="size-5" />
+            ) : (
+              <IconComponent className="size-5" />
+            )
+          }
+        />
 
-        <span className="flex-1 text-sm truncate">
-          <span>{fileAttachment.file_name}</span>
-          {(isGone || isDownloading) && (
-            <span className="ml-1.5 text-muted-foreground">
-              ({t(isGone ? 'attachmentUnavailable' : 'downloadingAttachment')})
-            </span>
-          )}
-        </span>
-
-        {!isGone && !isDownloading && (
-          <span className="text-sm text-muted-foreground flex-shrink-0">
-            {formatBytes(fileAttachment.file_size)}
+        <span className="flex min-w-0 flex-col gap-px">
+          <span className="max-w-[180px] truncate text-[13px] text-foreground">
+            {fileAttachment.file_name}
           </span>
-        )}
+          <span className="text-[11px] text-muted-foreground">
+            {isGone
+              ? t('attachmentUnavailable')
+              : isDownloading
+                ? t('downloadingAttachment')
+                : formatBytes(fileAttachment.file_size)}
+          </span>
+        </span>
       </button>
 
       {/* Lightbox for images */}

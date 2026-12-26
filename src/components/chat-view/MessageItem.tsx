@@ -413,43 +413,48 @@ export const MessageItem = memo(function MessageItem({
       {hasUserAttachments && (
         <div className="flex justify-end my-1">
           <div className="max-w-[80%] space-y-1.5">
-            {(() => {
-              const imageAttachments = userAttachments.filter(
-                (a) => a.type === 'file' && a.mime_type?.startsWith('image/')
-              )
-              // In-memory attachments only; reused ones load from storage
-              const localById = new Map(
-                showLocalAttachments
-                  ? localAttachments
-                      .filter((local) => !local.stored)
-                      .map((local) => [local.id, local])
-                  : []
-              )
-              const allImages: ImageAttachmentData[] = imageAttachments.map((a) => {
-                const local = localById.get(a.id)
-                return local
-                  ? { id: a.id, fileName: a.file_name, base64: local.dataUrl }
-                  : { id: a.id, fileName: a.file_name, storagePath: a.storage_path }
-              })
+            {userAttachments.length > 0 && (
+              // Chips flow right to left like the mobile message row
+              <div className="flex flex-wrap justify-end gap-2">
+                {(() => {
+                  const imageAttachments = userAttachments.filter(
+                    (a) => a.type === 'file' && a.mime_type?.startsWith('image/')
+                  )
+                  // In-memory attachments only; reused ones load from storage
+                  const localById = new Map(
+                    showLocalAttachments
+                      ? localAttachments
+                          .filter((local) => !local.stored)
+                          .map((local) => [local.id, local])
+                      : []
+                  )
+                  const allImages: ImageAttachmentData[] = imageAttachments.map((a) => {
+                    const local = localById.get(a.id)
+                    return local
+                      ? { id: a.id, fileName: a.file_name, base64: local.dataUrl }
+                      : { id: a.id, fileName: a.file_name, storagePath: a.storage_path }
+                  })
 
-              return userAttachments.map((attachment) => {
-                const isImage =
-                  attachment.type === 'file' && attachment.mime_type?.startsWith('image/')
-                const imageIndex = isImage
-                  ? imageAttachments.findIndex((img) => img.id === attachment.id)
-                  : undefined
+                  return userAttachments.map((attachment) => {
+                    const isImage =
+                      attachment.type === 'file' && attachment.mime_type?.startsWith('image/')
+                    const imageIndex = isImage
+                      ? imageAttachments.findIndex((img) => img.id === attachment.id)
+                      : undefined
 
-                return (
-                  <AttachmentPreview
-                    key={attachment.id}
-                    userAttachment={attachment}
-                    allImages={isImage ? allImages : undefined}
-                    currentImageIndex={imageIndex}
-                    localData={localById.get(attachment.id)}
-                  />
-                )
-              })
-            })()}
+                    return (
+                      <AttachmentPreview
+                        key={attachment.id}
+                        userAttachment={attachment}
+                        allImages={isImage ? allImages : undefined}
+                        currentImageIndex={imageIndex}
+                        localData={localById.get(attachment.id)}
+                      />
+                    )
+                  })
+                })()}
+              </div>
+            )}
             {userFetchResults.map((context) => (
               <AttachmentPreview key={context.id} context={context} />
             ))}

@@ -72,5 +72,6 @@
   "copyTable": "Copy table",
   "openTableFullScreen": "Open table full screen",
   "viewSource": "View source",
-  "openFullScreen": "Open full screen"
+  "openFullScreen": "Open full screen",
+  "removeAttachment": "Remove attachment"
 }

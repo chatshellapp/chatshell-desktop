@@ -72,5 +72,6 @@
   "copyTable": "复制表格",
   "openTableFullScreen": "全屏查看表格",
   "viewSource": "查看源码",
-  "openFullScreen": "全屏查看"
+  "openFullScreen": "全屏查看",
+  "removeAttachment": "移除附件"
 }

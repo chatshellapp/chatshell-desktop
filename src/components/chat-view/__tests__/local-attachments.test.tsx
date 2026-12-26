@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
 import { MessageItem } from '../MessageItem'
 import { useMessageStore } from '@/stores/message'
 import { toLocalAttachments } from '@/stores/message/crudActions'
@@ -70,6 +71,10 @@ const stored = (name: string): MessageResources['attachments'][number] => ({
 describe('just-sent user attachments', () => {
   beforeEach(() => {
     useMessageStore.setState({ conversationStates: {} })
+    vi.mocked(invoke).mockReset()
+    vi.mocked(invoke).mockImplementation(async (cmd, args) =>
+      cmd === 'get_attachment_url' ? `/abs${(args as { storagePath: string }).storagePath}` : null
+    )
   })
 
   it('shows the attachments as sent before their stored rows arrive', () => {
@@ -78,6 +83,11 @@ describe('just-sent user attachments', () => {
 
     expect(screen.getByText('photo.png')).toBeInTheDocument()
     expect(screen.getByText('notes.txt')).toBeInTheDocument()
+    // Image chips carry a thumbnail of the in-memory bytes
+    expect(screen.getByRole('img', { name: 'photo.png' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,aGVsbG8='
+    )
   })
 
   it('shows the reused attachments of a resend from storage before they are re-linked', () => {
@@ -96,7 +106,7 @@ describe('just-sent user attachments', () => {
     expect(screen.getByText('reused.png')).toBeInTheDocument()
   })
 
-  it('switches to the stored attachments once all of them are fetched', () => {
+  it('switches to the stored attachments once all of them are fetched', async () => {
     seedLocal()
     renderItem({
       [message.id]: {
@@ -108,6 +118,12 @@ describe('just-sent user attachments', () => {
 
     expect(screen.getByText('stored-photo.png')).toBeInTheDocument()
     expect(screen.queryByText('photo.png')).not.toBeInTheDocument()
+    // Stored images resolve their thumbnail from the attachment store
+    const thumbnail = await screen.findByRole('img', { name: 'stored-photo.png' })
+    expect(thumbnail.getAttribute('src')).toContain('/abs/store/stored-photo.png')
+    expect(invoke).toHaveBeenCalledWith('get_attachment_url', {
+      storagePath: '/store/stored-photo.png',
+    })
   })
 
   it('keeps the attachments as sent while only some are stored', () => {

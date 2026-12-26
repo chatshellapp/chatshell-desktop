@@ -35,7 +35,6 @@ export {
   getMimeType,
   getImageMimeType,
   getFileType,
-  getAttachmentIcon,
   SUPPORTED_DOCUMENT_EXTENSIONS,
   SUPPORTED_IMAGE_EXTENSIONS,
 } from './types'
