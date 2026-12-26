@@ -237,7 +237,7 @@ export function ProcessGroup({
   )
   const summary = summarizeProcessGroup({
     live,
-    outcome: outcome?.kind,
+    outcome: outcome?.kind === 'limited' ? undefined : outcome?.kind,
     thinkingBlocks: steps.filter((s) => s.kind === 'thinking').length,
     thinkingActive: steps.some((s) => s.kind === 'thinking' && s.active),
     tools: toolSteps.map((s) => {
@@ -341,7 +341,9 @@ export function ProcessGroup({
       >
         {live ? <LiveMark foldKey={foldKey} waiting={waiting} /> : <EndMark ended={ended} />}
         {headerText}
-        {statusText && !statusInHeader && (
+        {/* A run that ended early names it in the footer under the reply;
+            the header keeps only the mark, not the same words twice. */}
+        {statusText && !statusInHeader && !outcome && (
           <span className="text-muted-foreground">· {statusText}</span>
         )}
         {hasSteps && (

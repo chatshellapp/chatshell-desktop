@@ -283,7 +283,13 @@
     "stoppedBeforeResponse": "已在回复前停止",
     "showPreviousReply": "显示上一个回复",
     "runFailed": "运行失败",
-    "runStopped": "已停止"
+    "interrupted": "已中断",
+    "interruptedDetail": "回复完成前应用被关闭。",
+    "connectionLost": "连接已断开",
+    "connectionLostDetail": "回复完成前连接断开了。",
+    "runStopped": "已停止",
+    "runLimited": "已达到输出上限",
+    "continue": "继续"
   },
   "jumpToLatest": "跳到最新",
   "welcome": {

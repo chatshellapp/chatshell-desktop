@@ -19,6 +19,8 @@ export interface ChatCompleteEvent {
   // The stream broke on this error after producing output; `message` holds
   // the partial reply
   error?: string | null
+  // The error says the connection dropped (core `is_connection_error`)
+  connection_lost?: boolean
   cancelled?: boolean
 }
 

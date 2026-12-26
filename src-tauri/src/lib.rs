@@ -634,6 +634,7 @@ pub fn run() {
             // Chat commands
             commands::send_message,
             commands::regenerate_message,
+            commands::continue_message,
             commands::stop_generation,
             // Web search commands
             commands::chat::web_search::get_search_providers,

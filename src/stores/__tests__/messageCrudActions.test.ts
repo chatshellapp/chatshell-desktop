@@ -535,6 +535,39 @@ describe('message store crudActions', () => {
       )
     })
 
+    it('continuing keeps the reply in place and clears its outcome', async () => {
+      patchConv('conv-1', {
+        messages: turn(),
+        runOutcomes: { a2: { kind: 'failed', error: 'reset' } },
+      })
+      invokeMock.mockResolvedValue(undefined)
+
+      await useMessageStore.getState().continueMessage('conv-1', 'a2', 'openai', 'gpt-4')
+
+      const cs = useMessageStore.getState().getConversationState('conv-1')
+      expect(cs.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2'])
+      expect(cs.runOutcomes.a2).toBeUndefined()
+      expect(cs.regenerateTargetId).toBeNull()
+      expect(cs.isStreaming).toBe(true)
+      expect(invokeMock).toHaveBeenCalledWith(
+        'continue_message',
+        expect.objectContaining({ conversationId: 'conv-1', messageId: 'a2' })
+      )
+    })
+
+    it('a continue the backend refuses leaves nothing running', async () => {
+      patchConv('conv-1', { messages: turn() })
+      invokeMock.mockRejectedValue(new Error('not a reply'))
+
+      await expect(
+        useMessageStore.getState().continueMessage('conv-1', 'a2', 'openai', 'gpt-4')
+      ).rejects.toThrow('not a reply')
+
+      const cs = useMessageStore.getState().getConversationState('conv-1')
+      expect(cs.isStreaming).toBe(false)
+      expect(cs.isWaitingForAI).toBe(false)
+    })
+
     it('resending replaces the original user message and its branch', async () => {
       patchConv('conv-1', { messages: turn() })
       invokeMock.mockResolvedValue(createMockMessage('u2b', 'q2 again'))

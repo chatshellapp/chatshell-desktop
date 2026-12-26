@@ -43,6 +43,7 @@ export function ChatView() {
     hasStreamingData,
     failedTurn,
     runOutcomes,
+    continueTargetId,
     attachmentStatus,
     attachmentRefreshKey,
     urlStatuses,
@@ -130,6 +131,7 @@ export function ChatView() {
     handleRevert,
     handleDeleteFromHere,
     handleRegenerate,
+    handleContinue,
     handleFork,
     handleExportAll,
     handleExportConversation,
@@ -278,6 +280,7 @@ export function ChatView() {
               urlStatuses={urlStatuses}
               failedTurn={failedTurn}
               runOutcomes={runOutcomes}
+              continueTargetId={continueTargetId}
               isStreaming={isStreaming}
               isLoadingOlder={isLoadingOlder || (hasOlderMessages && messages.length === 0)}
               revealAll={revealAll}
@@ -291,6 +294,7 @@ export function ChatView() {
               onRevert={handleRevert}
               onDeleteFromHere={handleDeleteFromHere}
               onRegenerate={handleRegenerate}
+              onContinue={handleContinue}
               onFork={handleFork}
               onExportAll={handleExportAll}
               onExportConversation={handleExportConversation}

@@ -285,7 +285,13 @@
     "stoppedBeforeResponse": "Stopped before a response",
     "showPreviousReply": "Show previous reply",
     "runFailed": "Run failed",
-    "runStopped": "Stopped"
+    "interrupted": "Interrupted",
+    "interruptedDetail": "The app was closed before the reply finished.",
+    "connectionLost": "Connection lost",
+    "connectionLostDetail": "The connection dropped before the reply finished.",
+    "runStopped": "Stopped",
+    "runLimited": "Hit the output limit",
+    "continue": "Continue"
   },
   "jumpToLatest": "Jump to latest",
   "welcome": {

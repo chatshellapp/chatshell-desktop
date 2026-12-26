@@ -39,8 +39,25 @@ export interface FailedTurn {
 // How a saved reply's run ended when it did not complete normally
 // (partial output kept). Session-only.
 export interface RunOutcome {
-  kind: 'failed' | 'stopped'
+  /** `limited`: the last model call stopped at its output token limit. */
+  kind: 'failed' | 'stopped' | 'limited'
   error?: string
+  /** Why a failed run broke off, when that is known: the app was closed or
+   * killed mid-reply (`interrupted`), or the connection dropped
+   * (`connection`). Shown in plain words instead of the error text. */
+  reason?: 'interrupted' | 'connection'
+}
+
+const SAVED_OUTCOMES: Record<string, RunOutcome> = {
+  interrupted: Object.freeze({ kind: 'failed', reason: 'interrupted' }),
+  output_limited: Object.freeze({ kind: 'limited' }),
+  stopped: Object.freeze({ kind: 'stopped' }),
+}
+
+/** How a saved reply's turn ended (`Message.outcome`) as a footer outcome.
+ * Returns shared objects, so memoized rows keep their identity. */
+export function runOutcomeOfMessage(outcome: string | undefined): RunOutcome | undefined {
+  return outcome && Object.hasOwn(SAVED_OUTCOMES, outcome) ? SAVED_OUTCOMES[outcome] : undefined
 }
 
 // Per-conversation state
@@ -91,6 +108,9 @@ export interface ConversationState {
   stopRequested: boolean
   // The reply the current regenerate replaces (restored if it fails empty)
   regenerateTargetId: string | null
+  // The cut-off reply the current continuation streams into: it shows the
+  // live run in place of the separate streaming row
+  continueTargetId: string | null
   // Track streaming tool calls (MCP): { toolCallId: StreamingToolCall }
   streamingToolCalls: Record<string, StreamingToolCall>
   // Track streaming generated images (base64 data URLs)
@@ -141,6 +161,7 @@ export const createDefaultConversationState = (): ConversationState => ({
   runOutcomes: {},
   stopRequested: false,
   regenerateTargetId: null,
+  continueTargetId: null,
   streamingToolCalls: {},
   streamingImages: [],
   pendingMessages: [],
@@ -307,6 +328,19 @@ export interface MessageStoreCrudActions {
     useProviderDefaults?: boolean,
     disableTools?: boolean
   ) => Promise<void>
+  // Continue a cut-off reply in place: the new output is appended to it.
+  continueMessage: (
+    conversationId: string,
+    messageId: string,
+    provider: string,
+    model: string,
+    apiKey?: string,
+    baseUrl?: string,
+    apiStyle?: string,
+    modelDbId?: string,
+    assistantDbId?: string,
+    contextMessageCount?: number | null
+  ) => Promise<void>
   // Switch the active branch to the one containing the message.
   setActiveBranch: (conversationId: string, messageId: string) => Promise<void>
   // Re-fetch sibling variant groups without reloading the message window.
@@ -325,6 +359,7 @@ export interface MessageStoreCrudActions {
   failTurn: (conversationId: string, kind: FailedTurn['kind'], error: string | null) => void
   // Add a reply finished with a non-normal outcome
   setRunOutcome: (conversationId: string, messageId: string, outcome: RunOutcome) => void
+  clearRunOutcome: (conversationId: string, messageId: string) => void
   // Remove the failed turn and resume the send queue
   dismissFailedTurn: (conversationId: string) => void
   // Reload the window onto the restored previous reply and dismiss

@@ -403,6 +403,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
           convState.failedTurn = null
           convState.stopRequested = false
           convState.regenerateTargetId = null
+          convState.continueTargetId = null
         }
       })
 
@@ -784,6 +785,67 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
     }
   },
 
+  // Continue a cut-off reply. The reply stays in the window and shows the
+  // live run in place (continueTargetId): the new text carries on its text
+  // as it arrives, and chat-complete replaces it with the merged reply.
+  continueMessage: async (
+    conversationId: string,
+    messageId: string,
+    provider: string,
+    model: string,
+    apiKey?: string,
+    baseUrl?: string,
+    apiStyle?: string,
+    modelDbId?: string,
+    assistantDbId?: string,
+    contextMessageCount?: number | null
+  ) => {
+    get().getConversationState(conversationId)
+    set((draft) => {
+      const convState = draft.conversationStates[conversationId]
+      if (convState) {
+        convState.isStreaming = true
+        convState.isWaitingForAI = true
+        convState.waitingSince = Date.now()
+        convState.respondingSince = null
+        convState.preparing = null
+        convState.streamingContent = ''
+        convState.streamingReasoningContent = ''
+        convState.streamingToolCalls = {}
+        convState.failedTurn = null
+        convState.stopRequested = false
+        convState.continueTargetId = messageId
+        delete convState.runOutcomes[messageId]
+      }
+    })
+
+    try {
+      await invoke('continue_message', {
+        conversationId,
+        messageId,
+        provider,
+        model,
+        apiKey,
+        baseUrl,
+        apiStyle,
+        modelDbId,
+        assistantDbId,
+        contextMessageCount,
+      })
+    } catch (error) {
+      logger.error('Failed to continue message:', error)
+      set((draft) => {
+        const convState = draft.conversationStates[conversationId]
+        if (convState) {
+          convState.isStreaming = false
+          convState.isWaitingForAI = false
+          convState.continueTargetId = null
+        }
+      })
+      throw error
+    }
+  },
+
   addMessage: (conversationId: string, message: Message) => {
     logger.info('[messageStore] Adding message to conversation:', conversationId)
     get().getConversationState(conversationId) // Ensure state exists
@@ -840,6 +902,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
       if (convState) {
         convState.failedTurn = { kind, error, previousReplyId }
         convState.regenerateTargetId = null
+        convState.continueTargetId = null
         convState.stopRequested = false
         convState.isStreaming = false
         convState.isWaitingForAI = false
@@ -867,6 +930,15 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
       const convState = draft.conversationStates[conversationId]
       if (convState) {
         convState.runOutcomes[messageId] = outcome
+      }
+    })
+  },
+
+  clearRunOutcome: (conversationId: string, messageId: string) => {
+    set((draft) => {
+      const convState = draft.conversationStates[conversationId]
+      if (convState) {
+        delete convState.runOutcomes[messageId]
       }
     })
   },
@@ -900,6 +972,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
         convState.streamingReasoningContent = ''
         convState.isStreaming = false
         convState.isWaitingForAI = false
+        convState.continueTargetId = null
         convState.attachmentStatus = 'idle'
         convState.pendingMessages = []
       }

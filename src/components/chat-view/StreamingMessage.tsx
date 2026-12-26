@@ -1,21 +1,19 @@
 import { useState, useMemo } from 'react'
-import { useStreamingState } from './hooks/useStreamingState'
+import { useLiveRun } from './hooks/useLiveRun'
 import { ChatMessage } from '@/components/chat-message'
 import { CitationSourcesContext } from '@/components/markdown-content'
-import { citationSources } from '@/lib/citations'
 import {
   AttachmentPreview,
   ImageLightbox,
   type ImageAttachmentData,
 } from '@/components/attachment-preview'
-import { parseThinkingContent } from '@/lib/utils'
 import { liveRunFoldKey } from '@/stores/runFoldStore'
 import type { Message, UrlStatus } from '@/types'
 import type { MessageResources } from '@/types/message-resources'
 import { CHAT_CONFIG } from './utils'
 import type { DisplayInfo } from './hooks'
 import { useTranslation } from 'react-i18next'
-import { ProcessGroup, type ProcessStepItem } from './ProcessGroup'
+import { ProcessGroup } from './ProcessGroup'
 
 interface StreamingMessageProps {
   conversationId: string
@@ -43,38 +41,20 @@ export function StreamingMessage({
 }: StreamingMessageProps) {
   const { t } = useTranslation('chat')
   const {
-    streamingContent,
-    streamingReasoningContent,
-    isReasoningActive,
-    isWaitingForAI,
-    waitingSince,
-    respondingSince,
-    preparing,
+    processSteps,
+    finalContent,
+    isWritingText,
     isStreaming,
-    streamingToolCalls,
+    isWaitingForAI,
+    startedAt,
+    preparing,
     streamingImages,
-  } = useStreamingState(conversationId)
+    citations,
+  } = useLiveRun(conversationId)
   const info = getDisplayInfo()
-
-  // Parse thinking content from streaming output (XML tags like <think>)
-  const parsedStreaming = isWaitingForAI
-    ? { content: '', thinkingContent: null, isThinkingInProgress: false }
-    : parseThinkingContent(streamingContent)
-
-  // Combine API-provided reasoning (GPT-5, Gemini) with XML-parsed thinking
-  // API reasoning takes precedence as it's the native format for reasoning models
-  const combinedThinkingContent = streamingReasoningContent || parsedStreaming.thinkingContent
-  // API reasoning has no closing tag: it is over once answer text (or a tool
-  // call) starts arriving. isReasoningActive stays set for the whole stream.
-  const answerStarted = parsedStreaming.content.trim().length > 0
-  const isThinkingInProgress =
-    isStreaming &&
-    (streamingReasoningContent ? !answerStarted : parsedStreaming.isThinkingInProgress)
 
   // Get resources for the last user message (passed in by the parent; the
   // parent already searched the low-frequency messages window)
-
-  // Build headerContent with contexts, steps, and thinking preview
   const lastUserResources = lastUserMessage
     ? messageResources[lastUserMessage.id] || {
         attachments: [],
@@ -88,161 +68,6 @@ export function StreamingMessage({
   // Search decisions stored with earlier messages
   const searchDecisionSteps = lastUserResources.steps.filter((s) => s.type === 'search_decision')
 
-  const hasStreamingToolCalls = Object.keys(streamingToolCalls).length > 0
-
-  // Show thinking when reasoning has actually started (received first reasoning chunk)
-  // This provides visual feedback that reasoning models (GPT-5, o1, etc.) are actively thinking
-  const showThinkingPlaceholder = isReasoningActive
-
-  // Sort tool calls by order for proper display
-  const sortedToolCalls = Object.values(streamingToolCalls).sort((a, b) => a.order - b.order)
-  const citations = useMemo(
-    () => citationSources(Object.values(streamingToolCalls)),
-    [streamingToolCalls]
-  )
-
-  // Check if we have interleaved content (tool calls with content or reasoning before them)
-  const hasInterleavedContent =
-    hasStreamingToolCalls &&
-    sortedToolCalls.some(
-      (tc) =>
-        (tc.contentBefore && tc.contentBefore.length > 0) ||
-        (tc.reasoningBefore && tc.reasoningBefore.length > 0)
-    )
-
-  // Calculate the content to display after all tool calls
-  let finalContent = parsedStreaming.content
-  if (hasInterleavedContent && sortedToolCalls.length > 0) {
-    const lastToolCall = sortedToolCalls[sortedToolCalls.length - 1]
-    const lastContentLength = lastToolCall.contentBefore?.length || 0
-    if (streamingContent.length > lastContentLength) {
-      const rawSegment = streamingContent.slice(lastContentLength)
-      const parsed = parseThinkingContent(rawSegment)
-      finalContent = parsed.content
-    } else {
-      finalContent = ''
-    }
-  }
-
-  // Process steps in display order: thinking, tool calls, and text between
-  // tool calls. They form the live process group; the answer after the last
-  // tool call renders outside it.
-  const processSteps: ProcessStepItem[] = []
-  const toolIsLive = (status: string) =>
-    isStreaming && (status === 'running' || status === 'pending')
-
-  if (hasInterleavedContent) {
-    for (let index = 0; index < sortedToolCalls.length; index++) {
-      const toolCall = sortedToolCalls[index]
-
-      // API reasoning that arrived since the previous tool call
-      let reasoningSegment = ''
-      if (index === 0) {
-        reasoningSegment = toolCall.reasoningBefore || ''
-      } else {
-        const prevReasoningLength = sortedToolCalls[index - 1].reasoningBefore?.length || 0
-        if ((toolCall.reasoningBefore?.length || 0) > prevReasoningLength) {
-          reasoningSegment = (toolCall.reasoningBefore || '').slice(prevReasoningLength)
-        }
-      }
-
-      // Text since the previous tool call, with any XML thinking extracted
-      let contentSegment = ''
-      let xmlThinkingSegment: string | null = null
-      const prevContentLength =
-        index === 0 ? 0 : sortedToolCalls[index - 1].contentBefore?.length || 0
-      const currentContentLength = toolCall.contentBefore?.length || 0
-      if (currentContentLength > prevContentLength) {
-        const rawSegment = (toolCall.contentBefore || '').slice(prevContentLength)
-        const parsed = parseThinkingContent(rawSegment)
-        contentSegment = parsed.content
-        xmlThinkingSegment = parsed.thinkingContent
-      }
-
-      // Chronological order within the gap since the previous tool call:
-      // the thinking, then the text, then this call. Attaching the
-      // thinking to the call moved it below text it came before.
-      const thinkingParts = [reasoningSegment, xmlThinkingSegment].filter(
-        (p): p is string => !!p && p.trim().length > 0
-      )
-      if (thinkingParts.length > 0) {
-        processSteps.push({
-          kind: 'thinking',
-          id: `thinking-${index}`,
-          content: thinkingParts.join('\n\n'),
-          active: false,
-        })
-      }
-      if (contentSegment.trim()) {
-        processSteps.push({ kind: 'content', id: `content-${index}`, content: contentSegment })
-      }
-      processSteps.push({
-        kind: 'tool',
-        id: toolCall.id,
-        toolCall,
-        streaming: toolIsLive(toolCall.status),
-      })
-    }
-
-    // Reasoning/thinking after the last tool call
-    const lastToolCall = sortedToolCalls[sortedToolCalls.length - 1]
-    const lastReasoningLength = lastToolCall?.reasoningBefore?.length || 0
-    if (streamingReasoningContent.length > lastReasoningLength) {
-      const remainingReasoning = streamingReasoningContent.slice(lastReasoningLength)
-      if (remainingReasoning.trim()) {
-        processSteps.push({
-          kind: 'thinking',
-          id: 'remaining-api-reasoning',
-          content: remainingReasoning,
-          active: isStreaming && !finalContent.trim(),
-        })
-      }
-    }
-    const lastContentLength = lastToolCall?.contentBefore?.length || 0
-    if (streamingContent.length > lastContentLength) {
-      const parsed = parseThinkingContent(streamingContent.slice(lastContentLength))
-      if (parsed.thinkingContent?.trim()) {
-        processSteps.push({
-          kind: 'thinking',
-          id: 'remaining-xml-thinking',
-          content: parsed.thinkingContent,
-          active: parsed.isThinkingInProgress,
-        })
-      }
-    }
-  } else {
-    // The thinking step appears with the first reasoning event.
-    if (showThinkingPlaceholder || combinedThinkingContent) {
-      processSteps.push({
-        kind: 'thinking',
-        id: 'thinking',
-        content: combinedThinkingContent || '',
-        active:
-          !hasStreamingToolCalls &&
-          ((showThinkingPlaceholder && !answerStarted) || isThinkingInProgress),
-      })
-    }
-    for (const toolCall of sortedToolCalls) {
-      processSteps.push({
-        kind: 'tool',
-        id: toolCall.id,
-        toolCall,
-        streaming: toolIsLive(toolCall.status),
-      })
-    }
-  }
-
-  // The bottom spinner marks where text arrives: shown only while the model
-  // writes text, hidden while it thinks or a tool call is pending or
-  // running (the step line shows that activity, and the header spinner
-  // shows the turn runs).
-  const isWritingText =
-    !isWaitingForAI &&
-    !processSteps.some(
-      (step) =>
-        (step.kind === 'thinking' && step.active) || (step.kind === 'tool' && step.streaming)
-    )
-
   // The turn header is the first line from submit on: the pre-token
   // spinner alone, then "Thinking/Working for X seconds" on the same
   // line, so nothing above the reply disappears.
@@ -252,9 +77,7 @@ export function StreamingMessage({
         foldKey={liveRunFoldKey(conversationId)}
         live={isStreaming || isWaitingForAI}
         waiting={isWaitingForAI}
-        // The running time counts from the first response event, not
-        // from submit: the wait shows the spinner alone
-        startedAt={respondingSince ?? waitingSince ?? undefined}
+        startedAt={startedAt}
         hasAnswer={finalContent.trim().length > 0 || streamingImages.length > 0}
         steps={processSteps}
         preparing={preparing}
@@ -274,10 +97,7 @@ export function StreamingMessage({
     </div>
   )
 
-  // Content is shown once the model has responded
-  const showContent = !isWaitingForAI
-
-  const contentWithImages = showContent ? finalContent : ''
+  const contentWithImages = finalContent
 
   const streamingImageData: ImageAttachmentData[] = useMemo(
     () =>

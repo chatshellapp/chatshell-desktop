@@ -44,6 +44,7 @@ export function useConversationState() {
   const urlStatuses = useMessageStore((state) => conv(state)?.urlStatuses ?? EMPTY_URL_STATUSES)
   const failedTurn = useMessageStore((state) => conv(state)?.failedTurn ?? null)
   const runOutcomes = useMessageStore((state) => conv(state)?.runOutcomes ?? EMPTY_RUN_OUTCOMES)
+  const continueTargetId = useMessageStore((state) => conv(state)?.continueTargetId ?? null)
   const pendingMessages = useMessageStore(
     (state) => conv(state)?.pendingMessages ?? EMPTY_PENDING_MESSAGES
   )
@@ -94,6 +95,7 @@ export function useConversationState() {
     hasStreamingData,
     failedTurn,
     runOutcomes,
+    continueTargetId,
 
     // Attachment state
     attachmentStatus,

@@ -70,6 +70,9 @@ struct AgentStreamContext {
     row_ids: RowIds,
     /// Where the conversation's reasoning level goes, when one is sent.
     reasoning: Option<ReasoningTarget>,
+    /// The cut-off reply this turn continues: the turn appends to it
+    /// instead of writing a new reply.
+    continue_reply_id: Option<String>,
 }
 
 /// Handle streaming using the agent-based approach
@@ -95,6 +98,7 @@ pub(crate) async fn handle_agent_streaming(
     assistant_db_id: Option<String>,
     disable_tools: bool,
     stored_images: Vec<StoredImage>,
+    continue_reply_id: Option<String>,
 ) {
     tracing::info!(
         "✅ [agent_streaming] Using {} provider with agent API",
@@ -898,6 +902,7 @@ pub(crate) async fn handle_agent_streaming(
             mcp_tool_name_to_server_name,
             row_ids,
             reasoning,
+            continue_reply_id,
         },
     )
     .await;
@@ -932,6 +937,7 @@ async fn run_agent_stream<R: tauri::Runtime>(
         mcp_tool_name_to_server_name,
         row_ids,
         reasoning,
+        continue_reply_id,
     } = ctx;
 
     // Strip images if model does not support vision. The current turn's
@@ -1003,23 +1009,43 @@ async fn run_agent_stream<R: tauri::Runtime>(
     } else {
         ("assistant".to_string(), None)
     };
-    let reply_id = uuid::Uuid::now_v7().to_string();
-    state_clone
-        .streaming_replies
-        .write()
-        .await
-        .insert(reply_id.clone());
-    let recorder = TurnRecorder::new_reply(
-        (*state_clone.db).clone(),
-        NewReply {
-            id: reply_id.clone(),
-            conversation_id: conversation_id_clone.clone(),
-            parent_id: user_message_id.clone(),
-            sender_type,
-            sender_id,
+    // A continuation appends to the cut-off reply it continues.
+    let continued = match &continue_reply_id {
+        Some(id) => match TurnRecorder::continuing((*state_clone.db).clone(), id.clone()).await {
+            Ok(recorder) => Some((id.clone(), recorder)),
+            Err(e) => {
+                tracing::error!("❌ [agent_streaming] Cannot continue {id}: {e:#}");
+                None
+            }
         },
-    )
-    .with_row_ids(row_ids.clone());
+        None => None,
+    };
+    // A new reply stays out of message lists until `chat-complete` delivers
+    // it saved; a continued reply is already shown and stays shown, the
+    // continuation streaming into it.
+    let (reply_id, recorder) = match continued {
+        Some(continued) => continued,
+        None => {
+            let reply_id = uuid::Uuid::now_v7().to_string();
+            let recorder = TurnRecorder::new_reply(
+                (*state_clone.db).clone(),
+                NewReply {
+                    id: reply_id.clone(),
+                    conversation_id: conversation_id_clone.clone(),
+                    parent_id: user_message_id.clone(),
+                    sender_type,
+                    sender_id,
+                },
+            );
+            state_clone
+                .streaming_replies
+                .write()
+                .await
+                .insert(reply_id.clone());
+            (reply_id, recorder)
+        }
+    };
+    let recorder = recorder.with_row_ids(row_ids.clone());
 
     // MCP calls are recorded and shown as `mcp__<server>__<tool>` with the
     // tool's own arguments.
@@ -1318,10 +1344,15 @@ async fn run_agent_stream<R: tauri::Runtime>(
     );
 
     // Notify frontend that streaming is complete
+    // A dropped connection reads as such, not as the transport's error text.
+    let connection_lost = stream_failure
+        .as_deref()
+        .is_some_and(chatshell_agent_core::conversation::is_connection_error);
     let completion_payload = serde_json::json!({
         "conversation_id": conversation_id_clone,
         "message": assistant_message,
         "error": stream_failure,
+        "connection_lost": connection_lost,
     });
     let _ = app.emit("chat-complete", completion_payload);
 
@@ -1728,6 +1759,7 @@ mod tests {
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             row_ids: Default::default(),
             reasoning: None,
+            continue_reply_id: None,
         }
     }
 
@@ -2445,6 +2477,7 @@ mod tests {
             false,
             None,
             None,
+            None,
         )
         .await;
 
@@ -2489,6 +2522,7 @@ mod tests {
             mcp_tool_name_to_server_name: Arc::new(HashMap::new()),
             row_ids: Default::default(),
             reasoning: None,
+            continue_reply_id: None,
         };
         run_pipeline(
             &app,
