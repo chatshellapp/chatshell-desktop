@@ -53,7 +53,7 @@ const SAVED_OUTCOMES: Record<string, RunOutcome> = {
 /** How a saved reply's turn ended (`Message.outcome`) as a footer outcome.
  * Returns shared objects, so memoized rows keep their identity. */
 export function runOutcomeOfMessage(outcome: string | undefined): RunOutcome | undefined {
-  return outcome ? SAVED_OUTCOMES[outcome] : undefined
+  return outcome && Object.hasOwn(SAVED_OUTCOMES, outcome) ? SAVED_OUTCOMES[outcome] : undefined
 }
 
 // Per-conversation state
