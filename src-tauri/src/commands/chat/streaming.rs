@@ -502,11 +502,10 @@ pub(crate) async fn handle_agent_streaming(
     // PowerShell, jailed or not. The model is told which one it is.
     let (shell_profile, shell_info) = if bash_enabled {
         tokio::task::spawn_blocking(move || {
-            let (profile, notes) = crate::llm::permission::configured_shell();
-            let info = profile
-                .as_ref()
-                .map(|profile| crate::llm::permission::describe_shell(profile, sandboxed, notes));
-            (profile, info)
+            chatshell_agent_core::shell_settings::turn_shell(
+                crate::llm::permission::bash_env_store(),
+                sandboxed,
+            )
         })
         .await
         .unwrap_or_default()
@@ -622,23 +621,18 @@ pub(crate) async fn handle_agent_streaming(
         // The device's environment policy: the user's environment minus the
         // hijack/own-name filter (default), or the strict allowlist. An
         // unreadable config falls back to the default.
-        let env_config = crate::llm::permission::bash_env_store()
-            .and_then(|store| match store.load() {
-                Ok(config) => Some(config),
-                Err(e) => {
-                    tracing::warn!("⚠️ [agent_streaming] Bash environment unreadable: {e:#}");
-                    None
-                }
-            })
-            .unwrap_or_default();
-        // Capture again if a start-up file changed since the last capture
-        // (or, on Windows, the profile options changed). New sessions only.
-        let options = crate::commands::capture_options(&env_config, shell_profile.as_ref());
-        let _ = tokio::task::spawn_blocking(move || {
-            chatshell_agent_core::login_env::refresh_if_stale(&options)
+        // The device's environment policy, capturing the login environment
+        // again first if a start-up file changed. New sessions only.
+        let shell = shell_profile.clone();
+        let policy = tokio::task::spawn_blocking(move || {
+            chatshell_agent_core::shell_settings::turn_environment(
+                crate::llm::permission::bash_env_store(),
+                shell.as_ref(),
+            )
         })
-        .await;
-        config = config.with_bash_env_policy(env_config.policy());
+        .await
+        .unwrap_or_else(|_| chatshell_agent_core::shell_env::EnvPolicy::inherited());
+        config = config.with_bash_env_policy(policy);
 
         if let Some(scratch_dir) = scratch_dir.filter(|_| sandboxed) {
             tracing::info!(
@@ -1228,17 +1222,18 @@ async fn run_agent_stream<R: tauri::Runtime>(
     // How the turn ended. A stop is not a failure; a stream error or an
     // output cut short is carried to the frontend with the saved reply.
     let was_cancelled = cancel_token.is_cancelled();
-    let stream_failure = match &outcome {
+    let output_limited =
+        matches!(&outcome, Ok(result) if !result.cancelled && result.output_limited);
+    let run_error = match &outcome {
         Ok(result) if result.cancelled => None,
-        Ok(result) => result.interrupted.clone().or_else(|| {
-            result
-                .output_limited
-                .then(|| crate::llm::agent_streaming::OUTPUT_LIMIT_REACHED.to_string())
-        }),
+        Ok(result) => result.interrupted.clone(),
         Err(_) if was_cancelled => None,
         Err(chatshell_agent_core::types::AgentError::Provider(message)) => Some(message.clone()),
         Err(error) => Some(error.to_string()),
     };
+    let stream_failure = run_error.clone().or_else(|| {
+        output_limited.then(|| crate::llm::agent_streaming::OUTPUT_LIMIT_REACHED.to_string())
+    });
     let content_chars = outcome.as_ref().map(|r| r.content.len()).unwrap_or(0);
     if was_cancelled {
         tracing::info!("🛑 [agent_streaming] Cancelled. Content: {content_chars} chars");
@@ -1344,15 +1339,22 @@ async fn run_agent_stream<R: tauri::Runtime>(
     );
 
     // Notify frontend that streaming is complete
-    // A dropped connection reads as such, not as the transport's error text.
-    let connection_lost = stream_failure
-        .as_deref()
-        .is_some_and(chatshell_agent_core::conversation::is_connection_error);
+    // How the run ended, ranked by the core: a dropped connection reads as
+    // such, not as the transport's error text.
+    let ending = chatshell_agent_core::conversation::run_ending::RunEnding::classify(
+        &chatshell_agent_core::conversation::run_ending::RunEndFacts {
+            stopped: was_cancelled,
+            error: run_error,
+            has_output: true,
+            output_limited,
+            ..Default::default()
+        },
+    );
     let completion_payload = serde_json::json!({
         "conversation_id": conversation_id_clone,
         "message": assistant_message,
         "error": stream_failure,
-        "connection_lost": connection_lost,
+        "ending": ending,
     });
     let _ = app.emit("chat-complete", completion_payload);
 

@@ -470,16 +470,36 @@ describe('useChatEvents', () => {
       emit('chat-complete', {
         conversation_id: CONV,
         message: makeMessage('msg-1', 'partial'),
-        error: 'connection reset',
+        error: 'HTTP 500',
+        ending: { kind: 'error', error: 'HTTP 500' },
       })
       await settle()
 
       expect(convState().messages).toEqual([makeMessage('msg-1', 'partial')])
       expect(convState().runOutcomes['msg-1']).toEqual({
         kind: 'failed',
-        error: 'connection reset',
+        error: 'HTTP 500',
       })
       expect(convState().failedTurn).toBeNull()
+    })
+
+    it('names a dropped connection the core recognized', async () => {
+      beginStreaming()
+      setupHook()
+
+      emit('chat-complete', {
+        conversation_id: CONV,
+        message: makeMessage('msg-1', 'partial'),
+        error: 'connection reset',
+        ending: { kind: 'connection_lost' },
+      })
+      await settle()
+
+      expect(convState().runOutcomes['msg-1']).toEqual({
+        kind: 'failed',
+        error: 'connection reset',
+        reason: 'connection',
+      })
     })
 
     it('marks a partial reply saved after a stop, then resets the stop flag', async () => {

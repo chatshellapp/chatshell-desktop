@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { runOutcomeOfMessage } from '@/stores/message/types'
+import { runOutcomeOfEnding, runOutcomeOfMessage } from '@/stores/message/types'
 
 describe('runOutcomeOfMessage', () => {
   it('maps the endings a reply can be continued from', () => {
@@ -15,5 +15,28 @@ describe('runOutcomeOfMessage', () => {
     expect(runOutcomeOfMessage('running')).toBeUndefined()
     expect(runOutcomeOfMessage(undefined)).toBeUndefined()
     expect(runOutcomeOfMessage('constructor')).toBeUndefined()
+  })
+})
+
+describe('runOutcomeOfEnding', () => {
+  it('maps the core ending of a live run to a footer outcome', () => {
+    expect(runOutcomeOfEnding({ kind: 'stopped' }, 'ignored')).toEqual({ kind: 'stopped' })
+    expect(runOutcomeOfEnding({ kind: 'connection_lost' }, 'reset')).toEqual({
+      kind: 'failed',
+      error: 'reset',
+      reason: 'connection',
+    })
+    expect(runOutcomeOfEnding({ kind: 'output_limit_reached' }, 'cut off')).toEqual({
+      kind: 'limited',
+      error: 'cut off',
+    })
+    expect(runOutcomeOfEnding({ kind: 'error', error: 'HTTP 500' }, 'HTTP 500')).toEqual({
+      kind: 'failed',
+      error: 'HTTP 500',
+    })
+    expect(runOutcomeOfEnding({ kind: 'interrupted' })).toEqual({
+      kind: 'failed',
+      reason: 'interrupted',
+    })
   })
 })

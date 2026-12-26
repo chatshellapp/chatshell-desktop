@@ -4,8 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { useMessageStore } from '@/stores/message'
 import { useRunFoldStore } from '@/stores/runFoldStore'
 import { useProcessTimingStore } from '@/stores/processTimingStore'
+import { runOutcomeOfEnding } from '@/stores/message/types'
 import type { Message, MessageResources } from '@/types'
+import type { RunEnding } from '@/types/generated/RunEnding'
 import { primeMessageResources } from '@/lib/primed-message-resources'
+import { considerAutoContinue } from '@/lib/auto-continue'
 import { toast } from 'sonner'
 import { logger } from '@/lib/logger'
 
@@ -30,7 +33,7 @@ export function useChatHandlers() {
       convId: string,
       message: Message | null,
       error?: string | null,
-      connectionLost?: boolean
+      ending?: RunEnding | null
     ) => {
       logger.info('[useChatEvents] handleChatComplete called', { conversation: convId, message })
       if (message) {
@@ -56,15 +59,9 @@ export function useChatHandlers() {
         // A reply that kept partial output after a failure or a stop gets a
         // session outcome carrying the error; the saved row records only how
         // it ended (`outcome`), which shows after a reload.
-        if (error) {
-          store.setRunOutcome(
-            convId,
-            message.id,
-            connectionLost
-              ? { kind: 'failed', error, reason: 'connection' }
-              : { kind: 'failed', error }
-          )
-        } else if (stopRequested) {
+        if (ending && ending.kind !== 'stopped') {
+          store.setRunOutcome(convId, message.id, runOutcomeOfEnding(ending, error))
+        } else if (ending || stopRequested) {
           store.setRunOutcome(convId, message.id, { kind: 'stopped' })
         } else {
           store.clearRunOutcome(convId, message.id)
@@ -98,6 +95,10 @@ export function useChatHandlers() {
       // regenerate): refresh the navigator's sibling groups. Fire-and-forget.
       void store.refreshSiblingGroups(convId)
       store.processNextPendingMessage(convId)
+      // A reply cut off by a dropped connection may continue by itself
+      if (message && ending && ending.kind !== 'stopped') {
+        void considerAutoContinue(convId, message.id, ending)
+      }
     },
     []
   )

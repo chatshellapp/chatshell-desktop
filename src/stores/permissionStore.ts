@@ -4,6 +4,8 @@
 // effect on another).
 
 import { create } from 'zustand'
+import type { RuleKind } from '@/types/generated/RuleKind'
+import type { SavedRule } from '@/types/generated/SavedRule'
 
 export type PermissionTier = 'read' | 'write' | 'exec'
 
@@ -61,22 +63,12 @@ export interface PermissionRequest {
   rules?: PermissionRuleProposals | null
 }
 
-/** What a saved command rule grants or refuses; mirrors the backend RuleKind. */
-export type SavedRuleKind = 'network' | 'write' | 'deny'
+/** What a saved command rule grants or refuses (core `cli_rules::RuleKind`). */
+export type SavedRuleKind = RuleKind
 
-/** A saved command rule (Settings > Shell > Saved rules); mirrors the
- * backend SavedRule. `id` and `createdAt` are assigned by the store. */
-export interface SavedRule {
-  id: string
-  kind: SavedRuleKind
-  /** Command words the rule matches, e.g. ["gh", "pr"]. */
-  prefix: string[]
-  /** Network rules for general-purpose clients: the destination host. */
-  host?: string | null
-  /** Write rules: the folder; deny rules: a path instead of a prefix. */
-  path?: string | null
-  createdAt: number
-}
+/** A saved command rule (Settings > Shell > Saved rules), generated from
+ * core `cli_rules::SavedRule`. `id` and `createdAt` are assigned by the store. */
+export type { SavedRule }
 
 /** Rules a card offers to save: `allow` for "Always allow", `deny` for "Never". */
 export interface PermissionRuleProposals {

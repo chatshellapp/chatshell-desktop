@@ -294,8 +294,11 @@ export const MessageItem = memo(function MessageItem({
       state.conversationStates[message.conversation_id]?.siblingGroups[message.parent_id ?? '']
     return !siblings || siblings[0] === message.id
   })
+  // The runs' recorded time (summed over continuations) first
   const wallMs =
-    runTiming?.wallMs ?? savedWallMs(prevUserMessage?.created_at, message.created_at, isFirstReply)
+    message.duration_ms ??
+    runTiming?.wallMs ??
+    savedWallMs(prevUserMessage?.created_at, message.created_at, isFirstReply)
   const hasAssistantResources = contextsToShow.length > 0 || searchDecisionSteps.length > 0
 
   // Stable per-row callbacks so memo(ChatMessage) can bail out when this
@@ -387,7 +390,10 @@ export const MessageItem = memo(function MessageItem({
             foldKey={liveRunFoldKey(message.conversation_id)}
             live={live.isStreaming || live.isWaitingForAI}
             waiting={live.isWaitingForAI}
-            startedAt={live.startedAt}
+            // The reply's earlier runs count too: the time carries on
+            startedAt={
+              live.startedAt === undefined ? undefined : live.startedAt - (message.duration_ms ?? 0)
+            }
             preparing={live.preparing}
             hasAnswer={hasFinalAnswer}
             steps={processSteps}

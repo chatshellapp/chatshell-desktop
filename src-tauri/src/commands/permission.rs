@@ -115,102 +115,41 @@ pub async fn remove_cli_rule(id: String) -> Result<bool, String> {
     with_rule_store(move |store| store.remove(&id)).await
 }
 
-/// Bash environment settings for the Settings UI.
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BashEnvironmentView {
-    /// `inherited` (default) or `strict`.
-    pub mode: chatshell_agent_core::shell_env::EnvMode,
-    /// Strict mode: variables every command receives.
-    pub allowlist: Vec<String>,
-    /// Strict mode: extra variables passed on this device.
-    pub passthrough: Vec<String>,
-    /// Strict mode: suggested variables that are set but not passed yet.
-    pub suggestions: Vec<String>,
-    /// Inherited mode: number of variables commands receive.
-    pub passed_count: usize,
-    /// Inherited mode: variables present but never passed (they make
-    /// programs run code at start-up).
-    pub withheld: Vec<String>,
-    /// Names whose values are masked in command output (never the values).
-    pub masked: Vec<String>,
-    /// Do not run the shell's startup files to capture the environment.
-    pub skip_startup_files: bool,
-    /// Windows: import the Visual Studio developer environment.
-    pub vs_dev_shell: bool,
-    /// Last login-shell (or PowerShell) capture.
-    pub capture: chatshell_agent_core::login_env::CaptureStatus,
+// ---------------------------------------------------------------------------
+// Shell and its environment (core `shell_settings`)
+// ---------------------------------------------------------------------------
+
+use chatshell_agent_core::shell_settings::{self, EnvironmentView, ShellView};
+
+fn env_store() -> Result<&'static chatshell_agent_core::shell_env::BashEnvStore, String> {
+    crate::llm::permission::bash_env_store()
+        .ok_or_else(|| "Bash environment store is not initialized".to_string())
 }
 
-/// Capture options for `config` (Windows runs `shell`'s PowerShell).
-pub fn capture_options(
-    config: &chatshell_agent_core::shell_env::BashEnvConfig,
-    shell: Option<&chatshell_agent_core::shell_resolver::ShellProfile>,
-) -> chatshell_agent_core::login_env::CaptureOptions {
-    use chatshell_agent_core::shell_resolver::ShellProfile;
-    let powershell = match shell {
-        Some(ShellProfile::PowerShell { program, .. }) => Some(program.clone()),
-        _ => None,
-    };
-    chatshell_agent_core::login_env::CaptureOptions {
-        powershell,
-        skip_startup_files: config.skip_startup_files,
-        vs_dev_shell: config.vs_dev_shell,
-    }
-}
-
-fn bash_environment_view(
-    config: chatshell_agent_core::shell_env::BashEnvConfig,
-) -> BashEnvironmentView {
-    use chatshell_agent_core::{login_env, shell_env};
-    let source = login_env::source_env();
-    let env = config.policy().build(&source);
-    let lookup = |name: &str| shell_env::lookup_in(&source, name);
-    let suggestions = shell_env::suggestions(lookup)
-        .into_iter()
-        .filter(|name| !config.passthrough.contains(name))
-        .collect();
-    let mut masked = shell_env::secret_names(&env);
-    masked.sort();
-    BashEnvironmentView {
-        mode: config.mode,
-        // Platform list: Windows adds its process-startup variables.
-        allowlist: shell_env::allowlist()
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-        passthrough: config.passthrough.clone(),
-        suggestions,
-        passed_count: env.len(),
-        withheld: shell_env::withheld_names(&source),
-        masked,
-        skip_startup_files: config.skip_startup_files,
-        vs_dev_shell: config.vs_dev_shell,
-        capture: login_env::status(),
-    }
-}
-
-fn load_bash_env_config() -> Result<chatshell_agent_core::shell_env::BashEnvConfig, String> {
-    match crate::llm::permission::bash_env_store() {
-        Some(store) => store.load().map_err(|e| format!("{e:#}")),
-        None => Ok(Default::default()),
-    }
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Current bash environment settings of this device.
 #[tauri::command]
-pub async fn get_bash_environment() -> Result<BashEnvironmentView, String> {
-    Ok(bash_environment_view(load_bash_env_config()?))
+pub async fn get_bash_environment() -> Result<EnvironmentView, String> {
+    let config = shell_settings::load_config(crate::llm::permission::bash_env_store())
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(shell_settings::environment_view(&config))
 }
 
 /// Replace this device's passthrough list. Takes effect on the next bash
 /// command (the session restarts with the new environment).
 #[tauri::command]
-pub async fn set_bash_environment(passthrough: Vec<String>) -> Result<BashEnvironmentView, String> {
-    let store = crate::llm::permission::bash_env_store()
-        .ok_or_else(|| "Bash environment store is not initialized".to_string())?;
-    let saved = store.save(&passthrough).map_err(|e| format!("{e:#}"))?;
-    Ok(bash_environment_view(saved))
+pub async fn set_bash_environment(passthrough: Vec<String>) -> Result<EnvironmentView, String> {
+    let saved = env_store()?
+        .save(&passthrough)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(shell_settings::environment_view(&saved))
 }
 
 /// Change the environment mode and the capture options. New
@@ -220,47 +159,26 @@ pub async fn set_bash_environment_options(
     mode: chatshell_agent_core::shell_env::EnvMode,
     skip_startup_files: bool,
     vs_dev_shell: bool,
-) -> Result<BashEnvironmentView, String> {
-    let store = crate::llm::permission::bash_env_store()
-        .ok_or_else(|| "Bash environment store is not initialized".to_string())?;
-    let current = store.load().unwrap_or_default();
-    let saved = store
-        .save_config(&chatshell_agent_core::shell_env::BashEnvConfig {
-            mode,
-            skip_startup_files,
-            vs_dev_shell,
-            ..current
-        })
-        .map_err(|e| format!("{e:#}"))?;
-    Ok(bash_environment_view(saved))
-}
-
-/// The bash tool's shell on this device: what it resolved to and the
-/// user's choice.
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellView {
-    /// `None` when Windows has no usable PowerShell.
-    pub info: Option<chatshell_agent_core::shell_resolver::ShellInfo>,
-    pub choice: chatshell_agent_core::shell_resolver::ShellChoice,
+) -> Result<EnvironmentView, String> {
+    let saved = shell_settings::set_environment_options(
+        env_store()?,
+        mode,
+        skip_startup_files,
+        vs_dev_shell,
+    )
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(shell_settings::environment_view(&saved))
 }
 
 fn shell_view() -> ShellView {
     let sandboxed = crate::llm::permission::sandbox_backend().is_some();
-    let (profile, notes) = crate::llm::permission::configured_shell();
-    ShellView {
-        info: profile
-            .map(|profile| crate::llm::permission::describe_shell(&profile, sandboxed, notes)),
-        choice: crate::llm::permission::shell_choice(),
-    }
+    shell_settings::shell_view(crate::llm::permission::bash_env_store(), sandboxed)
 }
 
 /// The resolved shell (name, version, path, sandboxed) and the choice.
 #[tauri::command]
 pub async fn get_shell_profile() -> Result<ShellView, String> {
-    tokio::task::spawn_blocking(shell_view)
-        .await
-        .map_err(|e| e.to_string())
+    blocking(shell_view).await
 }
 
 /// Choose the bash tool's shell (Windows: the PowerShell edition or a
@@ -269,34 +187,16 @@ pub async fn get_shell_profile() -> Result<ShellView, String> {
 pub async fn set_shell_choice(
     choice: chatshell_agent_core::shell_resolver::ShellChoice,
 ) -> Result<ShellView, String> {
-    choice.validate().map_err(|e| e.to_string())?;
-    let store = crate::llm::permission::bash_env_store()
-        .ok_or_else(|| "Bash environment store is not initialized".to_string())?;
-    let current = store.load().unwrap_or_default();
-    store
-        .save_config(&chatshell_agent_core::shell_env::BashEnvConfig {
-            shell: choice,
-            ..current
-        })
-        .map_err(|e| format!("{e:#}"))?;
-    tokio::task::spawn_blocking(shell_view)
-        .await
-        .map_err(|e| e.to_string())
+    shell_settings::set_shell_choice(env_store()?, choice).map_err(|e| format!("{e:#}"))?;
+    blocking(shell_view).await
 }
 
 /// Capture the login-shell (or PowerShell) environment again now.
 #[tauri::command]
-pub async fn refresh_bash_environment() -> Result<BashEnvironmentView, String> {
-    let config = load_bash_env_config()?;
-    let view_config = config.clone();
-    tokio::task::spawn_blocking(move || {
-        let (shell, _) = crate::llm::permission::configured_shell();
-        let options = capture_options(&config, shell.as_ref());
-        chatshell_agent_core::login_env::refresh(&options)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(bash_environment_view(view_config))
+pub async fn refresh_bash_environment() -> Result<EnvironmentView, String> {
+    blocking(|| shell_settings::refresh_environment(crate::llm::permission::bash_env_store()))
+        .await?
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Whether this machine can run bash inside the OS sandbox (`auto` mode

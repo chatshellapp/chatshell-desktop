@@ -1,6 +1,7 @@
 import type { Message, Conversation, UserAttachment } from '@/types'
 import type { PreparingStep } from '@/hooks/chat-events/types'
 import type { Draft } from 'immer'
+import type { RunEnding } from '@/types/generated/RunEnding'
 
 // Streaming tool call (before saved to DB)
 export interface StreamingToolCall {
@@ -48,10 +49,31 @@ export interface RunOutcome {
   reason?: 'interrupted' | 'connection'
 }
 
+/** The footer outcome of a run ending ranked by the core
+ * (`conversation::run_ending`). `error` is the stream's error text, shown
+ * when no plain-words reason replaces it. */
+export function runOutcomeOfEnding(ending: RunEnding, error?: string | null): RunOutcome {
+  const withError = (outcome: RunOutcome): RunOutcome => (error ? { ...outcome, error } : outcome)
+  switch (ending.kind) {
+    case 'stopped':
+      return { kind: 'stopped' }
+    case 'output_limit_reached':
+      return withError({ kind: 'limited' })
+    case 'interrupted':
+      return withError({ kind: 'failed', reason: 'interrupted' })
+    case 'connection_lost':
+      return withError({ kind: 'failed', reason: 'connection' })
+    default:
+      return withError({ kind: 'failed' })
+  }
+}
+
+// The endings a saved reply carries (`messages.outcome`; core
+// `RunEnding::saved`).
 const SAVED_OUTCOMES: Record<string, RunOutcome> = {
-  interrupted: Object.freeze({ kind: 'failed', reason: 'interrupted' }),
-  output_limited: Object.freeze({ kind: 'limited' }),
-  stopped: Object.freeze({ kind: 'stopped' }),
+  interrupted: Object.freeze(runOutcomeOfEnding({ kind: 'interrupted' })),
+  output_limited: Object.freeze(runOutcomeOfEnding({ kind: 'output_limit_reached' })),
+  stopped: Object.freeze(runOutcomeOfEnding({ kind: 'stopped' })),
 }
 
 /** How a saved reply's turn ended (`Message.outcome`) as a footer outcome.

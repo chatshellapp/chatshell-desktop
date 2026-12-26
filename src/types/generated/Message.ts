@@ -18,4 +18,12 @@ parent_id?: string, sender_type: string, sender_id?: string, content: string, to
  * completed reply and for user messages. A cut-off reply can be
  * continued (see [`crate::request_history::continuation`]).
  */
-outcome?: string, };
+outcome?: string, 
+/**
+ * How long the runs that wrote this reply ran, in milliseconds, from
+ * each run's first event; a continuation adds its run to it. Saved as
+ * the reply is written, so a run the app did not live to finish keeps
+ * the time up to its last save. `None` for user messages and replies
+ * written before it was recorded.
+ */
+duration_ms?: number, };

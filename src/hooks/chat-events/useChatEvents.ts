@@ -150,7 +150,7 @@ export function useChatEvents() {
         event.payload.conversation_id,
         event.payload.message,
         event.payload.error,
-        event.payload.connection_lost
+        event.payload.ending
       )
     })
 

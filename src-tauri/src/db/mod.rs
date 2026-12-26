@@ -35,14 +35,17 @@ impl Deref for Database {
 
 #[cfg(test)]
 mod ts_bindings {
+    use chatshell_agent_core::cli_rules::SavedRule;
+    use chatshell_agent_core::conversation::run_ending::RunEnding;
     use chatshell_agent_core::model_capabilities::{CapabilitiesCacheInfo, ModelCapabilities};
     use chatshell_agent_core::store::{models, skill_file::SkillFile};
     use ts_rs::TS;
 
-    /// The store's models are defined in core; the frontend's generated
+    /// The store's models (and the run endings and saved command rules the
+    /// frontend shows) are defined in core; the frontend's generated
     /// types (`src/types/generated`, `TS_RS_EXPORT_DIR`) come from here.
     #[test]
-    fn export_store_models() {
+    fn export_bindings_store_models() {
         let config = ts_rs::Config::from_env();
         let results = [
             SkillFile::export_all(&config),
@@ -114,6 +117,8 @@ mod ts_bindings {
             models::UserAttachment::export_all(&config),
             ModelCapabilities::export_all(&config),
             CapabilitiesCacheInfo::export_all(&config),
+            RunEnding::export_all(&config),
+            SavedRule::export_all(&config),
         ];
         for result in results {
             result.expect("export TypeScript bindings");

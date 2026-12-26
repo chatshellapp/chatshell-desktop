@@ -55,6 +55,28 @@ vi.mock('@tauri-apps/api/event', () => ({
   emit: vi.fn(),
 }))
 
+// The prompts come from the core (tested there): a stand-in that names the
+// languages and the options it was asked for.
+vi.mock('@/lib/translation-prompts', async () => {
+  const { getEnglishName } = await import('@/lib/translationLanguages')
+  const named = (code: string, auto: string) => (code === 'auto' ? auto : getEnglishName(code))
+  return {
+    translationSystemPrompt: vi.fn(
+      async (source: string, target: string, formatMarkdown: boolean) =>
+        `Translate from ${named(source, 'the source language')} to ${named(target, '')}` +
+        (formatMarkdown ? '\n**Formatting:** lists and tables as a Markdown table' : '')
+    ),
+    translationContinuation: vi.fn(async (source: string, target: string, input: string) => {
+      const chars = Array.from(input)
+      const snippet = chars.slice(0, 30).join('') + (chars.length > 30 ? '...' : '')
+      return {
+        systemPrompt: 'You are a multilingual language assistant',
+        title: `${named(source, 'Auto')} → ${named(target, '')}: ${snippet}`,
+      }
+    }),
+  }
+})
+
 vi.mock('@/lib/logger', () => ({
   logger: {
     info: vi.fn(),

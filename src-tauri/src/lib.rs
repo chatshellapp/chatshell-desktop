@@ -616,6 +616,8 @@ pub fn run() {
             commands::detect_language,
             commands::translation_reasoning_controls,
             commands::translation_rejects_reasoning_control,
+            commands::translation_system_prompt,
+            commands::translation_continuation,
             commands::set_log_level,
             commands::get_log_storage_info,
             commands::open_logs_directory,
@@ -635,6 +637,7 @@ pub fn run() {
             commands::send_message,
             commands::regenerate_message,
             commands::continue_message,
+            commands::auto_continue_delay,
             commands::stop_generation,
             // Web search commands
             commands::chat::web_search::get_search_providers,

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { logger } from '@/lib/logger'
+import { continueReplyWith } from '@/lib/continue-reply'
 import { requestSentMessageScroll } from '@/lib/transcript-scroll'
 import {
   saveScreenshot,
@@ -46,7 +47,6 @@ export function useMessageHandlers({
 
   const resendMessage = useMessageStore((state) => state.resendMessage)
   const regenerateMessage = useMessageStore((state) => state.regenerateMessage)
-  const continueMessage = useMessageStore((state) => state.continueMessage)
   const getConversationState = useMessageStore((state) => state.getConversationState)
   const loadAllMessages = useMessageStore((state) => state.loadAllMessages)
   const handleCopy = useCallback(() => {
@@ -300,20 +300,10 @@ export function useMessageHandlers({
       }
 
       try {
-        const settings =
-          getSettings(currentConversation.id) ?? (await loadSettings(currentConversation.id))
-        await continueMessage(
-          currentConversation.id,
-          messageId,
-          provider.provider_type,
-          modelToUse.model_id,
-          provider.api_key,
-          provider.base_url,
-          provider.api_style,
-          selectedAssistant ? undefined : modelToUse.id,
-          selectedAssistant?.id,
-          settings?.contextMessageCount ?? undefined
-        )
+        await continueReplyWith(currentConversation.id, messageId, {
+          model: modelToUse,
+          assistant: selectedAssistant ?? null,
+        })
       } catch (error) {
         logger.error('Failed to continue message:', error)
         toast.error(t('failedToContinueMessage'), {
@@ -325,11 +315,8 @@ export function useMessageHandlers({
       currentConversation,
       selectedModel,
       selectedAssistant,
-      loadSettings,
       getModelById,
       getProviderById,
-      getSettings,
-      continueMessage,
       getConversationState,
       t,
     ]

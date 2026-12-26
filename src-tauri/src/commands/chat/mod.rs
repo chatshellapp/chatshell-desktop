@@ -260,6 +260,22 @@ pub async fn regenerate_message(
     Ok(())
 }
 
+/// Whether a run that ended as `ending` continues by itself, and after how
+/// long, in milliseconds: the core's policy (`RunEnding::auto_continues`,
+/// `auto_continue_delay`). `attempts`: automatic continuations of this
+/// reply so far this session. `None`: it waits for the person.
+#[tauri::command]
+pub fn auto_continue_delay(
+    ending: chatshell_agent_core::conversation::run_ending::RunEnding,
+    network_lost_recently: bool,
+    attempts: u32,
+) -> Option<u64> {
+    use chatshell_agent_core::conversation::run_ending::auto_continue_delay;
+    ending
+        .auto_continues(network_lost_recently, attempts)
+        .then(|| u64::try_from(auto_continue_delay(attempts).as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Continue a reply that was cut off (a dropped connection, the app
 /// interrupted, the output limit, a stop): the turn answers the same user
 /// message with the reply as saved plus the core's note to carry on, and
@@ -284,26 +300,11 @@ pub async fn continue_message(
 ) -> Result<(), String> {
     super::ensure_no_generation(&state, &conversation_id).await?;
 
-    let reply = state
+    // Checks it is a reply in this conversation and keeps it as the
+    // active leaf; the turn answers its user message.
+    let parent = state
         .db
-        .get_message(&message_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("Message not found: {message_id}"))?;
-    if reply.conversation_id.as_deref() != Some(conversation_id.as_str()) {
-        return Err(format!(
-            "Message {message_id} does not belong to conversation {conversation_id}"
-        ));
-    }
-    if reply.sender_type == "user" {
-        return Err("Only a reply can be continued".to_string());
-    }
-    let parent = regenerate_parent(&state, &conversation_id, &message_id).await?;
-
-    // The continued reply stays the active leaf.
-    state
-        .db
-        .rewind_active_to(&conversation_id, &message_id)
+        .continue_target(&conversation_id, &message_id)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -353,30 +354,11 @@ async fn regenerate_parent(
     conversation_id: &str,
     message_id: &str,
 ) -> Result<Message, String> {
-    let target = state
-        .db
-        .get_message(message_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("Message not found: {message_id}"))?;
-    if target.conversation_id.as_deref() != Some(conversation_id) {
-        return Err(format!(
-            "Message {message_id} does not belong to conversation {conversation_id}"
-        ));
-    }
-    if target.sender_type == "user" {
-        return Ok(target);
-    }
-    let parent_id = target
-        .parent_id
-        .clone()
-        .ok_or_else(|| "Message has no parent turn to regenerate from".to_string())?;
     state
         .db
-        .get_message(&parent_id)
+        .regenerate_target(conversation_id, message_id)
         .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Parent message not found".to_string())
+        .map_err(|e| e.to_string())
 }
 
 /// A composer-chosen message id must be a UUID; none means generate one.
