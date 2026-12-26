@@ -8,6 +8,44 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
+### Added
+
+- A reply that failed, was stopped, or hit the output limit offers Continue next to Retry. Continue keeps the reply and has the model go on where it stopped, and the new text streams into the same reply. Retry still answers the question again from scratch.
+- A reply cut off by a dropped connection continues on its own: up to three tries, after 1, 5, and 15 seconds, and once the network is back when the device is offline. A continued reply keeps its timer running from where it stopped.
+- Saved command rules. The approval card offers "Always allow" and "Never" (and "Always allow network" for network requests) and shows the exact rule each saves. Network rules let a matching sandboxed command use the network without asking, write rules open extra folders, and deny rules refuse a command in every mode. Settings > Permissions lists the saved rules to add, edit, and remove.
+- The approval card shows why the agent wants to run a command and the rule it suggests, and warns when a command asks to run outside the sandbox.
+- Settings > Permissions > Shell names the shell the bash tool uses, with its version and path. On macOS and Linux you can choose bash or zsh, and Automatic follows your login shell. On Windows you can choose PowerShell 7, Windows PowerShell 5.1, or a custom path. ([#5](https://github.com/chatshellapp/chatshell-desktop/issues/5))
+- Commands inherit your shell environment, captured from your shell's startup files, with secret values masked in tool output. The capture refreshes when the startup files change, including fish's. The environment settings show what is passed, masked, and withheld, and can skip startup files or use the Visual Studio developer shell on Windows.
+- Empty chats show a centered composer with starter suggestions: today's news, last week's markets, an on-this-day quiz, a computer check-up, and ChatShell tips. A suggestion fills the composer without sending.
+- Translation has a "Fix formatting" switch, on by default, that turns list-like and table-like text into Markdown lists and tables.
+- The translation input recalls earlier source texts with the Up and Down keys.
+
+### Changed
+
+- Attachments in messages show as chips with a thumbnail, name, and size, and the composer shows files, links, and images as cards. The remove button appears on hover.
+- The read-only tool calls of a reply, such as web searches, page fetches, and file reads, run at the same time instead of one after another.
+- Sandboxed commands can read your home folder and project except a protected list: SSH and GnuPG private keys, password stores and keychains, browser data, shell history, AI tool logins, and ChatShell's own data. CLI tools find their own configuration, and on macOS the keychain is reachable only for commands with network.
+- Inside the sandbox, fewer commands stop for approval. Substitutions, subshells, and similar shell structure run contained, while commands built at run time still ask. A command that reads a credential file still asks.
+- A reply cut off by closing the app reads "Interrupted", and one whose connection dropped reads "Connection lost", instead of a transport error.
+- Onboarding and the provider setup prompt use the same provider settings as Settings > LLM Provider.
+- A running tool step shows its tool's icon instead of a spinner that never turned.
+
+### Fixed
+
+- On macOS, quotes and dashes typed in the chat input are no longer turned into curly quotes and em dashes, which shells rejected.
+- Sandboxed commands can no longer reach the SSH agent, the session bus, or container engines such as Docker and OrbStack through local sockets on macOS and Linux.
+- A command that times out or is stopped now ends with all the processes it started, including ones that left its process group on Linux or its job on Windows, and the timeout notice says so.
+- An unfinished command, such as one with an open quote, returns a syntax error instead of hanging until it times out. Here-documents work in sandboxed zsh.
+- When bash, edit, write, grep, glob, or kill_shell fails, the model sees why instead of a generic failure.
+- On Windows, a Store-installed PowerShell stays in the sandbox. PowerShell errors show as plain text, and a script PowerShell 7 rejects without a message gets a note naming the likely cause.
+- On Windows, a command refused access to the Credential Manager is reported as a credentials denial.
+- Photos attached from a phone no longer show rotated.
+- Clicking a translation target button for the result on screen translates again. A translation whose stream broke shows the error and is not saved to history or the cache.
+- A new translation's unsent text is kept while you look at history or a running translation.
+- A continued reply no longer runs its first word into the reply's last word or repeats words at the join.
+
 ## [0.15.1] - 2026-12-22
 
 ### Changed
@@ -589,7 +627,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.0...v0.14.1
