@@ -79,18 +79,12 @@ export function AttachmentPreviewRow({
             ? `${attachment.name} (${formatBytes(attachment.size)})`
             : attachment.name
 
-        // Images are square thumbnails; files and links are cards of the same
-        // height, so the row lines up and names stay readable.
-        const tile = isImage ? (
-          <AttachmentThumbnail
-            src={attachment.base64}
-            alt={attachment.name}
-            className="size-16 rounded-lg border"
-            icon={<Icon className="size-5" />}
-          />
-        ) : (
+        // Every attachment is a card of the same size: thumbnail or icon,
+        // then name and details. Images show their picture in the thumbnail.
+        const tile = (
           <div className="flex h-16 w-52 items-center gap-2.5 rounded-lg border bg-muted/40 px-2.5 text-left">
             <AttachmentThumbnail
+              src={isImage ? attachment.base64 : null}
               alt={attachment.name}
               className="size-10 rounded-md bg-background"
               icon={<Icon className="size-5" />}
