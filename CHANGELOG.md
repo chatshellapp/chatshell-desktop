@@ -8,6 +8,16 @@ Each release section is published as the GitHub release notes, the in-app update
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-27
+
+### Added
+
+- Each finished reply shows its generation speed and time to first token, such as "42.3 tok/s · 1.2 s to first token", next to the reply's actions on hover. The tooltip shows the output token count and generation time, and an estimated count reads "~42.3 tok/s". ([#6](https://github.com/chatshellapp/chatshell-desktop/issues/6))
+
+### Fixed
+
+- Conversation previews in the sidebar and on the contact page show plain text instead of Markdown syntax, and name tables, diagrams, figures, charts, data, and code blocks by title.
+
 ## [0.16.0] - 2026-12-26
 
 ### Added
@@ -627,7 +637,8 @@ Each release section is published as the GitHub release notes, the in-app update
 - Markdown rendering with syntax highlighting and Mermaid diagrams.
 - API keys encrypted at rest.
 
-[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/chatshellapp/chatshell-desktop/compare/v0.14.1...v0.15.0
