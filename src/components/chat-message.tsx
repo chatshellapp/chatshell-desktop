@@ -95,6 +95,11 @@ interface ChatMessageProps {
    */
   footerContent?: React.ReactNode
   /**
+   * Shown at the end of the action row and always visible, not only on
+   * hover (assistant messages only). Used for the generation speed.
+   */
+  actionsEnd?: React.ReactNode
+  /**
    * Override the default text copy behavior (e.g., to copy an image instead).
    * Should return a Promise; the component handles isCopied state.
    */
@@ -139,6 +144,7 @@ export const ChatMessage = memo(function ChatMessage({
   headerContent,
   headerExtras,
   footerContent,
+  actionsEnd,
   userAfterContent,
   onCopyOverride,
   onCopy,
@@ -340,99 +346,111 @@ export const ChatMessage = memo(function ChatMessage({
       {footerContent}
       {!isStreaming && (
         <TooltipProvider delayDuration={300}>
-          <div
-            data-screenshot-exclude="true"
-            className={`flex gap-1 transition-opacity ${isExportOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-          >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={handleCopy}>
-                  {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{isCopied ? tCommon('copied') : tCommon('copy')}</p>
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0"
-                  onClick={onDownloadMarkdown}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{tChat('downloadMarkdown')}</p>
-              </TooltipContent>
-            </Tooltip>
-            {onRegenerate && (
+          <div className="flex items-center gap-1">
+            <div
+              data-screenshot-exclude="true"
+              className={`flex gap-1 transition-opacity ${isExportOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+            >
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onRegenerate}>
-                    <RotateCcw className="h-3.5 w-3.5" />
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={handleCopy}>
+                    {isCopied ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  <p>{tChat('regenerateResponse')}</p>
+                  <p>{isCopied ? tCommon('copied') : tCommon('copy')}</p>
                 </TooltipContent>
               </Tooltip>
-            )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onFork}>
-                  <GitFork className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>{tChat('fork')}</p>
-              </TooltipContent>
-            </Tooltip>
-            {onDeleteFromHere && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-7 w-7 p-0"
-                    onClick={onDeleteFromHere}
+                    onClick={onDownloadMarkdown}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Download className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  <p>{tChat('deleteFromHere')}</p>
+                  <p>{tChat('downloadMarkdown')}</p>
                 </TooltipContent>
               </Tooltip>
-            )}
-            <DropdownMenu open={isExportOpen} onOpenChange={setIsExportOpen}>
+              {onRegenerate && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 w-7 p-0"
+                      onClick={onRegenerate}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>{tChat('regenerateResponse')}</p>
+                  </TooltipContent>
+                </Tooltip>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
-                      <Scan className="h-3.5 w-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onFork}>
+                    <GitFork className="h-3.5 w-3.5" />
+                  </Button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  <p>{tChat('screenshot')}</p>
+                  <p>{tChat('fork')}</p>
                 </TooltipContent>
               </Tooltip>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem onClick={onExportAll}>
-                  {tChat('exportAllMessages')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onExportConversation}>
-                  {tChat('exportCurrentConversation')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onExportMessage}>
-                  {tChat('exportCurrentMessage')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              {onDeleteFromHere && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 w-7 p-0"
+                      onClick={onDeleteFromHere}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>{tChat('deleteFromHere')}</p>
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              <DropdownMenu open={isExportOpen} onOpenChange={setIsExportOpen}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+                        <Scan className="h-3.5 w-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>{tChat('screenshot')}</p>
+                  </TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onClick={onExportAll}>
+                    {tChat('exportAllMessages')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={onExportConversation}>
+                    {tChat('exportCurrentConversation')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={onExportMessage}>
+                    {tChat('exportCurrentMessage')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            {actionsEnd && <div className="ml-auto">{actionsEnd}</div>}
           </div>
         </TooltipProvider>
       )}

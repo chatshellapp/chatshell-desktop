@@ -487,5 +487,15 @@
     "toolsUsed": "已使用相关工具",
     "completed": "已完成",
     "workingFor": "已用时 {{duration}}"
+  },
+  "generationSpeed": {
+    "tokensPerSecond": "{{value}} tok/s",
+    "firstToken": "首 token {{value}}",
+    "outputTokens_one": "{{count}} 个输出 token",
+    "outputTokens_other": "{{count}} 个输出 token",
+    "outputTokensEstimated_one": "约 {{count}} 个输出 token",
+    "outputTokensEstimated_other": "约 {{count}} 个输出 token",
+    "generationTime": "生成用时 {{value}}",
+    "estimatedNote": "估算值：服务商未返回 token 数量。"
   }
 }
