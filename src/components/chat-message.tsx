@@ -95,8 +95,8 @@ interface ChatMessageProps {
    */
   footerContent?: React.ReactNode
   /**
-   * Shown at the end of the action row and always visible, not only on
-   * hover (assistant messages only). Used for the generation speed.
+   * Shown at the end of the action row, appearing on hover together with
+   * the buttons (assistant messages only). Used for the generation speed.
    */
   actionsEnd?: React.ReactNode
   /**
@@ -346,11 +346,11 @@ export const ChatMessage = memo(function ChatMessage({
       {footerContent}
       {!isStreaming && (
         <TooltipProvider delayDuration={300}>
-          <div className="flex items-center gap-1">
-            <div
-              data-screenshot-exclude="true"
-              className={`flex gap-1 transition-opacity ${isExportOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-            >
+          <div
+            data-screenshot-exclude="true"
+            className={`flex items-center gap-1 transition-opacity ${isExportOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          >
+            <div className="flex gap-1">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={handleCopy}>
