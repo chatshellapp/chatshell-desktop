@@ -471,7 +471,7 @@ export const createCrudActions = (set: ImmerSet, get: StoreGet): MessageStoreCru
       })
 
       // Bump the conversation to the top of the sidebar list
-      useConversationStore.getState().bumpConversation(targetId, content)
+      void useConversationStore.getState().bumpConversation(targetId)
 
       logger.info('[messageStore] User message added to store, waiting for assistant response...')
 

@@ -181,5 +181,13 @@
     "models": "Filter models...",
     "assistants": "Filter assistants...",
     "translationHistory": "Filter history..."
+  },
+  "previewBlock": {
+    "code": "Code",
+    "diagram": "Diagram",
+    "figure": "Figure",
+    "chart": "Chart",
+    "data": "Data",
+    "table": "Table"
   }
 }

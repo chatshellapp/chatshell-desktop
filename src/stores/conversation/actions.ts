@@ -429,21 +429,33 @@ export const createActions = (set: ImmerSet, get: StoreGet): ConversationStoreAc
     recordPick(get, assistant ? { kind: 'assistant', id: assistant.id } : null)
   },
 
-  bumpConversation: (id: string, lastMessage?: string) => {
+  bumpConversation: async (id: string) => {
+    let found = false
     set((draft) => {
       const index = draft.conversations.findIndex((c: Conversation) => c.id === id)
       if (index < 0) return
-      // Update even when already on top: the first message is what makes a
-      // blank conversation appear in the sidebar list
+      found = true
       const conversation = draft.conversations[index]
       conversation.updated_at = new Date().toISOString()
-      if (lastMessage !== undefined) {
-        conversation.last_message = lastMessage
-      }
       if (index > 0) {
         draft.conversations.splice(index, 1)
         draft.conversations.unshift(conversation)
       }
     })
+    if (!found) return
+
+    // Update even when already on top: the first message is what makes a
+    // blank conversation appear in the sidebar list. The preview comes from
+    // the backend, which renders the newest message's Markdown as plain text.
+    try {
+      const stored = await invoke<Conversation | null>('get_conversation', { id })
+      if (!stored) return
+      set((draft) => {
+        const conversation = draft.conversations.find((c: Conversation) => c.id === id)
+        if (conversation) conversation.last_message = stored.last_message
+      })
+    } catch (error) {
+      logger.error('[conversationStore] Failed to refresh conversation preview:', error)
+    }
   },
 })

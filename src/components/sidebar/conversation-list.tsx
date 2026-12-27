@@ -7,6 +7,7 @@ import { useMessageStore } from '@/stores/message'
 import { useModelStore } from '@/stores/modelStore'
 import { formatConversationTimestamp } from '@/lib/utils'
 import { buildConversationAvatars } from '@/lib/conversation-avatars'
+import { localizePreview } from '@/lib/message-preview'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import type { Conversation, ParticipantSummary } from '@/types'
 
@@ -110,10 +111,14 @@ const ConversationRow = memo(function ConversationRow({
           },
         ]
 
-  const lastMessage = conversation.last_message
-    ? conversation.last_message.length > 50
-      ? conversation.last_message.substring(0, 50) + '...'
-      : conversation.last_message
+  // Translate block labels before cutting, so no marker is cut in half
+  const preview = conversation.last_message
+    ? localizePreview(conversation.last_message, tChat)
+    : undefined
+  const lastMessage = preview
+    ? preview.length > 50
+      ? preview.substring(0, 50) + '...'
+      : preview
     : tChat('noMessages')
 
   const placeholderTitle = tChat('newConversation')

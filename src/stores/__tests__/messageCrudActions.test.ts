@@ -148,7 +148,7 @@ describe('message store crudActions', () => {
       expect(cs.isStreaming).toBe(true)
       expect(cs.isWaitingForAI).toBe(true)
       expect(conversationMocks.saveDraftConversation).toHaveBeenCalledWith('conv-1')
-      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-1', 'hello')
+      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-1')
 
       const [cmd, args] = invokeMock.mock.calls[0]
       expect(cmd).toBe('send_message')
@@ -425,7 +425,7 @@ describe('message store crudActions', () => {
       expect(invokeMock).toHaveBeenCalledWith('create_conversation', { req: { title: '' } })
       expect(onCreated).toHaveBeenCalledTimes(1)
       expect(onCreated).toHaveBeenCalledWith(newConversation)
-      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-new', 'hi')
+      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-new')
 
       const cs = useMessageStore.getState().getConversationState('conv-new')
       expect(cs.messages).toHaveLength(1)
@@ -1105,7 +1105,7 @@ describe('message store crudActions', () => {
           parameterOverrides: { temperature: 0.5 },
         })
       )
-      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-q', 'queued hello')
+      expect(conversationMocks.bumpConversation).toHaveBeenCalledWith('conv-q')
       expect(sending('conv-q')).toBe(false)
     })
   })

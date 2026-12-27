@@ -58,8 +58,9 @@ export interface ConversationStoreActions {
   setSelectedModel: (model: Model | null) => void
   setSelectedAssistant: (assistant: Assistant | null) => void
 
-  // Bump a conversation to the top of the list (called after sending a message)
-  bumpConversation: (id: string, lastMessage?: string) => void
+  // Bump a conversation to the top of the list and refresh its preview
+  // (called after sending a message)
+  bumpConversation: (id: string) => Promise<void>
 }
 
 // Combined conversation store type
