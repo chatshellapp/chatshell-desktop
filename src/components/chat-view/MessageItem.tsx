@@ -30,6 +30,7 @@ import type { LocalAttachment, RunOutcome } from '@/stores/message/types'
 import { useMessageStore } from '@/stores/message'
 import { liveRunFoldKey } from '@/stores/runFoldStore'
 import type { LiveRun } from './hooks/useLiveRun'
+import { GenerationSpeedLabel } from './GenerationSpeedLabel'
 import type { UserAttachment } from '@/types'
 
 const EMPTY_LOCAL_ATTACHMENTS: LocalAttachment[] = []
@@ -578,6 +579,11 @@ export const MessageItem = memo(function MessageItem({
             ) : undefined
           }
           footerContent={footerContent}
+          actionsEnd={
+            isAssistantMessage && !live && message.generation ? (
+              <GenerationSpeedLabel speed={message.generation} />
+            ) : undefined
+          }
           isStreaming={live?.isStreaming}
           showStreamingIndicator={live?.isWritingText}
           userAfterContent={userAfterContent}

@@ -491,5 +491,15 @@
     "toolsUsed": "Relevant tools have been used",
     "completed": "Completed",
     "workingFor": "Working for {{duration}}"
+  },
+  "generationSpeed": {
+    "tokensPerSecond": "{{value}} tok/s",
+    "firstToken": "{{value}} to first token",
+    "outputTokens_one": "{{count}} output token",
+    "outputTokens_other": "{{count}} output tokens",
+    "outputTokensEstimated_one": "About {{count}} output token",
+    "outputTokensEstimated_other": "About {{count}} output tokens",
+    "generationTime": "Generating for {{value}}",
+    "estimatedNote": "Estimated: the provider did not report token counts."
   }
 }
