@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { cn, formatConversationTimestamp } from '@/lib/utils'
+import { localizePreview } from '@/lib/message-preview'
 import type { Conversation } from '@/types'
 
 /**
@@ -213,7 +214,7 @@ export function RecentConversations({
               </span>
               {conversation.last_message && (
                 <span className="truncate text-xs text-muted-foreground">
-                  {conversation.last_message}
+                  {localizePreview(conversation.last_message, t)}
                 </span>
               )}
             </span>

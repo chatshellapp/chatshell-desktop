@@ -900,12 +900,13 @@ describe('useConversationStore participants and selection', () => {
   })
 
   describe('bumpConversation', () => {
-    it('moves an inactive conversation to the top and stamps it', () => {
+    it('moves an inactive conversation to the top and stamps it', async () => {
       const top = createMockConversation('conv-top', 'Top')
       const stale = createMockConversation('conv-stale', 'Stale')
       useConversationStore.setState({ conversations: [top, stale] })
+      mockInvoke.mockResolvedValueOnce({ ...stale, last_message: 'newest message' })
 
-      useConversationStore.getState().bumpConversation('conv-stale', 'newest message')
+      await useConversationStore.getState().bumpConversation('conv-stale')
 
       const conversations = useConversationStore.getState().conversations
       expect(conversations.map((c) => c.id)).toEqual(['conv-stale', 'conv-top'])
@@ -913,12 +914,13 @@ describe('useConversationStore participants and selection', () => {
       expect(conversations[0].updated_at).not.toBe(stale.updated_at)
     })
 
-    it('leaves the newest conversation in place', () => {
+    it('leaves the newest conversation in place', async () => {
       const top = createMockConversation('conv-top', 'Top')
       const other = createMockConversation('conv-other', 'Other')
       useConversationStore.setState({ conversations: [top, other] })
+      mockInvoke.mockResolvedValueOnce({ ...top, last_message: 'message' })
 
-      useConversationStore.getState().bumpConversation('conv-top', 'message')
+      await useConversationStore.getState().bumpConversation('conv-top')
 
       const conversations = useConversationStore.getState().conversations
       expect(conversations.map((c) => c.id)).toEqual(['conv-top', 'conv-other'])
@@ -926,13 +928,27 @@ describe('useConversationStore participants and selection', () => {
       expect(conversations[0].last_message).toBe('message')
     })
 
-    it('does nothing for an unknown conversation id', () => {
+    it('takes the preview from the backend, not the raw Markdown sent', async () => {
+      const conv = createMockConversation('conv-md', 'Markets')
+      useConversationStore.setState({ conversations: [conv] })
+      mockInvoke.mockResolvedValueOnce({ ...conv, last_message: 'Weekly performance' })
+
+      await useConversationStore.getState().bumpConversation('conv-md')
+
+      expect(mockInvoke).toHaveBeenCalledWith('get_conversation', { id: 'conv-md' })
+      expect(useConversationStore.getState().conversations[0].last_message).toBe(
+        'Weekly performance'
+      )
+    })
+
+    it('does nothing for an unknown conversation id', async () => {
       const conv = createMockConversation('conv-1', 'Only')
       useConversationStore.setState({ conversations: [conv] })
 
-      useConversationStore.getState().bumpConversation('missing')
+      await useConversationStore.getState().bumpConversation('missing')
 
       expect(useConversationStore.getState().conversations).toEqual([conv])
+      expect(mockInvoke).not.toHaveBeenCalledWith('get_conversation', expect.anything())
     })
   })
 })

@@ -179,5 +179,13 @@
     "models": "筛选模型...",
     "assistants": "筛选助手...",
     "translationHistory": "筛选历史记录..."
+  },
+  "previewBlock": {
+    "code": "代码",
+    "diagram": "图表",
+    "figure": "图示",
+    "chart": "图表",
+    "data": "数据",
+    "table": "表格"
   }
 }
